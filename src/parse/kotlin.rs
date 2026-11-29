@@ -84,6 +84,9 @@ pub const TRAILING: &str = "#trailing";
 pub const LOCAL_FN: &str = "#fn";
 /// `T?`.
 pub const NULLABLE: &str = "?";
+/// A value known not to be null after a check: its one argument is the
+/// type it was declared with.
+pub const NON_NULL: &str = "#nonnull";
 /// A function type.
 pub const FUNCTION: &str = "->";
 /// Prefix of the context wrapper's field name.
@@ -391,6 +394,8 @@ struct Scope {
     header: bool,
     /// The outermost scope of a function, accessor or constructor body.
     function_root: bool,
+    /// How many narrowings of `this` the scope put among the lambdas.
+    narrowed_this: usize,
 }
 
 /// One declared parameter.
@@ -620,7 +625,10 @@ impl<'a> Walker<'a> {
 
     fn pop_scope(&mut self) {
         if self.scopes.len() > 1 {
-            self.scopes.pop();
+            if let Some(scope) = self.scopes.pop() {
+                let kept = self.lambdas.len().saturating_sub(scope.narrowed_this);
+                self.lambdas.truncate(kept);
+            }
         }
     }
 
@@ -1194,7 +1202,7 @@ impl<'a> Walker<'a> {
         {
             self.class_body(body, index, &name);
         }
-        self.scopes.pop();
+        self.pop_scope();
         self.defs.pop();
         self.floor = saved_floor;
     }
@@ -1333,7 +1341,7 @@ impl<'a> Walker<'a> {
                 ..Scope::default()
             });
             self.class_body(body, index, &name);
-            self.scopes.pop();
+            self.pop_scope();
             self.defs.pop();
         }
     }
@@ -1368,7 +1376,7 @@ impl<'a> Walker<'a> {
         if let Some(block) = self.child_of_kind(node, "block") {
             self.block(block);
         }
-        self.scopes.pop();
+        self.pop_scope();
         self.defs.pop();
     }
 
@@ -1439,7 +1447,7 @@ impl<'a> Walker<'a> {
                 }
             }
         }
-        self.scopes.pop();
+        self.pop_scope();
         self.defs.pop();
     }
 
@@ -1567,7 +1575,7 @@ impl<'a> Walker<'a> {
                     _ => {}
                 }
             }
-            self.scopes.pop();
+            self.pop_scope();
             if value.is_none() {
                 value = accessor_type;
             }
@@ -1758,8 +1766,22 @@ impl<'a> Walker<'a> {
             // Assigning ends what an `is` check told about the variable.
             let name = self.text(left);
             let declared = match self.lookup(name).map(|b| &b.local) {
-                Some(Local::Value(TypeExpr::Bound(parts))) if parts.len() == 2 => {
-                    Some(parts[1].clone())
+                Some(Local::Value(narrowed)) => {
+                    let mut ty = narrowed;
+                    let mut changed = false;
+                    loop {
+                        match ty {
+                            TypeExpr::Bound(parts) if parts.len() == 2 => ty = &parts[1],
+                            TypeExpr::Named { path, args }
+                                if path[0] == NON_NULL && args.len() == 1 =>
+                            {
+                                ty = &args[0]
+                            }
+                            _ => break,
+                        }
+                        changed = true;
+                    }
+                    changed.then(|| ty.clone())
                 }
                 _ => None,
             };
@@ -1813,6 +1835,28 @@ impl<'a> Walker<'a> {
                         }
                     }
                 }
+                // `x != null` where it holds, `x == null` where it does not.
+                let not_null = matches!(operator, "!=" | "!==") && positive
+                    || matches!(operator, "==" | "===") && !positive;
+                if not_null {
+                    let sides = (
+                        condition.child_by_field_name("left"),
+                        condition.child_by_field_name("right"),
+                    );
+                    if let (Some(left), Some(right)) = sides {
+                        let is_null = |n: Node| n.kind() == "identifier" && self.text(n) == "null";
+                        let checked = if is_null(right) {
+                            self.narrowable(left)
+                        } else if is_null(left) {
+                            self.narrowable(right)
+                        } else {
+                            None
+                        };
+                        if let Some(name) = checked {
+                            out.push((name, marker(NON_NULL)));
+                        }
+                    }
+                }
             }
             "unary_expression" if self.operator(condition) == "!" => {
                 if let Some(argument) = condition.child_by_field_name("argument") {
@@ -1842,12 +1886,39 @@ impl<'a> Walker<'a> {
             } else {
                 self.name_type(&name)
             };
+            if matches!(&narrowed, TypeExpr::Named { path, .. } if path[0] == NON_NULL) {
+                let checked = TypeExpr::Named {
+                    path: vec![NON_NULL.to_string()],
+                    args: vec![declared],
+                };
+                self.bind_value(&name, checked);
+                continue;
+            }
             let declared = match declared {
                 // Narrowing twice keeps the declared type of the first.
                 TypeExpr::Bound(mut parts) if parts.len() == 2 => parts.remove(1),
                 other => other,
             };
+            let this = (name == "this").then(|| narrowed.clone());
             self.bind_value(&name, TypeExpr::Bound(vec![narrowed, declared]));
+            if let Some(narrowed) = this {
+                // Bare names are looked up on the narrowed `this` first: it
+                // is an implicit receiver, written like the lambdas are.
+                let receiver = TypeExpr::Bound(vec![TypeExpr::Call {
+                    form: CallForm::Free,
+                    name: THIS.to_string(),
+                    qualifier: vec![
+                        String::new(),
+                        format!("#d{}", self.defs.len()),
+                        format!("#l{}", self.lambdas.len()),
+                    ],
+                    receiver: Some(Box::new(narrowed)),
+                }]);
+                self.lambdas.push(receiver);
+                if let Some(scope) = self.scopes.last_mut() {
+                    scope.narrowed_this += 1;
+                }
+            }
         }
     }
 
@@ -2200,7 +2271,7 @@ impl<'a> Walker<'a> {
                         _ => {}
                     }
                 }
-                self.scopes.pop();
+                self.pop_scope();
                 marker(LAMBDA)
             }
             "object_literal" => self.object_literal(node),

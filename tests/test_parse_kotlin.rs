@@ -855,6 +855,31 @@ fn a_call_of_a_local_says_what_the_name_is_bound_to() {
 }
 
 #[test]
+fn null_checks_narrow_a_name_where_they_hold() {
+    let result = parse(
+        "fun run(x: Foo?, y: Foo?) {\n\
+         \x20 if (x != null) x.a() else x.b()\n\
+         \x20 if (y == null) return\n\
+         \x20 y.c()\n\
+         \x20 y = other()\n\
+         \x20 y.d()\n\
+         }\n",
+    );
+    let maybe = TypeExpr::Named {
+        path: vec!["?".to_string()],
+        args: vec![named(&["Foo"])],
+    };
+    let not_null = TypeExpr::Named {
+        path: vec!["#nonnull".to_string()],
+        args: vec![maybe.clone()],
+    };
+    assert_eq!(facts(call(&result, 2, "x.a")).0, not_null);
+    assert_eq!(facts(call(&result, 2, "x.b")).0, maybe);
+    assert_eq!(facts(call(&result, 4, "y.c")).0, not_null);
+    assert_eq!(facts(call(&result, 6, "y.d")).0, maybe);
+}
+
+#[test]
 fn is_checks_narrow_a_name_where_they_hold() {
     let result = parse(
         "fun run(x: Base, y: Base) {\n\

@@ -548,6 +548,54 @@ fn is_checks_give_the_receiver_its_narrowed_type() {
 }
 
 #[test]
+fn an_is_check_on_this_narrows_bare_names_too() {
+    let calls = index(&[(
+        "src/A.kt",
+        "package app\n\
+         sealed class Node { fun common() {} }\n\
+         class Leaf : Node() { fun leafOnly() {} }\n\
+         class Branch : Node() { fun branchOnly() {} }\n\
+         fun helper() {}\n\
+         fun Node.visit() {\n\
+         \x20 leafOnly()\n\
+         \x20 when (this) {\n\
+         \x20   is Leaf -> { leafOnly(); common(); helper() }\n\
+         \x20   is Branch -> branchOnly()\n\
+         \x20 }\n\
+         \x20 if (this is Leaf) this.leafOnly()\n\
+         \x20 if (this !is Branch) return\n\
+         \x20 branchOnly()\n\
+         }\n",
+    )]);
+    // A `Node` has no `leafOnly`.
+    assert!(call(&calls, "src/A.kt", 7, "leafOnly").target.is_none());
+    assert_target(&calls, "src/A.kt", 9, "leafOnly", "src/A.kt:Leaf.leafOnly");
+    assert_target(&calls, "src/A.kt", 9, "common", "src/A.kt:Node.common");
+    assert_target(&calls, "src/A.kt", 9, "helper", "src/A.kt:helper");
+    assert_target(
+        &calls,
+        "src/A.kt",
+        10,
+        "branchOnly",
+        "src/A.kt:Branch.branchOnly",
+    );
+    assert_target(
+        &calls,
+        "src/A.kt",
+        12,
+        "this.leafOnly",
+        "src/A.kt:Leaf.leafOnly",
+    );
+    assert_target(
+        &calls,
+        "src/A.kt",
+        14,
+        "branchOnly",
+        "src/A.kt:Branch.branchOnly",
+    );
+}
+
+#[test]
 fn elements_of_collections_and_parts_of_data_classes() {
     let calls = index(&[(
         "src/A.kt",
@@ -1141,8 +1189,73 @@ fn a_parameter_of_exactly_the_arguments_type_is_the_narrowest() {
             (16, Some(9)),
             (17, Some(10)),
             (18, Some(11)),
-            // A `Closeable` may be a `Reader` or a `Source`.
-            (19, None),
+            // A library's `Closeable` is no `Reader`, a class of the
+            // repository: the overload for `Source` is the one left.
+            (19, Some(9)),
+        ]
+    );
+}
+
+#[test]
+fn an_overload_that_fits_wins_when_no_other_can_be_narrower() {
+    // Code that compiles has one most specific overload. `write(Writer)`
+    // takes a `ValueWriter` for certain; `write(Sink)` could only win by
+    // being narrower, and a library type is no subtype of `Writer`.
+    let rows = sqlite_lines(&[(
+        "src/A.kt",
+        "package app\n\
+         import okio.Sink\n\
+         import okio.Buffer\n\
+         import java.io.Closeable\n\
+         open class Writer : Closeable\n\
+         class ValueWriter : Writer()\n\
+         class Adapter {\n\
+         \x20 fun write(writer: Writer, v: Int) {}\n\
+         \x20 fun write(sink: Sink, v: Int) {}\n\
+         }\n\
+         fun run(a: Adapter, value: ValueWriter, sink: Sink, buffer: Buffer) {\n\
+         \x20 a.write(value, 1)\n\
+         \x20 a.write(sink, 1)\n\
+         \x20 a.write(buffer, 1)\n\
+         }\n",
+    )]);
+    assert_eq!(
+        rows,
+        [
+            (12, Some(8)),
+            (13, Some(9)),
+            // A library's `Buffer` is no `Writer`.
+            (14, Some(9)),
+        ]
+    );
+}
+
+#[test]
+fn a_null_check_makes_the_value_not_null() {
+    let rows = sqlite_lines(&[(
+        "src/A.kt",
+        "package app\n\
+         class W {\n\
+         \x20 fun value(v: Boolean) {}\n\
+         \x20 fun value(v: Boolean?) {}\n\
+         }\n\
+         fun run(w: W, flag: Boolean?, other: Boolean?) {\n\
+         \x20 if (flag != null) w.value(flag) else w.value(flag)\n\
+         \x20 when {\n\
+         \x20   other != null -> w.value(other)\n\
+         \x20 }\n\
+         \x20 if (other == null) return\n\
+         \x20 w.value(other)\n\
+         }\n",
+    )]);
+    assert_eq!(
+        rows,
+        [
+            (7, Some(3)),
+            // In the `else` branch it is null: only `Boolean?` takes it.
+            (7, None),
+            (9, Some(3)),
+            (12, Some(3)),
         ]
     );
 }

@@ -17,7 +17,8 @@ use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
 use crate::parse::kotlin::{
-    CONTEXT, FUNCTION, INT, LAMBDA, LOCAL_FN, NULL, NULLABLE, SUPER, THIS, TRAILING, UNREAD,
+    CONTEXT, FUNCTION, INT, LAMBDA, LOCAL_FN, NON_NULL, NULL, NULLABLE, SUPER, THIS, TRAILING,
+    UNREAD,
 };
 use crate::parse::types::{BindingKind, CallForm, Language, TypeExpr};
 
@@ -256,9 +257,10 @@ pub struct KotlinResolver<'m> {
     callables: HashMap<String, Vec<SymId>>,
     /// Names of classes of any language in the repository.
     type_names: HashSet<String>,
-    /// Names of functions and classes written in other languages, or in
-    /// Kotlin the grammar could not read.
+    /// Names of functions and classes written in other languages.
     other_names: HashSet<String>,
+    /// Names declared in Kotlin text the grammar could not read.
+    unread_names: HashSet<String>,
     /// The `expect` declaration an `actual` one implements, and back: the
     /// two are one declaration written in two places.
     counterparts: HashMap<SymId, Vec<SymId>>,
@@ -298,6 +300,7 @@ impl<'m> KotlinResolver<'m> {
             callables: HashMap::new(),
             type_names: HashSet::new(),
             other_names: HashSet::new(),
+            unread_names: HashSet::new(),
             counterparts: HashMap::new(),
             expect_of: HashMap::new(),
             aliased: HashSet::new(),
@@ -337,7 +340,7 @@ impl<'m> KotlinResolver<'m> {
                         .push(binding.target.clone()),
                     BindingKind::Child if binding.target.first().is_some_and(|t| t == UNREAD) => {
                         resolver
-                            .other_names
+                            .unread_names
                             .insert(plain(&binding.name).to_string());
                     }
                     _ => {}
@@ -1020,9 +1023,11 @@ impl<'m> KotlinResolver<'m> {
             .get(&file)
             .and_then(|i| i.get(name))
             .is_some_and(|targets| {
-                targets
-                    .iter()
-                    .all(|t| self.path_targets(t).is_empty() && self.path_is_external(t))
+                targets.iter().all(|t| {
+                    self.path_targets(t).is_empty()
+                        && self.path_is_external(t)
+                        && !t.last().is_some_and(|last| self.other_names.contains(last))
+                })
             })
     }
 
@@ -1052,7 +1057,7 @@ impl<'m> KotlinResolver<'m> {
                     out.push(Receiver {
                         ty: receiver,
                         is_this: true,
-                        of_lambda: true,
+                        of_lambda: !is_narrowed_this(&ctx.lambdas[next_lambda]),
                     });
                 }
                 next_lambda += 1;
@@ -1178,6 +1183,13 @@ impl<'m> KotlinResolver<'m> {
         };
         if ctx.depth > MAX_DEPTH {
             return LambdaShape::plain();
+        }
+        if name == THIS {
+            // Not a lambda: `this` narrowed by an `is` check.
+            return LambdaShape {
+                receiver: Some(self.eval(facts, ctx)),
+                params: Vec::new(),
+            };
         }
         let Some(site) = site_of(*form, name, facts) else {
             return LambdaShape::plain();
@@ -1369,6 +1381,10 @@ impl<'m> KotlinResolver<'m> {
                         .map(Ty::Super)
                         .unwrap_or(Ty::Unknown),
                     NULL => Ty::Null,
+                    NON_NULL => args
+                        .first()
+                        .map(|a| self.eval(a, ctx).strip().clone())
+                        .unwrap_or(Ty::Unknown),
                     INT => Ty::IntLit,
                     LAMBDA | TRAILING => Ty::function(Ty::Unknown),
                     _ => self.type_named(path, args, ctx),
@@ -1993,15 +2009,8 @@ impl<'m> KotlinResolver<'m> {
                 }
             }
             (Ty::Inst(_, _), Ty::Fun(_)) => Tri::Maybe,
-            (Ty::Ext(name, _), Ty::Inst(_, _)) => {
-                // A library type whose supertypes are all known is not a
-                // class of the repository.
-                if std_lib::supertypes(std_lib::canonical(name)).is_some() {
-                    Tri::No
-                } else {
-                    Tri::Maybe
-                }
-            }
+            // A library does not extend the classes of this repository.
+            (Ty::Ext(_, _), Ty::Inst(_, _)) => Tri::No,
             (Ty::Ext(a, _), Ty::Ext(b, _)) => self.library_subtype(a, b),
             (Ty::Ext(name, _), Ty::Fun(_)) => {
                 if std_lib::supertypes(std_lib::canonical(name)).is_some() {
@@ -2151,12 +2160,19 @@ impl<'m> KotlinResolver<'m> {
             [] => Choice::None,
             [(one, _)] => Choice::One(*one),
             _ => {
-                let winner = fitting.iter().map(|(c, _)| *c).find(|&candidate| {
+                // Code that compiles has one most specific overload among
+                // those that take the arguments. One is known to be it when
+                // it is narrower than every other, or when it takes the
+                // arguments for certain and no other can be narrower.
+                let winner = fitting.iter().find(|(candidate, fit)| {
                     fitting.iter().all(|(other, _)| {
-                        *other == candidate
-                            || self.more_specific(candidate, *other, &args, &given) == Tri::Yes
+                        other == candidate
+                            || self.more_specific(*candidate, *other, &args, &given) == Tri::Yes
+                            || (*fit == Tri::Yes
+                                && !self.may_be_narrower(*other, *candidate, &args))
                     })
                 });
+                let winner = winner.map(|(candidate, _)| *candidate);
                 match winner {
                     Some(winner) => Choice::One(winner),
                     None => Choice::Several(fitting.into_iter().map(|(c, _)| c).collect()),
@@ -2199,6 +2215,30 @@ impl<'m> KotlinResolver<'m> {
                 }
             })
             .collect()
+    }
+
+    /// Could `b` be the more specific of the two for these arguments?
+    /// Not when one of its parameters takes values that `a`'s does not.
+    fn may_be_narrower(&self, b: SymId, a: SymId, args: &[Arg]) -> bool {
+        let (a_signatures, b_signatures) = (self.signatures(a), self.signatures(b));
+        let ([(a_owner, a_params)], [(b_owner, b_params)]) =
+            (a_signatures.as_slice(), b_signatures.as_slice())
+        else {
+            return true;
+        };
+        let a_placed = self.placed(a_params, args);
+        let b_placed = self.placed(b_params, args);
+        for (pa, pb) in a_placed.iter().zip(&b_placed) {
+            let (Some(pa), Some(pb)) = (pa, pb) else {
+                return true;
+            };
+            let ta = self.eval(pa.ty, self.ctx_of(*a_owner));
+            let tb = self.eval(pb.ty, self.ctx_of(*b_owner));
+            if self.compatible(&tb, &ta) == Tri::No {
+                return false;
+            }
+        }
+        true
     }
 
     /// Is `a` a strictly better match than `b` for these arguments? Each of
@@ -2318,7 +2358,9 @@ impl<'m> KotlinResolver<'m> {
     /// Does the repository define a function or class of this name at all,
     /// in any language?
     fn defined(&self, name: &str) -> bool {
-        self.callables.contains_key(name) || self.other_names.contains(name)
+        self.callables.contains_key(name)
+            || self.other_names.contains(name)
+            || self.unread_names.contains(name)
     }
 
     /// Could `name`, written in this file, be a function or class of the
@@ -2490,6 +2532,12 @@ impl<'m> KotlinResolver<'m> {
     /// A call that is no member's and no visible extension's: a library
     /// function, unless the repository declares an extension it could be.
     fn outside_or_unseen(&self, receiver: &Ty, name: &str, why: String) -> Outcome {
+        if self.unread_names.contains(name) {
+            return Outcome::Unknown {
+                candidates: Vec::new(),
+                why: format!("a definition of `{name}` is in text that could not be read"),
+            };
+        }
         let elsewhere = self.extensions_anywhere(receiver, name);
         if elsewhere.is_empty() {
             return Outcome::External { why };
@@ -3514,6 +3562,12 @@ fn type_head(ty: &TypeExpr) -> Option<&str> {
         TypeExpr::Named { path, .. } => path.last().map(String::as_str),
         _ => None,
     }
+}
+
+/// An entry among the lambdas that stands for `this` after an `is` check.
+fn is_narrowed_this(lambda: &TypeExpr) -> bool {
+    matches!(lambda, TypeExpr::Bound(parts)
+        if matches!(parts.first(), Some(TypeExpr::Call { name, .. }) if name == THIS))
 }
 
 /// How many definitions enclosed the call a lambda is passed to.
