@@ -2036,8 +2036,14 @@ impl<'a> Walker<'a> {
             } else {
                 let (name, declared) = self.declared(declarator, base);
                 if let Some(name) = name {
+                    // `for (auto x : range)` binds `*range.begin()`.
                     let ty = if inferred {
-                        TypeExpr::Inner(Box::new(over))
+                        TypeExpr::Deref(Box::new(TypeExpr::Call {
+                            form: CallForm::Method,
+                            name: "begin".to_string(),
+                            qualifier: Vec::new(),
+                            receiver: Some(Box::new(over)),
+                        }))
                     } else {
                         declared
                     };

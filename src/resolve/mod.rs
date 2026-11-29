@@ -6,6 +6,7 @@
 //! The resolver never picks one of several same-named definitions by
 //! proximity or file order.
 
+mod c_family;
 pub(crate) mod ecma;
 pub mod generic;
 mod kotlin;
@@ -185,6 +186,11 @@ pub fn resolve_calls(db: &Database) -> anyhow::Result<()> {
         .iter()
         .any(|f| f.language == Some(Language::Kotlin));
     let kotlin = has_kotlin.then(|| kotlin::KotlinResolver::new(&model));
+    let has_c_family = model
+        .files
+        .iter()
+        .any(|f| matches!(f.language, Some(Language::C | Language::Cpp)));
+    let c_family = has_c_family.then(|| c_family::CFamilyResolver::new(&model));
     let generic = generic::GenericResolver::new(&model);
 
     let mut stmt = conn.prepare(
@@ -215,6 +221,10 @@ pub fn resolve_calls(db: &Database) -> anyhow::Result<()> {
             },
             Some(Language::Kotlin) if call.structured => match &kotlin {
                 Some(kotlin) => kotlin.resolve(call),
+                None => generic.resolve(call),
+            },
+            Some(Language::C | Language::Cpp) if call.structured => match &c_family {
+                Some(c_family) => c_family.resolve(call),
                 None => generic.resolve(call),
             },
             _ => generic.resolve(call),

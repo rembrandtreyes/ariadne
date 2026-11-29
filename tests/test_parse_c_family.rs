@@ -781,7 +781,13 @@ fn cpp_receivers_from_declarations() {
     assert_eq!(
         call(&r, "Unref").receiver_type,
         Some(deref(field(
-            TypeExpr::Inner(Box::new(item("map_"))),
+            // What a range-based `for` binds: `*map_.begin()`.
+            deref(TypeExpr::Call {
+                form: CallForm::Method,
+                name: "begin".into(),
+                qualifier: Vec::new(),
+                receiver: Some(Box::new(item("map_"))),
+            }),
             "second"
         )))
     );

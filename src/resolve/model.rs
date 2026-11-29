@@ -103,6 +103,8 @@ pub struct CallRow {
     /// True when the parser recorded call-site structure (form, qualifier,
     /// receiver). False for parsers that only give a name.
     pub structured: bool,
+    /// Number of arguments at the call site, when the parser counted them.
+    pub arg_count: Option<u32>,
 }
 
 /// One row of the `imports` table, as resolved by the import phase.
@@ -284,7 +286,7 @@ impl Model {
         {
             let mut stmt = conn.prepare(
                 "SELECT id, file_id, caller_symbol_id, callee_name, line, form, qualifier,
-                        receiver, receiver_type, module, col
+                        receiver, receiver_type, module, col, arg_count
                  FROM calls ORDER BY id",
             )?;
             let rows = stmt.query_map([], |row| {
@@ -300,6 +302,7 @@ impl Model {
                     row.get::<_, Option<String>>(8)?,
                     row.get::<_, Option<String>>(9)?,
                     row.get::<_, Option<i64>>(10)?,
+                    row.get::<_, Option<u32>>(11)?,
                 ))
             })?;
             for row in rows {
@@ -315,6 +318,7 @@ impl Model {
                     rt,
                     module,
                     col,
+                    arg_count,
                 ) = row?;
                 let Some(&file) = file_index.get(&file_id) else {
                     continue;
@@ -333,6 +337,7 @@ impl Model {
                         .map(|m| m.split("::").map(str::to_string).collect())
                         .unwrap_or_default(),
                     structured: col.is_some(),
+                    arg_count,
                 });
             }
         }
