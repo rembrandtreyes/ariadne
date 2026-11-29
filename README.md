@@ -39,7 +39,7 @@ Three open-source code-graph servers lead this field. The table records what eac
 |---|---|---|---|---|
 | Licence | MIT or Apache-2.0 | MIT | MIT | PolyForm Noncommercial |
 | Languages | 9 | 164 languages and file formats | 20+ | 18 |
-| Call resolution uses types | No: names and imports only | Yes | Not stated | Yes |
+| Call resolution uses types | Rust and Python; other languages by scope and import | Yes | Not stated | Yes |
 | Installer writes agent config | No | Yes | Yes | Yes |
 | File watcher | Yes | Yes | Yes | Yes |
 | Community detection | Yes | Yes | Not stated | Not stated |
@@ -56,7 +56,7 @@ Three open-source code-graph servers lead this field. The table records what eac
 
 [Serena](https://github.com/oraios/serena) takes a different route: it drives language servers instead of storing a graph, and adds symbol-level editing.
 
-**Known limits.** Ariadne matches call edges by name and import, not by type, so a call such as `Vec::new()` can be linked to an unrelated `new` defined in the repository. Setup takes manual steps: build the binary, run `ariadne index`, and add the server to your agent's MCP config.
+**Known limits.** Call edges are linked only on evidence: scope, import, qualifier or receiver type. Rust and Python resolve receivers from types; the other languages link what scope and imports decide and leave the rest unlinked with a label saying why, so their graphs miss method calls on values whose type is not written at the call. Setup takes manual steps: build the binary, run `ariadne index`, and add the server to your agent's MCP config.
 
 ## Install
 
@@ -440,7 +440,7 @@ Queries are fast after indexing because:
 | Ruby | tree-sitter | Yes | Yes | Yes |
 | PHP | tree-sitter | Yes | Yes | Yes |
 
-Call resolution is by name and import for every language; see Known limits above.
+How calls are resolved differs by language; see Known limits above.
 
 ## License
 

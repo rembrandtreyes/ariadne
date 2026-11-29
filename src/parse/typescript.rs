@@ -52,6 +52,8 @@ impl TypeScriptParser {
                                 .to_string(),
                             decorators: Vec::new(),
                             parent_name: parent_name.map(String::from),
+                            parent_index: None,
+                            facts: Default::default(),
                         });
                         Self::extract_symbols(child, source, result, Some(&qualified));
                     }
@@ -78,6 +80,8 @@ impl TypeScriptParser {
                             signature: format!("class {}", name),
                             decorators: Vec::new(),
                             parent_name: parent_name.map(String::from),
+                            parent_index: None,
+                            facts: Default::default(),
                         });
                         Self::extract_symbols(child, source, result, Some(&qualified));
                     }
@@ -104,6 +108,8 @@ impl TypeScriptParser {
                             signature: format!("interface {}", name),
                             decorators: Vec::new(),
                             parent_name: parent_name.map(String::from),
+                            parent_index: None,
+                            facts: Default::default(),
                         });
                     }
                 }
@@ -129,6 +135,8 @@ impl TypeScriptParser {
                             signature: format!("type {}", name),
                             decorators: Vec::new(),
                             parent_name: parent_name.map(String::from),
+                            parent_index: None,
+                            facts: Default::default(),
                         });
                     }
                 }
@@ -154,6 +162,8 @@ impl TypeScriptParser {
                             signature: format!("enum {}", name),
                             decorators: Vec::new(),
                             parent_name: parent_name.map(String::from),
+                            parent_index: None,
+                            facts: Default::default(),
                         });
                     }
                 }
@@ -185,6 +195,8 @@ impl TypeScriptParser {
                                 .to_string(),
                             decorators: Vec::new(),
                             parent_name: parent_name.map(String::from),
+                            parent_index: None,
+                            facts: Default::default(),
                         });
                     }
                 }
@@ -214,6 +226,7 @@ impl TypeScriptParser {
                             caller_name: caller,
                             callee_name: callee,
                             line: child.start_position().row as u32 + 1,
+                            ..Default::default()
                         });
                     }
                     // Recurse into arguments to find nested calls
@@ -488,6 +501,8 @@ impl TypeScriptParser {
                     signature: sig,
                     decorators: Vec::new(),
                     parent_name: parent_name.map(String::from),
+                    parent_index: None,
+                    facts: Default::default(),
                 });
 
                 // Recurse into the function body if it is a function value
@@ -511,6 +526,7 @@ impl TypeScriptParser {
                             caller_name: name.clone(),
                             callee_name: target,
                             line: child.start_position().row as u32 + 1,
+                            ..Default::default()
                         });
                     }
                 } else {
@@ -564,6 +580,7 @@ impl TypeScriptParser {
                             caller_name: caller.clone(),
                             callee_name: tag_name,
                             line: jsx_node.start_position().row as u32 + 1,
+                            ..Default::default()
                         });
                     }
                     break; // Only process the first identifier (the tag name)
@@ -592,6 +609,7 @@ impl TypeScriptParser {
                                         caller_name: caller.clone(),
                                         callee_name: ident,
                                         line: expr_child.start_position().row as u32 + 1,
+                                        ..Default::default()
                                     });
                                 }
                             }
@@ -795,6 +813,8 @@ impl LanguageParser for TypeScriptParser {
             signature: String::new(),
             decorators: Vec::new(),
             parent_name: None,
+            parent_index: None,
+            facts: Default::default(),
         });
 
         Self::extract_symbols(root, source, &mut result, None);

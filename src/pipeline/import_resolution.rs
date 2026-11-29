@@ -364,6 +364,10 @@ pub fn resolve_imports(db: &Database) -> anyhow::Result<()> {
     let mut resolved_count: usize = 0;
     let mut symbol_count: usize = 0;
 
+    // Python modules resolve by the interpreter's search order, not by
+    // relative file paths.
+    let python_index = crate::resolve::pymod::PyIndex::new(file_paths.keys().map(String::as_str));
+
     for (
         import_id,
         module_path,
@@ -374,19 +378,37 @@ pub fn resolve_imports(db: &Database) -> anyhow::Result<()> {
         original_name,
     ) in &imports
     {
-        // External-marked rows get exactly one chance: a tsconfig alias
-        // match. Bare package specifiers ("react") match no alias and stay
-        // external without any filesystem-shaped lookup.
-        if *is_external && expand_alias(module_path, &aliases).is_none() {
-            continue;
-        }
-
-        // Dispatch to language-appropriate resolution
         let lang = file_languages
             .get(file_id)
             .map(|s| s.as_str())
             .unwrap_or("");
-        let resolved_file = if lang == "rust" {
+
+        // External-marked rows get exactly one chance: a tsconfig alias
+        // match. Bare package specifiers ("react") match no alias and stay
+        // external without any filesystem-shaped lookup. Python parsers
+        // cannot tell a repository package from an installed one, so every
+        // Python import is looked up in the file tree.
+        if *is_external && lang != "python" && expand_alias(module_path, &aliases).is_none() {
+            continue;
+        }
+
+        let resolved_file = if lang == "python" {
+            // `from pkg import name` may name a submodule of `pkg`.
+            let wanted = original_name.as_deref().unwrap_or(imported_name);
+            let module = python_index.resolve_dotted(importing_file_path, module_path);
+            let direct = module
+                .as_ref()
+                .and_then(crate::resolve::pymod::module_file)
+                .and_then(|path| file_paths.get(path).copied());
+            let submodule = module
+                .as_ref()
+                .filter(|_| wanted != "*" && wanted != module_path.as_str())
+                .and_then(|m| python_index.submodule(m, wanted))
+                .as_ref()
+                .and_then(crate::resolve::pymod::module_file)
+                .and_then(|path| file_paths.get(path).copied());
+            direct.or(submodule)
+        } else if lang == "rust" {
             resolve_rust_module_path(module_path, importing_file_path, &file_paths)
         } else {
             resolve_module_path(module_path, importing_file_path, &aliases, &file_paths)

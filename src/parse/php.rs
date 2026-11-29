@@ -56,6 +56,8 @@ impl PhpParser {
                                 .to_string(),
                             decorators: Vec::new(),
                             parent_name: parent_name.map(String::from),
+                            parent_index: None,
+                            facts: Default::default(),
                         });
                     }
                 }
@@ -85,6 +87,8 @@ impl PhpParser {
                                 .to_string(),
                             decorators: Vec::new(),
                             parent_name: parent_name.map(String::from),
+                            parent_index: None,
+                            facts: Default::default(),
                         });
                     }
                 }
@@ -108,6 +112,8 @@ impl PhpParser {
                             signature: format!("class {}", name),
                             decorators: Vec::new(),
                             parent_name: parent_name.map(String::from),
+                            parent_index: None,
+                            facts: Default::default(),
                         });
                         Self::extract_symbols(child, source, result, Some(&qualified));
                     }
@@ -132,6 +138,8 @@ impl PhpParser {
                             signature: format!("interface {}", name),
                             decorators: Vec::new(),
                             parent_name: parent_name.map(String::from),
+                            parent_index: None,
+                            facts: Default::default(),
                         });
                     }
                 }
@@ -174,6 +182,8 @@ impl PhpParser {
                             signature: format!("trait {}", name),
                             decorators: Vec::new(),
                             parent_name: parent_name.map(String::from),
+                            parent_index: None,
+                            facts: Default::default(),
                         });
                         Self::extract_symbols(child, source, result, Some(&qualified));
                     }
@@ -199,6 +209,7 @@ impl PhpParser {
                             caller_name: caller,
                             callee_name: cls,
                             line: child.start_position().row as u32 + 1,
+                            ..Default::default()
                         });
                     }
                     // Also recurse into arguments for nested expressions
@@ -220,6 +231,7 @@ impl PhpParser {
                             caller_name: caller,
                             callee_name: callee,
                             line: child.start_position().row as u32 + 1,
+                            ..Default::default()
                         });
                     }
                 }

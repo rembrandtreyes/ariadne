@@ -41,9 +41,13 @@ pub fn ingest_parse_result(
 
     mark_test_file_symbols(path, result);
 
-    if let Err(e) = write::insert_symbols_batch(db, file_id, &result.symbols) {
-        errors.push(format!("Symbol insert error for {}: {}", abs_path, e));
-    }
+    let symbol_ids = match write::insert_symbols_batch(db, file_id, &result.symbols) {
+        Ok(ids) => ids,
+        Err(e) => {
+            errors.push(format!("Symbol insert error for {}: {}", abs_path, e));
+            Vec::new()
+        }
+    };
 
     if let Err(e) = write::insert_imports_batch(db, file_id, &result.imports) {
         errors.push(format!("Import insert error for {}: {}", abs_path, e));
@@ -53,49 +57,143 @@ pub fn ingest_parse_result(
         errors.push(format!("Parse-error-count update for {}: {}", abs_path, e));
     }
 
-    // Insert calls: look up caller symbol IDs by name within this file
-    if !result.calls.is_empty() {
-        let mut name_to_id = std::collections::HashMap::new();
-        match crate::db::query::get_file_symbols(db, file_id) {
-            Ok(syms) => {
-                for s in &syms {
-                    name_to_id.insert(s.name.clone(), s.id);
-                    name_to_id.insert(s.qualified_name.clone(), s.id);
-                }
-            }
-            Err(e) => {
-                // Without the map every call in this file would be dropped
-                // on the floor — say so instead of silently degrading.
-                errors.push(format!(
-                    "Caller-symbol lookup error for {}: {}",
-                    abs_path, e
-                ));
-            }
-        }
+    if let Err(e) = write::insert_file_facts(db, file_id, result) {
+        errors.push(format!("File-facts insert error for {}: {}", abs_path, e));
+    }
 
-        match db.conn().prepare(&format!(
-            "INSERT INTO calls (caller_symbol_id, callee_name, file_id, line, confidence, resolution)
-             VALUES (?1, ?2, ?3, ?4, 0.5, '{}')",
-            crate::db::RESOLUTION_UNRESOLVED,
-        )) {
-            Ok(mut stmt) => {
-                for call in &result.calls {
-                    if let Some(&cid) = name_to_id.get(&call.caller_name) {
-                        if let Err(e) =
-                            stmt.execute(rusqlite::params![cid, call.callee_name, file_id, call.line])
-                        {
-                            errors.push(format!("Call insert error for {}: {}", abs_path, e));
-                        }
-                    }
-                }
-            }
-            Err(e) => {
-                errors.push(format!("Call statement prepare error for {}: {}", abs_path, e));
-            }
-        }
+    if !result.calls.is_empty() {
+        errors.extend(insert_calls(db, file_id, &abs_path, result, &symbol_ids));
     }
 
     Ok(errors)
+}
+
+/// The symbol a call belongs to.
+///
+/// Parsers that track scopes say so directly (`caller_index`). The others
+/// give a name; several definitions in one file can share it (`new`), so
+/// pick the innermost one whose lines contain the call. A call outside every
+/// definition belongs to the file's module symbol.
+fn caller_for(
+    call: &crate::parse::types::ParsedCall,
+    symbols: &[crate::parse::types::ParsedSymbol],
+    symbol_ids: &[i64],
+) -> Option<i64> {
+    if let Some(index) = call.caller_index {
+        return symbol_ids.get(index).copied();
+    }
+    let mut best: Option<(u32, usize)> = None;
+    for (index, sym) in symbols.iter().enumerate() {
+        let matches = sym.name == call.caller_name || sym.qualified_name == call.caller_name;
+        if matches && sym.line_start <= call.line && call.line <= sym.line_end {
+            let span = sym.line_end - sym.line_start;
+            if best.is_none_or(|(s, _)| span < s) {
+                best = Some((span, index));
+            }
+        }
+    }
+    if best.is_none() {
+        // Fall back to any definition with that name, last one first, which
+        // is what earlier indexes did.
+        best = symbols
+            .iter()
+            .enumerate()
+            .rev()
+            .find(|(_, sym)| sym.name == call.caller_name || sym.qualified_name == call.caller_name)
+            .map(|(index, _)| (0, index));
+    }
+    best.and_then(|(_, index)| symbol_ids.get(index).copied())
+}
+
+fn insert_calls(
+    db: &Database,
+    file_id: i64,
+    abs_path: &str,
+    result: &ParseResult,
+    symbol_ids: &[i64],
+) -> Vec<String> {
+    let mut errors = Vec::new();
+    let mut stmt = match db.conn().prepare(&format!(
+        "INSERT INTO calls (caller_symbol_id, callee_name, file_id, line, confidence, resolution,
+                            col, form, qualifier, receiver, receiver_type, module, arg_count)
+         VALUES (?1, ?2, ?3, ?4, 0.0, '{}', ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
+        crate::db::RESOLUTION_UNRESOLVED,
+    )) {
+        Ok(stmt) => stmt,
+        Err(e) => {
+            errors.push(format!(
+                "Call statement prepare error for {}: {}",
+                abs_path, e
+            ));
+            return errors;
+        }
+    };
+
+    let mut module_symbol: Option<i64> = None;
+    for call in &result.calls {
+        let caller = match caller_for(call, &result.symbols, symbol_ids) {
+            Some(id) => id,
+            None => match module_symbol {
+                Some(id) => id,
+                None => {
+                    let last_line = result
+                        .symbols
+                        .iter()
+                        .map(|s| s.line_end)
+                        .chain(result.calls.iter().map(|c| c.line))
+                        .max()
+                        .unwrap_or(1);
+                    match write::insert_symbol(
+                        db,
+                        file_id,
+                        write::MODULE_SYMBOL,
+                        write::MODULE_SYMBOL,
+                        "module",
+                        1,
+                        last_line,
+                        false,
+                        false,
+                        "",
+                        "[]",
+                        None,
+                    ) {
+                        Ok(id) => {
+                            module_symbol = Some(id);
+                            id
+                        }
+                        Err(e) => {
+                            errors.push(format!(
+                                "Module symbol insert error for {}: {}",
+                                abs_path, e
+                            ));
+                            continue;
+                        }
+                    }
+                }
+            },
+        };
+        let receiver_type = call
+            .receiver_type
+            .as_ref()
+            .and_then(|t| serde_json::to_string(t).ok());
+        let module = (!call.module.is_empty()).then(|| call.module.join("::"));
+        if let Err(e) = stmt.execute(rusqlite::params![
+            caller,
+            call.callee_name,
+            file_id,
+            call.line,
+            call.col,
+            call.form.as_str(),
+            call.qualifier,
+            call.receiver,
+            receiver_type,
+            module,
+            call.arg_count,
+        ]) {
+            errors.push(format!("Call insert error for {}: {}", abs_path, e));
+        }
+    }
+    errors
 }
 
 /// Phase 2: Parse all discovered files in parallel using rayon.

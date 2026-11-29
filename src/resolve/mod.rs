@@ -1,0 +1,216 @@
+//! Call resolution: decide, for every call site, which definition it runs.
+//!
+//! A call is linked only on evidence — the scope the name is written in, an
+//! import, a qualifier path, or the receiver's type. When the evidence leaves
+//! several definitions, or none, the call is labelled and left unlinked.
+//! The resolver never picks one of several same-named definitions by
+//! proximity or file order.
+
+pub mod generic;
+pub mod macros;
+pub mod model;
+pub mod pymod;
+mod python;
+mod rust;
+mod rust_ty;
+mod std_rust;
+
+use rusqlite::params;
+
+use crate::db::Database;
+use crate::parse::types::Language;
+
+use model::{Model, SymId};
+
+/// Why a call was linked, or why it was not. Stored in `calls.resolution`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Label {
+    /// Linked: the name resolves to a definition in the same file by the
+    /// language's scope rules.
+    SameFile,
+    /// Linked: the name reaches the definition through an import.
+    Import,
+    /// Linked: the language's scope rules reach a definition in another
+    /// file without an import (same package or namespace).
+    Scope,
+    /// Linked: a qualifier path (`Type::f`, `module.f`) names the definition.
+    Qualified,
+    /// Linked: the receiver's type provides the method.
+    ReceiverType,
+    /// Linked: the repository has exactly one definition with this name and
+    /// the language gives no scope evidence to prefer.
+    NameUnique,
+    /// Not linked: several definitions remain possible.
+    Ambiguous,
+    /// Not linked: the receiver's type or the name could not be determined.
+    Unknown,
+    /// Not linked: the callee is defined outside the repository.
+    External,
+    /// Not linked: a language or runtime built-in.
+    Builtin,
+    /// Not linked: a call through a local value such as a callback.
+    Local,
+    /// Not linked: a macro invocation.
+    Macro,
+    /// Not linked: a tuple-struct or enum-variant constructor.
+    Constructor,
+}
+
+impl Label {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::SameFile => "same_file",
+            Self::Import => "import_guided",
+            Self::Scope => "scope",
+            Self::Qualified => "qualified",
+            Self::ReceiverType => "receiver_type",
+            Self::NameUnique => "name_unique",
+            Self::Ambiguous => "ambiguous",
+            Self::Unknown => "unknown",
+            Self::External => "external",
+            Self::Builtin => "builtin",
+            Self::Local => "local",
+            Self::Macro => "macro",
+            Self::Constructor => "constructor",
+        }
+    }
+
+    /// Confidence stored with the edge. Evidence-backed links are certain as
+    /// far as static analysis goes; a unique-name link is a weaker claim.
+    fn confidence(self) -> f64 {
+        match self {
+            Self::SameFile | Self::Import | Self::Scope | Self::Qualified | Self::ReceiverType => {
+                1.0
+            }
+            Self::NameUnique => 0.8,
+            _ => 0.0,
+        }
+    }
+}
+
+/// Labels a linked call can carry.
+pub const LINKED_LABELS: &[&str] = &[
+    "same_file",
+    "import_guided",
+    "scope",
+    "qualified",
+    "receiver_type",
+    "name_unique",
+];
+
+/// The resolver's verdict on one call site.
+#[derive(Debug, Clone)]
+pub struct Decision {
+    pub target: Option<SymId>,
+    pub label: Label,
+    /// One line on why, for people and agents.
+    pub evidence: String,
+    /// Definitions that were still possible: the target alone when linked,
+    /// the contenders when ambiguous, same-named methods when unknown.
+    pub candidates: Vec<SymId>,
+}
+
+impl Decision {
+    pub fn linked(target: SymId, label: Label, evidence: impl Into<String>) -> Self {
+        Self {
+            target: Some(target),
+            label,
+            evidence: evidence.into(),
+            candidates: vec![target],
+        }
+    }
+
+    pub fn unlinked(label: Label, evidence: impl Into<String>) -> Self {
+        Self {
+            target: None,
+            label,
+            evidence: evidence.into(),
+            candidates: Vec::new(),
+        }
+    }
+
+    pub fn ambiguous(candidates: Vec<SymId>, evidence: impl Into<String>) -> Self {
+        let count = candidates.len();
+        Self {
+            target: None,
+            label: Label::Ambiguous,
+            evidence: format!("{} ({count} candidates)", evidence.into()),
+            candidates,
+        }
+    }
+}
+
+/// Resolve every call in the index and store the verdicts.
+///
+/// Recomputes all rows from the stored call-site facts, so running it twice
+/// gives the same result, and a watch-mode re-index of one file re-resolves
+/// calls from every other file that may now point somewhere else.
+pub fn resolve_calls(db: &Database) -> anyhow::Result<()> {
+    macros::synthesize_macro_functions(db)?;
+    let conn = db.conn();
+    let model = Model::load(conn)?;
+    if model.calls.is_empty() {
+        return Ok(());
+    }
+
+    let has_rust = model
+        .files
+        .iter()
+        .any(|f| f.language == Some(Language::Rust));
+    let rust = has_rust.then(|| rust::RustResolver::new(&model));
+    let has_python = model
+        .files
+        .iter()
+        .any(|f| f.language == Some(Language::Python));
+    let python = has_python.then(|| python::PythonResolver::new(&model));
+    let generic = generic::GenericResolver::new(&model);
+
+    let mut stmt = conn.prepare(
+        "UPDATE calls
+         SET callee_symbol_id = ?1, confidence = ?2, resolution = ?3, evidence = ?4,
+             candidate_count = ?5, candidates = ?6
+         WHERE id = ?7",
+    )?;
+    let mut linked = 0usize;
+    for call in &model.calls {
+        let language = model.files[call.file].language;
+        let decision = match language {
+            Some(Language::Rust) if call.structured => match &rust {
+                Some(rust) => rust.resolve(call),
+                None => generic.resolve(call),
+            },
+            Some(Language::Python) if call.structured => match &python {
+                Some(python) => python.resolve(call),
+                None => generic.resolve(call),
+            },
+            _ => generic.resolve(call),
+        };
+        if decision.target.is_some() {
+            linked += 1;
+        }
+        let candidate_ids: Vec<i64> = decision
+            .candidates
+            .iter()
+            .map(|&c| model.symbols[c].id)
+            .collect();
+        let candidates = (decision.target.is_none() && !candidate_ids.is_empty())
+            .then(|| serde_json::to_string(&candidate_ids))
+            .transpose()?;
+        stmt.execute(params![
+            decision.target.map(|t| model.symbols[t].id),
+            decision.label.confidence(),
+            decision.label.as_str(),
+            decision.evidence,
+            candidate_ids.len() as i64,
+            candidates,
+            call.id,
+        ])?;
+    }
+
+    let total = model.calls.len();
+    eprintln!(
+        "Call resolution: {linked}/{total} call sites linked on evidence ({:.0}%); the rest are labelled",
+        linked as f64 / total as f64 * 100.0
+    );
+    Ok(())
+}

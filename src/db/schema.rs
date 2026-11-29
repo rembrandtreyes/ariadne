@@ -41,7 +41,11 @@ CREATE TABLE IF NOT EXISTS symbols (
     is_test BOOLEAN DEFAULT FALSE,
     decorators TEXT DEFAULT '',
     signature TEXT DEFAULT '',
-    community_id INTEGER
+    community_id INTEGER,
+    -- Position of the symbol in its file's parse output.
+    ordinal INTEGER,
+    -- Type-level facts stated by the declaration (JSON), read by the resolver.
+    facts TEXT
 );
 
 -- Imports table
@@ -66,7 +70,31 @@ CREATE TABLE IF NOT EXISTS calls (
     file_id INTEGER NOT NULL REFERENCES files(id) ON DELETE CASCADE,
     line INTEGER NOT NULL,
     confidence REAL NOT NULL DEFAULT 0.5,
-    resolution TEXT NOT NULL DEFAULT 'unresolved'
+    resolution TEXT NOT NULL DEFAULT 'unresolved',
+    -- What the parser saw at the call site.
+    col INTEGER,
+    form TEXT NOT NULL DEFAULT 'free',
+    qualifier TEXT,
+    receiver TEXT,
+    receiver_type TEXT,
+    module TEXT,
+    arg_count INTEGER,
+    -- Why the resolver linked the call, or why it did not.
+    evidence TEXT,
+    -- How many definitions were still possible when the resolver decided.
+    candidate_count INTEGER,
+    -- Symbol ids of those definitions when the call is ambiguous (JSON).
+    candidates TEXT
+);
+
+-- Per-file facts the resolver reads: fields, scope bindings, heritage (JSON).
+CREATE TABLE IF NOT EXISTS file_facts (
+    file_id INTEGER PRIMARY KEY REFERENCES files(id) ON DELETE CASCADE,
+    fields TEXT NOT NULL DEFAULT '[]',
+    bindings TEXT NOT NULL DEFAULT '[]',
+    heritage TEXT NOT NULL DEFAULT '[]',
+    -- Macro definitions that generate functions, and item-level invocations.
+    macros TEXT NOT NULL DEFAULT '{}'
 );
 
 -- Heritage table
@@ -240,6 +268,30 @@ pub fn create_tables(conn: &Connection) -> anyhow::Result<()> {
         conn.execute("ALTER TABLE imports ADD COLUMN original_name TEXT", [])?;
     }
 
+    // Call-site and resolver columns postdate shipped databases. Rows written
+    // before them keep NULLs until the next `ariadne index`.
+    add_missing_columns(
+        conn,
+        "calls",
+        &[
+            ("col", "INTEGER"),
+            ("form", "TEXT NOT NULL DEFAULT 'free'"),
+            ("qualifier", "TEXT"),
+            ("receiver", "TEXT"),
+            ("receiver_type", "TEXT"),
+            ("module", "TEXT"),
+            ("arg_count", "INTEGER"),
+            ("evidence", "TEXT"),
+            ("candidate_count", "INTEGER"),
+            ("candidates", "TEXT"),
+        ],
+    )?;
+    add_missing_columns(
+        conn,
+        "symbols",
+        &[("ordinal", "INTEGER"), ("facts", "TEXT")],
+    )?;
+
     // FTS5 virtual table for hybrid search
     let fts_exists: bool = conn.query_row(
         "SELECT COUNT(*) > 0 FROM sqlite_master WHERE type='table' AND name='symbols_fts'",
@@ -255,5 +307,26 @@ pub fn create_tables(conn: &Connection) -> anyhow::Result<()> {
         )?;
     }
 
+    Ok(())
+}
+
+/// Add columns that a database created by an older build lacks.
+fn add_missing_columns(
+    conn: &Connection,
+    table: &str,
+    columns: &[(&str, &str)],
+) -> anyhow::Result<()> {
+    let mut stmt = conn.prepare(&format!("SELECT name FROM pragma_table_info('{table}')"))?;
+    let existing: Vec<String> = stmt
+        .query_map([], |row| row.get(0))?
+        .collect::<Result<_, _>>()?;
+    for (name, definition) in columns {
+        if !existing.iter().any(|e| e == name) {
+            conn.execute(
+                &format!("ALTER TABLE {table} ADD COLUMN {name} {definition}"),
+                [],
+            )?;
+        }
+    }
     Ok(())
 }

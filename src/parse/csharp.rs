@@ -62,6 +62,8 @@ impl CSharpParser {
                             signature: format!("class {}", name),
                             decorators: Vec::new(),
                             parent_name: parent_name.map(String::from),
+                            parent_index: None,
+                            facts: Default::default(),
                         });
                         Self::extract_symbols(child, source, result, Some(&qualified));
                     }
@@ -87,6 +89,8 @@ impl CSharpParser {
                             signature: format!("interface {}", name),
                             decorators: Vec::new(),
                             parent_name: parent_name.map(String::from),
+                            parent_index: None,
+                            facts: Default::default(),
                         });
                     }
                 }
@@ -111,6 +115,8 @@ impl CSharpParser {
                             signature: format!("enum {}", name),
                             decorators: Vec::new(),
                             parent_name: parent_name.map(String::from),
+                            parent_index: None,
+                            facts: Default::default(),
                         });
                     }
                 }
@@ -141,6 +147,8 @@ impl CSharpParser {
                                 .to_string(),
                             decorators: Vec::new(),
                             parent_name: parent_name.map(String::from),
+                            parent_index: None,
+                            facts: Default::default(),
                         });
                     }
                 }
@@ -171,6 +179,8 @@ impl CSharpParser {
                                 .to_string(),
                             decorators: Vec::new(),
                             parent_name: parent_name.map(String::from),
+                            parent_index: None,
+                            facts: Default::default(),
                         });
                         Self::extract_symbols(child, source, result, Some(&qualified));
                     }
@@ -202,6 +212,8 @@ impl CSharpParser {
                                 .to_string(),
                             decorators: Vec::new(),
                             parent_name: parent_name.map(String::from),
+                            parent_index: None,
+                            facts: Default::default(),
                         });
                     }
                 }
@@ -239,6 +251,8 @@ impl CSharpParser {
                                                 .to_string(),
                                             decorators: Vec::new(),
                                             parent_name: parent_name.map(String::from),
+                                            parent_index: None,
+                                            facts: Default::default(),
                                         });
                                     }
                                 }
@@ -276,6 +290,7 @@ impl CSharpParser {
                             caller_name: caller,
                             callee_name: callee,
                             line: child.start_position().row as u32 + 1,
+                            ..Default::default()
                         });
                     }
                     Self::extract_symbols(child, source, result, parent_name);
@@ -292,6 +307,7 @@ impl CSharpParser {
                             caller_name: caller,
                             callee_name: callee,
                             line: child.start_position().row as u32 + 1,
+                            ..Default::default()
                         });
                     }
                     Self::extract_symbols(child, source, result, parent_name);

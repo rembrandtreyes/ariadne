@@ -53,6 +53,8 @@ impl GoParser {
                                 .to_string(),
                             decorators: Vec::new(),
                             parent_name: parent_name.map(String::from),
+                            parent_index: None,
+                            facts: Default::default(),
                         });
                         Self::extract_symbols(child, source, result, Some(&qualified));
                     }
@@ -85,6 +87,8 @@ impl GoParser {
                                 .to_string(),
                             decorators: Vec::new(),
                             parent_name: Some(receiver.clone()),
+                            parent_index: None,
+                            facts: Default::default(),
                         });
                         Self::extract_symbols(
                             child,
@@ -117,6 +121,7 @@ impl GoParser {
                             caller_name: caller,
                             callee_name: callee,
                             line: child.start_position().row as u32 + 1,
+                            ..Default::default()
                         });
                     }
                 }
@@ -158,6 +163,8 @@ impl GoParser {
                         signature: format!("type {}", name),
                         decorators: Vec::new(),
                         parent_name: None,
+                        parent_index: None,
+                        facts: Default::default(),
                     });
                 }
             }
@@ -199,6 +206,8 @@ impl GoParser {
                         signature: format!("{} {}", sig_prefix, name),
                         decorators: Vec::new(),
                         parent_name: None,
+                        parent_index: None,
+                        facts: Default::default(),
                     });
                 }
             }

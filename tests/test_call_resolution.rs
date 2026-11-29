@@ -363,10 +363,11 @@ fn test_dangling_import_after_rename_is_queryable() {
 }
 
 #[test]
-fn test_same_service_fallback_tiebreak_is_path_ordered() {
-    // Two exported symbols share a name in one service; a call with no
-    // import context falls to pass 4 (same_service). The winner must be
-    // decided by (is_exported DESC, path ASC, ...) — never by insert order.
+fn test_same_named_definitions_without_evidence_are_not_tie_broken() {
+    // Two exported symbols share a name in one service, and the caller
+    // imports neither. The resolver used to pick one by path order (pass 4,
+    // `same_service`). A link chosen that way is a guess: it must now stay
+    // unlinked, whatever order the rows were inserted in.
     let db = Database::open_in_memory().expect("db");
     let conn = db.conn();
     conn.execute(
@@ -408,22 +409,32 @@ fn test_same_service_fallback_tiebreak_is_path_ordered() {
 
     resolve_calls(&db).expect("resolve");
 
-    let conn = db.conn();
-    let (winner_path, resolution): (String, String) = conn
+    let (callee, resolution): (Option<i64>, String) = db
+        .conn()
         .query_row(
-            "SELECT f.path, c.resolution FROM calls c
-             JOIN symbols s ON s.id = c.callee_symbol_id
-             JOIN files f ON f.id = s.file_id
-             WHERE c.callee_name = 'dup'",
+            "SELECT callee_symbol_id, resolution FROM calls WHERE callee_name = 'dup'",
             [],
             |r| Ok((r.get(0)?, r.get(1)?)),
         )
-        .expect("dup call resolved");
-    assert_eq!(resolution, "same_service");
+        .expect("dup call row");
     assert_eq!(
-        winner_path, "src/aa_dup.ts",
-        "tie-break must be path-ordered, not insert-ordered"
+        callee, None,
+        "a call must not be linked to one of several same-named definitions \
+         without import or scope evidence"
     );
+    assert_eq!(resolution, "unknown");
+
+    // No linked call anywhere was chosen from more than one candidate.
+    let tie_breaks: i64 = db
+        .conn()
+        .query_row(
+            "SELECT COUNT(*) FROM calls
+             WHERE callee_symbol_id IS NOT NULL AND candidate_count != 1",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(tie_breaks, 0);
 }
 
 #[test]

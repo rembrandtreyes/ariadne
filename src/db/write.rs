@@ -96,17 +96,22 @@ pub fn insert_symbol(
 }
 
 /// Batch-insert parsed symbols for a file.
+///
+/// Returns the new row ids in parse order, so callers can map
+/// `parent_index` / `caller_index` values to ids.
 pub fn insert_symbols_batch(
     db: &Database,
     file_id: i64,
     symbols: &[ParsedSymbol],
-) -> anyhow::Result<()> {
-    for sym in symbols {
+) -> anyhow::Result<Vec<i64>> {
+    let mut ids = Vec::with_capacity(symbols.len());
+    let default_facts = crate::parse::types::SymbolFacts::default();
+    for (ordinal, sym) in symbols.iter().enumerate() {
         let decorators_json = serde_json::to_string(&sym.decorators).unwrap_or_default();
         // A symbol is a test if its decorators include "test" (set by language parsers
         // for #[test] functions and symbols inside #[cfg(test)] modules).
         let is_test = sym.decorators.iter().any(|d| d == "test");
-        insert_symbol(
+        let id = insert_symbol(
             db,
             file_id,
             &sym.name,
@@ -120,7 +125,58 @@ pub fn insert_symbols_batch(
             &decorators_json,
             None,
         )?;
+        let facts = (sym.facts != default_facts)
+            .then(|| serde_json::to_string(&sym.facts))
+            .transpose()?;
+        db.conn().execute(
+            "UPDATE symbols SET ordinal = ?1, facts = ?2 WHERE id = ?3",
+            params![ordinal as i64, facts, id],
+        )?;
+        ids.push(id);
     }
+    for (sym, id) in symbols.iter().zip(&ids) {
+        if let Some(parent) = sym.parent_index.and_then(|i| ids.get(i)) {
+            db.conn().execute(
+                "UPDATE symbols SET parent_symbol_id = ?1 WHERE id = ?2",
+                params![parent, id],
+            )?;
+        }
+    }
+    Ok(ids)
+}
+
+/// Name of the synthetic symbol that owns calls written at module level.
+pub const MODULE_SYMBOL: &str = "<module>";
+
+/// Store the per-file facts the resolver reads.
+pub fn insert_file_facts(
+    db: &Database,
+    file_id: i64,
+    result: &crate::parse::types::ParseResult,
+) -> anyhow::Result<()> {
+    if result.fields.is_empty()
+        && result.bindings.is_empty()
+        && result.heritage.is_empty()
+        && result.macro_fns.is_empty()
+        && result.macro_calls.is_empty()
+    {
+        return Ok(());
+    }
+    let macros = serde_json::json!({
+        "defs": result.macro_fns,
+        "calls": result.macro_calls,
+    });
+    db.conn().execute(
+        "INSERT OR REPLACE INTO file_facts (file_id, fields, bindings, heritage, macros)
+         VALUES (?1, ?2, ?3, ?4, ?5)",
+        params![
+            file_id,
+            serde_json::to_string(&result.fields)?,
+            serde_json::to_string(&result.bindings)?,
+            serde_json::to_string(&result.heritage)?,
+            macros.to_string(),
+        ],
+    )?;
     Ok(())
 }
 

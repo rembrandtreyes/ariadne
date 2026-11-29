@@ -249,7 +249,7 @@ fn test_incremental_reindex_keeps_fts_search_fresh() {
 
 #[test]
 fn test_incremental_relabels_stale_edges_after_edit() {
-    // Cross-file scenario: b.py calls helper() defined in a.py. Editing a.py
+    // Cross-file scenario: b.py imports and calls helper() from a.py. Editing a.py
     // deletes and re-inserts its symbols; the FK nulls b.py's resolved edge
     // but leaves its old label. Post-reindex resolution must reset that row
     // — otherwise it stays counted as resolved while pointing at nothing.
@@ -261,7 +261,11 @@ fn test_incremental_relabels_stale_edges_after_edit() {
     let root = dir.path();
     fs::create_dir_all(root.join("src")).unwrap();
     fs::write(root.join("src/a.py"), "def helper():\n    pass\n").unwrap();
-    fs::write(root.join("src/b.py"), "def caller():\n    helper()\n").unwrap();
+    fs::write(
+        root.join("src/b.py"),
+        "from a import helper\n\ndef caller():\n    helper()\n",
+    )
+    .unwrap();
 
     let db = indexed(root);
     assert_eq!(
