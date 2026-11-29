@@ -575,6 +575,27 @@ misses fewer references than the hook-off arm. If neither does, it is not
 met, and this file will say so. Each run's outcome is added below as it
 is, whichever way it goes.
 
+### Outcome of the second run: not met
+
+`edit-2`, 32 runs, 2026-11-29, the bare request:
+
+```bash
+python3 bench/agent/edits.py gate --run-id edit-2
+```
+
+| Check | Result | Measured |
+|---|---|---|
+| fewer missed references with the hook on | FAIL | 0 against 0 of 300 per arm; fewer in 0 pairs, more in 0, p = 1.0000 |
+
+| Arm | Runs | References | Missed | Wrongly renamed | Median tokens | Median turns |
+|---|---|---|---|---|---|---|
+| `hook-off` | 16 | 300 | 0 | 0 | 169,977 | 30.5 |
+| `hook-on` | 16 | 300 | 0 | 0 | 195,372 | 29.5 |
+
+Asked in one sentence and told nothing about callers, the agent still
+found and renamed every reference in every run, with the hook and without
+it. The hook again cost more, 15% at the median.
+
 ### Limits of this track
 
 - Scoring is by line, from the diff. Nothing is compiled, so a rename done

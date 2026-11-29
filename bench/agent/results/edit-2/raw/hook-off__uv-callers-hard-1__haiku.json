@@ -1,0 +1,43 @@
+{
+ "arm": "hook-off",
+ "task": "uv-callers-hard-1",
+ "repo": "uv",
+ "tier": "haiku",
+ "new_name": "workspace_renamed",
+ "references": 22,
+ "missed": 0,
+ "wrong": 0,
+ "definition_renamed": true,
+ "missed_places": [],
+ "wrong_places": [],
+ "hook_ran": 0,
+ "hook_spoke": 0,
+ "diff_lines": 88,
+ "finished": true,
+ "stop": "success",
+ "turns": 39,
+ "tool_calls": 38,
+ "tool_calls_by_name": {
+  "Read": 13,
+  "ToolSearch": 1,
+  "mcp__ariadne__impact": 2,
+  "Grep": 10,
+  "Bash": 1,
+  "Edit": 11
+ },
+ "graph_tool_calls": 2,
+ "billed_tokens": 412073,
+ "usage": {
+  "input_tokens": 28,
+  "cache_creation_input_tokens": 43609,
+  "cache_read_input_tokens": 348661,
+  "output_tokens": 19775
+ },
+ "cost_usd": 0.022098709999999997,
+ "wall_seconds": 93.54,
+ "model": "claude-haiku-5-5",
+ "tools_offered": 9,
+ "mcp_servers": [
+  "ariadne:connected"
+ ]
+}

@@ -1,0 +1,42 @@
+{
+ "arm": "hook-on",
+ "task": "impeccable-callers-hard-1",
+ "repo": "impeccable",
+ "tier": "haiku",
+ "new_name": "read_json_renamed",
+ "references": 28,
+ "missed": 0,
+ "wrong": 0,
+ "definition_renamed": true,
+ "missed_places": [],
+ "wrong_places": [],
+ "hook_ran": 8,
+ "hook_spoke": 8,
+ "diff_lines": 119,
+ "finished": true,
+ "stop": "success",
+ "turns": 16,
+ "tool_calls": 15,
+ "tool_calls_by_name": {
+  "Read": 1,
+  "ToolSearch": 1,
+  "mcp__ariadne__impact": 1,
+  "Grep": 4,
+  "Edit": 8
+ },
+ "graph_tool_calls": 1,
+ "billed_tokens": 136695,
+ "usage": {
+  "input_tokens": 16,
+  "cache_creation_input_tokens": 17562,
+  "cache_read_input_tokens": 115211,
+  "output_tokens": 3906
+ },
+ "cost_usd": 0.00661911,
+ "wall_seconds": 24.0,
+ "model": "claude-haiku-5-5",
+ "tools_offered": 9,
+ "mcp_servers": [
+  "ariadne:connected"
+ ]
+}

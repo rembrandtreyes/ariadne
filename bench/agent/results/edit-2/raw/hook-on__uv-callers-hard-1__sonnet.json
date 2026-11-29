@@ -1,0 +1,43 @@
+{
+ "arm": "hook-on",
+ "task": "uv-callers-hard-1",
+ "repo": "uv",
+ "tier": "sonnet",
+ "new_name": "workspace_renamed",
+ "references": 22,
+ "missed": 0,
+ "wrong": 0,
+ "definition_renamed": true,
+ "missed_places": [],
+ "wrong_places": [],
+ "hook_ran": 10,
+ "hook_spoke": 6,
+ "diff_lines": 88,
+ "finished": true,
+ "stop": "success",
+ "turns": 25,
+ "tool_calls": 24,
+ "tool_calls_by_name": {
+  "ToolSearch": 1,
+  "Read": 4,
+  "mcp__ariadne__impact": 2,
+  "Grep": 5,
+  "Edit": 11,
+  "Bash": 1
+ },
+ "graph_tool_calls": 2,
+ "billed_tokens": 180054,
+ "usage": {
+  "input_tokens": 24,
+  "cache_creation_input_tokens": 19628,
+  "cache_read_input_tokens": 155245,
+  "output_tokens": 5157
+ },
+ "cost_usd": 0.14565450000000002,
+ "wall_seconds": 37.95,
+ "model": "claude-sonnet-5-5",
+ "tools_offered": 9,
+ "mcp_servers": [
+  "ariadne:connected"
+ ]
+}

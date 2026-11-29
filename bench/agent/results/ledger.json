@@ -2019,6 +2019,134 @@
   {
    "run": "edit-1",
    "what": "hook-on__uv-callers-hard-2__sonnet"
+  },
+  {
+   "run": "edit-2",
+   "what": "hook-off__axum-callers-typed-1__sonnet"
+  },
+  {
+   "run": "edit-2",
+   "what": "hook-off__axum-callers-typed-1__haiku"
+  },
+  {
+   "run": "edit-2",
+   "what": "hook-on__axum-callers-typed-1__haiku"
+  },
+  {
+   "run": "edit-2",
+   "what": "hook-on__axum-callers-typed-1__sonnet"
+  },
+  {
+   "run": "edit-2",
+   "what": "hook-off__axum-callers-typed-2__haiku"
+  },
+  {
+   "run": "edit-2",
+   "what": "hook-on__axum-callers-typed-2__haiku"
+  },
+  {
+   "run": "edit-2",
+   "what": "hook-off__axum-callers-typed-2__sonnet"
+  },
+  {
+   "run": "edit-2",
+   "what": "hook-on__axum-callers-typed-2__sonnet"
+  },
+  {
+   "run": "edit-2",
+   "what": "hook-off__impeccable-callers-hard-1__haiku"
+  },
+  {
+   "run": "edit-2",
+   "what": "hook-on__impeccable-callers-hard-1__haiku"
+  },
+  {
+   "run": "edit-2",
+   "what": "hook-off__impeccable-callers-hard-1__sonnet"
+  },
+  {
+   "run": "edit-2",
+   "what": "hook-on__impeccable-callers-hard-1__sonnet"
+  },
+  {
+   "run": "edit-2",
+   "what": "hook-off__impeccable-callers-hard-2__haiku"
+  },
+  {
+   "run": "edit-2",
+   "what": "hook-on__impeccable-callers-hard-2__haiku"
+  },
+  {
+   "run": "edit-2",
+   "what": "hook-off__impeccable-callers-hard-2__sonnet"
+  },
+  {
+   "run": "edit-2",
+   "what": "hook-on__impeccable-callers-hard-2__sonnet"
+  },
+  {
+   "run": "edit-2",
+   "what": "hook-off__tauri-callers-hard-1__haiku"
+  },
+  {
+   "run": "edit-2",
+   "what": "hook-on__tauri-callers-hard-1__haiku"
+  },
+  {
+   "run": "edit-2",
+   "what": "hook-off__tauri-callers-hard-1__sonnet"
+  },
+  {
+   "run": "edit-2",
+   "what": "hook-on__tauri-callers-hard-1__sonnet"
+  },
+  {
+   "run": "edit-2",
+   "what": "hook-off__tauri-callers-hard-2__haiku"
+  },
+  {
+   "run": "edit-2",
+   "what": "hook-on__tauri-callers-hard-2__haiku"
+  },
+  {
+   "run": "edit-2",
+   "what": "hook-off__tauri-callers-hard-2__sonnet"
+  },
+  {
+   "run": "edit-2",
+   "what": "hook-on__tauri-callers-hard-2__sonnet"
+  },
+  {
+   "run": "edit-2",
+   "what": "hook-off__uv-callers-hard-1__haiku"
+  },
+  {
+   "run": "edit-2",
+   "what": "hook-on__uv-callers-hard-1__haiku"
+  },
+  {
+   "run": "edit-2",
+   "what": "hook-off__uv-callers-hard-1__sonnet"
+  },
+  {
+   "run": "edit-2",
+   "what": "hook-on__uv-callers-hard-1__sonnet"
+  },
+  {
+   "run": "edit-2",
+   "what": "hook-off__uv-callers-hard-2__haiku"
+  },
+  {
+   "run": "edit-2",
+   "what": "hook-on__uv-callers-hard-2__haiku"
+  },
+  {
+   "run": "edit-2",
+   "what": "hook-off__uv-callers-hard-2__sonnet"
+  },
+  {
+   "run": "edit-2",
+   "what": "hook-on__uv-callers-hard-2__sonnet"
   }
  ]
 }
