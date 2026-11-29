@@ -1,0 +1,740 @@
+#!/usr/bin/env python3
+"""Score Ariadne's call edges against a compiler-grade SCIP index.
+
+For each pinned repository in repos.json this script:
+
+  1. checks the repository out at its pinned commit,
+  2. builds a SCIP index with the language's compiler-backed indexer,
+  3. indexes the same checkout with the `ariadne` binary under test,
+  4. compares the two and reports precision and recall.
+
+Definitions (see README.md in this directory for the reasoning):
+
+  oracle call site   a reference occurrence in call position (`name(`) whose
+                     symbol is a function or method defined in the repository
+  oracle edge        (enclosing function, referenced function) of such a site
+  Ariadne edge       (caller symbol, callee symbol) of a linked row in `calls`
+  correct site       Ariadne's callee is the definition the compiler names at
+                     that position, and its caller is the enclosing function
+  precision          Ariadne edges with at least one correct site, over
+                     Ariadne edges with at least one site the oracle can judge
+  recall             oracle edges with at least one site Ariadne links
+                     correctly, over all oracle edges
+  tie-break link     a linked call the resolver chose from several candidates
+
+Only the Python standard library is used.
+"""
+
+import argparse
+import bisect
+import collections
+import hashlib
+import json
+import os
+import re
+import sqlite3
+import subprocess
+import sys
+import time
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)
+import scip  # noqa: E402
+
+CACHE = os.path.join(HERE, ".cache")
+PRECISION_TARGET = 0.98
+RECALL_TARGET = 0.80
+
+# Labels that honestly say "this call was not linked and we do not know its
+# target". A missed in-repository call must carry one of these.
+HONEST_MISS_LABELS = {"ambiguous", "unknown"}
+
+
+def run(cmd, cwd=None, env=None, quiet=True):
+    result = subprocess.run(
+        cmd,
+        cwd=cwd,
+        env=env,
+        stdout=subprocess.PIPE if quiet else None,
+        stderr=subprocess.STDOUT if quiet else None,
+        text=True,
+    )
+    if result.returncode != 0:
+        sys.stderr.write(result.stdout or "")
+        sys.exit(f"command failed ({result.returncode}): {' '.join(cmd)}")
+    return result.stdout or ""
+
+
+# --------------------------------------------------------------------------
+# Checkout and compiler index
+# --------------------------------------------------------------------------
+
+
+def ensure_checkout(repo):
+    path = os.path.join(CACHE, "repos", repo["name"])
+    if not os.path.isdir(os.path.join(path, ".git")):
+        os.makedirs(path, exist_ok=True)
+        run(["git", "init", "-q", path])
+        run(["git", "remote", "add", "origin", repo["url"]], cwd=path)
+    head = subprocess.run(
+        ["git", "rev-parse", "HEAD"], cwd=path, capture_output=True, text=True
+    ).stdout.strip()
+    if head != repo["commit"]:
+        run(["git", "fetch", "-q", "--depth", "1", "origin", repo["commit"]], cwd=path)
+        run(["git", "checkout", "-q", "--force", repo["commit"]], cwd=path)
+    return path
+
+
+def tools_bin():
+    return os.path.join(CACHE, "tools", "node_modules", ".bin")
+
+
+def ensure_node_tool(package):
+    name = package.split("/")[-1].split("@")[0]
+    binary = os.path.join(tools_bin(), name)
+    if not os.path.exists(binary):
+        prefix = os.path.join(CACHE, "tools")
+        os.makedirs(prefix, exist_ok=True)
+        run(["npm", "install", "--no-audit", "--no-fund", "--silent", "--prefix", prefix, package])
+    return binary
+
+
+def ensure_scip(repo, checkout):
+    """Build the SCIP index once per pinned commit and indexer version."""
+    setup = json.dumps(
+        {key: repo.get(key) for key in ("indexer", "project", "prepare", "pip", "write")},
+        sort_keys=True,
+    )
+    digest = hashlib.sha256(setup.encode()).hexdigest()[:8]
+    out = os.path.join(CACHE, "scip", f"{repo['name']}-{repo['commit'][:12]}-{digest}.scip")
+    if os.path.exists(out):
+        return out
+    os.makedirs(os.path.dirname(out), exist_ok=True)
+    indexer = repo["indexer"]
+    # Files the indexer needs that the repository does not ship, such as a
+    # config naming its import root.
+    for name, content in repo.get("write", {}).items():
+        with open(os.path.join(checkout, name), "w") as handle:
+            handle.write(content)
+    for step in repo.get("prepare", []):
+        run(step, cwd=checkout)
+    if indexer == "rust-analyzer":
+        run(["rust-analyzer", "scip", "."], cwd=checkout)
+        os.replace(os.path.join(checkout, "index.scip"), out)
+    elif indexer.startswith("@sourcegraph/scip-typescript"):
+        binary = ensure_node_tool(indexer)
+        run([binary, "index", repo.get("project", "tsconfig.json"), "--output", out], cwd=checkout)
+    elif indexer.startswith("@sourcegraph/scip-python"):
+        binary = ensure_node_tool(indexer)
+        venv = os.path.join(CACHE, "venvs", repo["name"])
+        if not os.path.isdir(venv):
+            run([sys.executable, "-m", "venv", venv])
+            if repo.get("pip"):
+                run([os.path.join(venv, "bin", "pip"), "install", "-q", *repo["pip"]])
+        env = dict(os.environ)
+        env["PATH"] = os.path.join(venv, "bin") + os.pathsep + env["PATH"]
+        env["VIRTUAL_ENV"] = venv
+        run(
+            [binary, "index", ".", "--project-name", repo["name"], "--output", out],
+            cwd=checkout,
+            env=env,
+        )
+    else:
+        sys.exit(f"unknown indexer: {indexer}")
+    return out
+
+
+def run_ariadne(binary, checkout):
+    db = os.path.join(checkout, ".ariadne.db")
+    for suffix in ("", "-wal", "-shm"):
+        try:
+            os.remove(db + suffix)
+        except FileNotFoundError:
+            pass
+    start = time.perf_counter()
+    run([binary, "index", "."], cwd=checkout)
+    return db, time.perf_counter() - start
+
+
+# --------------------------------------------------------------------------
+# Oracle model
+# --------------------------------------------------------------------------
+
+# A name written directly after one of these keywords is being defined.
+DEFINITION_KEYWORD = re.compile(r"(?:\bdef|\bclass|\bfn|\bfunction\*?)\s+$")
+
+_TS_FUNCTION_INIT = re.compile(
+    r"""^\s*(?::[^=]*?)?=\s*          # optional type annotation, then `=`
+        (?:async\s+)?
+        (?:function\b                  # function expression
+          |(?:<[^>]*>\s*)?\(           # arrow function with a parameter list
+          |[A-Za-z_$][\w$]*\s*=>       # arrow function with one bare parameter
+        )""",
+    re.X | re.S,
+)
+
+
+def _balanced(text, pos, open_ch, close_ch):
+    """Index just past the bracket group starting at text[pos], or -1."""
+    depth = 0
+    for i in range(pos, min(len(text), pos + 400)):
+        ch = text[i]
+        if ch == open_ch:
+            depth += 1
+        elif ch == close_ch:
+            depth -= 1
+            if depth == 0:
+                return i + 1
+    return -1
+
+
+def _arrow_follows(text, pos):
+    """True when text[pos:] is a parameter list followed by `=>`."""
+    start = text.find("(", pos)
+    if start < 0:
+        return False
+    end = _balanced(text, start, "(", ")")
+    if end < 0:
+        return False
+    rest = text[end : end + 200]
+    return re.match(r"\s*(?::[^=]*?)?=>", rest, re.S) is not None
+
+
+class Oracle:
+    """The compiler's view of one repository."""
+
+    def __init__(self, checkout, scip_path, language):
+        self.language = language
+        self.docs = {}
+        self.lines = {}
+        # (path-scoped symbol key) -> list of (path, line, col)
+        self.definitions = collections.defaultdict(list)
+        # path -> sorted list of (line, col, end_col, key, enclosing)
+        self.defs_by_path = collections.defaultdict(list)
+        for doc in scip.read_index(scip_path):
+            source = os.path.join(checkout, doc.path)
+            try:
+                with open(source, encoding="utf-8", errors="replace") as handle:
+                    self.lines[doc.path] = handle.read().split("\n")
+            except OSError:
+                continue
+            self.docs[doc.path] = doc
+            self._to_char_columns(doc)
+            lines = self.lines[doc.path]
+            for occ in doc.occurrences:
+                if not occ.symbol:
+                    continue
+                # Some indexers flag only the first of several definitions of
+                # one symbol (overload stubs, property setters). A name that
+                # follows `def` or `class` is a definition either way.
+                written_as_definition = occ.line < len(lines) and bool(
+                    DEFINITION_KEYWORD.search(lines[occ.line][: occ.col])
+                )
+                if written_as_definition:
+                    occ.roles |= scip.ROLE_DEFINITION
+                if occ.is_definition:
+                    key = self.key(doc.path, occ.symbol)
+                    self.definitions[key].append((doc.path, occ.line, occ.col))
+                    self.defs_by_path[doc.path].append(
+                        (occ.line, occ.col, occ.end_col, key, occ.enclosing)
+                    )
+        for defs in self.defs_by_path.values():
+            defs.sort(key=lambda d: (d[0], d[1]))
+        self._function_like = {}
+
+    def _to_char_columns(self, doc):
+        """Rewrite occurrence columns as character indexes.
+
+        Indexers count columns in UTF-8 bytes, UTF-16 units or code points.
+        On a line with non-ASCII text those differ, so pick the encoding
+        under which the occurrence text is the symbol's own name.
+        """
+        lines = self.lines[doc.path]
+        encoding = None
+        for occ in doc.occurrences:
+            if occ.line >= len(lines) or lines[occ.line].isascii():
+                continue
+            line = lines[occ.line]
+            if encoding is None:
+                name = scip.descriptor_name(occ.symbol)
+                if not name or occ.line != occ.end_line:
+                    continue
+                for candidate in ("utf-8", "utf-16-le", None):
+                    col = char_index(line, occ.col, candidate)
+                    end = char_index(line, occ.end_col, candidate)
+                    if line[col:end] == name:
+                        encoding = candidate or "chars"
+                        break
+                if encoding is None:
+                    continue
+            codec = None if encoding == "chars" else encoding
+            occ.col = char_index(line, occ.col, codec)
+            if occ.end_line == occ.line:
+                occ.end_col = char_index(line, occ.end_col, codec)
+
+    @staticmethod
+    def key(path, symbol):
+        """Local symbols are scoped to their document."""
+        return (path, symbol) if scip.is_local(symbol) else ("", symbol)
+
+    def text(self, path, line, col, end_col):
+        lines = self.lines.get(path)
+        if lines is None or line >= len(lines):
+            return ""
+        return lines[line][col:end_col]
+
+    def after(self, path, line, end_col, span=400):
+        """Source text following a position, across line breaks."""
+        lines = self.lines.get(path)
+        if lines is None or line >= len(lines):
+            return ""
+        chunk = lines[line][end_col:]
+        nxt = line + 1
+        while len(chunk) < span and nxt < len(lines):
+            chunk += "\n" + lines[nxt]
+            nxt += 1
+        return chunk[:span]
+
+    def in_repo(self, key):
+        return key in self.definitions
+
+    def function_like(self, key):
+        """Is this symbol a function or method defined in the repository?"""
+        cached = self._function_like.get(key)
+        if cached is not None:
+            return cached
+        symbol = key[1]
+        result = False
+        if key in self.definitions and not scip.is_local(symbol):
+            if scip.is_callable(symbol):
+                result = True
+            elif self.language == "typescript" and symbol.endswith("."):
+                # `const f = () => …` and `f = function …` define functions,
+                # but SCIP records them as plain terms.
+                for path, line, col in self.definitions[key]:
+                    name_end = col + len(scip.descriptor_name(symbol))
+                    tail = self.after(path, line, name_end)
+                    match = _TS_FUNCTION_INIT.match(tail)
+                    if match:
+                        opener = tail[match.end() - 1]
+                        if opener != "(" or _arrow_follows(tail, match.end() - 1):
+                            result = True
+                            break
+        self._function_like[key] = result
+        return result
+
+    def call_position(self, path, occ):
+        """Is the occurrence followed by an argument list?"""
+        tail = self.after(path, occ.end_line, occ.end_col, 200)
+        stripped = tail.lstrip(" \t")
+        if stripped.startswith("("):
+            return True
+        if self.language == "rust":
+            match = re.match(r"\s*::\s*<", tail)
+            if match:
+                end = _balanced(tail, match.end() - 1, "<", ">")
+                return end > 0 and tail[end:].lstrip().startswith("(")
+        elif self.language == "typescript":
+            if stripped.startswith("?.(") or stripped.startswith("!("):
+                return True
+            if stripped.startswith("<"):
+                offset = len(tail) - len(stripped)
+                end = _balanced(tail, offset, "<", ">")
+                return end > 0 and tail[end:].lstrip(" \t").startswith("(")
+        return False
+
+    def enclosing_function(self, path, line, col):
+        """Innermost function-like definition whose body contains the position."""
+        best = None
+        best_span = None
+        for dline, dcol, _end, key, enclosing in self.defs_by_path.get(path, ()):
+            if dline > line:
+                break
+            if enclosing is None or not self.function_like(key):
+                continue
+            sl, sc, el, ec = enclosing
+            if (sl, sc) <= (line, col) <= (el, ec):
+                span = (el - sl, ec - sc)
+                if best is None or span < best_span:
+                    best, best_span = key, span
+        return best if best is not None else ("file", path)
+
+
+# --------------------------------------------------------------------------
+# Ariadne model
+# --------------------------------------------------------------------------
+
+
+def char_index(line, offset, codec):
+    """Character index of a column given in units of `codec`."""
+    if codec is None:
+        return offset
+    unit = 2 if codec == "utf-16-le" else 1
+    return len(line.encode(codec)[: offset * unit].decode(codec, "ignore"))
+
+
+class Ariadne:
+    def __init__(self, db_path):
+        conn = sqlite3.connect(db_path)
+        call_cols = {row[1] for row in conn.execute("PRAGMA table_info(calls)")}
+        self.has_col = "col" in call_cols
+        self.has_candidates = "candidate_count" in call_cols
+        self.symbols = {}
+        self.symbols_by_path = collections.defaultdict(list)
+        for sid, path, name, kind, start, end in conn.execute(
+            "SELECT s.id, f.path, s.name, s.kind, s.line_start, s.line_end "
+            "FROM symbols s JOIN files f ON f.id = s.file_id"
+        ):
+            record = {"id": sid, "path": path, "name": name, "kind": kind, "start": start, "end": end}
+            self.symbols[sid] = record
+            self.symbols_by_path[path].append(record)
+        col_expr = "c.col" if self.has_col else "NULL"
+        cand_expr = "c.candidate_count" if self.has_candidates else "NULL"
+        self.calls = []
+        for row in conn.execute(
+            f"SELECT c.id, f.path, c.line, {col_expr}, c.callee_name, c.caller_symbol_id, "
+            f"c.callee_symbol_id, c.resolution, {cand_expr} "
+            "FROM calls c JOIN files f ON f.id = c.file_id"
+        ):
+            self.calls.append(
+                {
+                    "id": row[0],
+                    "path": row[1],
+                    "line": row[2] - 1,
+                    "col": row[3],
+                    "name": last_segment(row[4]),
+                    "caller": row[5],
+                    "callee": row[6],
+                    "resolution": row[7],
+                    "candidates": row[8],
+                }
+            )
+        conn.close()
+
+
+def last_segment(callee_name):
+    name = callee_name.rstrip("!")
+    for sep in ("::", ".", "->"):
+        if sep in name:
+            name = name.rsplit(sep, 1)[-1]
+    return name.strip()
+
+
+# --------------------------------------------------------------------------
+# Comparison
+# --------------------------------------------------------------------------
+
+
+def map_symbols(oracle, ariadne):
+    """Map each Ariadne symbol to the SCIP definition written inside it."""
+    sym_to_key = {}
+    for path, records in ariadne.symbols_by_path.items():
+        defs = oracle.defs_by_path.get(path)
+        if not defs:
+            continue
+        def_lines = [d[0] for d in defs]
+        for record in records:
+            lo = bisect.bisect_left(def_lines, record["start"] - 1)
+            for i in range(lo, len(defs)):
+                dline, dcol, dend, key, _enclosing = defs[i]
+                if dline > record["end"] - 1:
+                    break
+                if oracle.text(path, dline, dcol, dend) == record["name"]:
+                    sym_to_key[record["id"]] = key
+                    break
+    return sym_to_key
+
+
+def constructor_equivalent(oracle_key, ariadne_key):
+    """`Foo(...)` may be recorded as the class or as its constructor."""
+    a, b = oracle_key[1], ariadne_key[1]
+    for cls, ctor in ((a, b), (b, a)):
+        if cls.endswith("#") and ctor.startswith(cls):
+            rest = ctor[len(cls) :]
+            if rest in ("__init__().", "`<constructor>`().", "<constructor>()."):
+                return True
+    return False
+
+
+def compare(oracle, ariadne):
+    sym_to_key = map_symbols(oracle, ariadne)
+
+    def caller_key(call):
+        """Ariadne's caller, expressed as the oracle names functions."""
+        record = ariadne.symbols.get(call["caller"])
+        if record is None:
+            return ("file", call["path"])
+        key = sym_to_key.get(record["id"])
+        if key is not None and oracle.function_like(key):
+            return key
+        # Module, class or nested-local caller: lift to the enclosing function.
+        return oracle.enclosing_function(record["path"], record["start"] - 1, 0)
+
+    # Index oracle reference occurrences by position.
+    refs = collections.defaultdict(list)  # (path, line) -> [(col, key, text, occ)]
+    for path, doc in oracle.docs.items():
+        for occ in doc.occurrences:
+            if occ.is_definition or not occ.symbol:
+                continue
+            refs[(path, occ.line)].append(
+                (occ.col, oracle.key(path, occ.symbol), oracle.text(path, occ.line, occ.col, occ.end_col), occ)
+            )
+
+    # Ariadne records columns in UTF-8 bytes; compare in characters.
+    for call in ariadne.calls:
+        lines = oracle.lines.get(call["path"])
+        if call["col"] is not None and lines and call["line"] < len(lines):
+            line = lines[call["line"]]
+            if not line.isascii():
+                call["col"] = char_index(line, call["col"], "utf-8")
+
+    def oracle_refs_at(call):
+        """Oracle occurrences that could be the callee name of this call."""
+        here = [r for r in refs.get((call["path"], call["line"]), ()) if r[2] == call["name"]]
+        if call["col"] is not None:
+            exact = [r for r in here if r[0] == call["col"]]
+            if exact:
+                return exact
+        return here
+
+    site_verdicts = collections.Counter()
+    by_resolution = collections.defaultdict(collections.Counter)
+    edges_judged = set()
+    edges_supported = set()
+    correct_sites = set()  # (path, line, col) of oracle occurrences linked correctly
+    linked_sites = {}  # (path, line, col) -> verdict, for recall bookkeeping
+    examples = collections.defaultdict(list)
+    tie_break = 0
+    linked_total = 0
+    in_scope_calls = 0
+    rows_at = collections.defaultdict(list)  # (path, line) -> calls, for miss labels
+
+    for call in ariadne.calls:
+        if call["path"] not in oracle.docs:
+            continue
+        in_scope_calls += 1
+        rows_at[(call["path"], call["line"])].append(call)
+        if call["callee"] is None:
+            continue
+        linked_total += 1
+        if call["candidates"] is not None and call["candidates"] != 1:
+            tie_break += 1
+        candidates = oracle_refs_at(call)
+        if not candidates:
+            site_verdicts["unverifiable"] += 1
+            by_resolution[call["resolution"]]["unverifiable"] += 1
+            continue
+        target_key = sym_to_key.get(call["callee"])
+        edge = (call["caller"], call["callee"])
+        edges_judged.add(edge)
+        verdict = None
+        for col, key, _text, occ in candidates:
+            if target_key is not None and (key == target_key or constructor_equivalent(key, target_key)):
+                expected_caller = oracle.enclosing_function(call["path"], occ.line, occ.col)
+                if caller_key(call) == expected_caller:
+                    verdict = "correct"
+                    correct_sites.add((call["path"], occ.line, occ.col))
+                    break
+                verdict = "wrong_caller"
+        if verdict is None:
+            in_repo = any(oracle.in_repo(key) for _c, key, _t, _o in candidates)
+            verdict = "wrong_target" if in_repo else "wrong_external"
+        for col, _key, _text, occ in candidates:
+            linked_sites.setdefault((call["path"], occ.line, occ.col), verdict)
+        site_verdicts[verdict] += 1
+        by_resolution[call["resolution"]][verdict] += 1
+        if verdict == "correct":
+            edges_supported.add(edge)
+        elif len(examples[verdict]) < 40:
+            target = ariadne.symbols.get(call["callee"], {})
+            examples[verdict].append(
+                {
+                    "site": f"{call['path']}:{call['line'] + 1}",
+                    "name": call["name"],
+                    "resolution": call["resolution"],
+                    "linked_to": f"{target.get('path')}:{target.get('start')}",
+                    "oracle": candidates[0][1][1][-90:],
+                }
+            )
+
+    # Oracle call sites and edges.
+    oracle_sites = 0
+    oracle_hits = 0
+    oracle_edges = set()
+    oracle_edges_hit = set()
+    miss_labels = collections.Counter()
+    miss_examples = collections.defaultdict(list)
+    for path, doc in oracle.docs.items():
+        for occ in doc.occurrences:
+            if occ.is_definition or not occ.symbol or occ.roles & scip.ROLE_IMPORT:
+                continue
+            key = oracle.key(path, occ.symbol)
+            if not oracle.function_like(key) or not oracle.call_position(path, occ):
+                continue
+            oracle_sites += 1
+            edge = (oracle.enclosing_function(path, occ.line, occ.col), key)
+            oracle_edges.add(edge)
+            if (path, occ.line, occ.col) in correct_sites:
+                oracle_hits += 1
+                oracle_edges_hit.add(edge)
+                continue
+            name = oracle.text(path, occ.line, occ.col, occ.end_col)
+            verdict = linked_sites.get((path, occ.line, occ.col))
+            if verdict is not None:
+                label = f"linked:{verdict}"
+            else:
+                rows = [r for r in rows_at.get((path, occ.line), ()) if r["name"] == name]
+                exact = [r for r in rows if r["col"] == occ.col]
+                rows = exact or rows
+                label = rows[0]["resolution"] if rows else "no_row"
+            miss_labels[label] += 1
+            if len(miss_examples[label]) < 40:
+                miss_examples[label].append(
+                    {"site": f"{path}:{occ.line + 1}:{occ.col + 1}", "name": name, "oracle": key[1][-90:]}
+                )
+
+    judged_sites = sum(n for verdict, n in site_verdicts.items() if verdict != "unverifiable")
+    unlabelled = sum(
+        n for label, n in miss_labels.items() if label not in HONEST_MISS_LABELS and not label.startswith("linked:")
+    )
+    return {
+        "files_compared": len(oracle.docs),
+        "ariadne_call_rows_in_scope": in_scope_calls,
+        "ariadne_linked": linked_total,
+        "site_verdicts": dict(site_verdicts),
+        "site_precision": ratio(site_verdicts["correct"], judged_sites),
+        "site_recall": ratio(oracle_hits, oracle_sites),
+        "oracle_call_sites": oracle_sites,
+        "ariadne_edges_judged": len(edges_judged),
+        "ariadne_edges_supported": len(edges_supported),
+        "oracle_edges": len(oracle_edges),
+        "oracle_edges_found": len(oracle_edges_hit),
+        "precision": ratio(len(edges_supported), len(edges_judged)),
+        "recall": ratio(len(oracle_edges_hit), len(oracle_edges)),
+        "tie_break_links": tie_break if ariadne.has_candidates else None,
+        "misses_by_label": dict(miss_labels.most_common()),
+        "misses_without_honest_label": unlabelled,
+        "by_resolution": {label: dict(counts) for label, counts in sorted(by_resolution.items())},
+        "examples": {"wrong": dict(examples), "missed": dict(miss_examples)},
+    }
+
+
+def ratio(numerator, denominator):
+    return round(numerator / denominator, 4) if denominator else None
+
+
+def legacy_tie_breaks(db_path):
+    """Tie-break count for databases that predate `candidate_count`."""
+    conn = sqlite3.connect(db_path)
+    count = conn.execute(
+        "SELECT COUNT(*) FROM calls c JOIN symbols s ON s.id = c.callee_symbol_id "
+        "WHERE c.resolution NOT IN ('import_guided', 'same_file', 'dotted_same_file', "
+        "'dotted_import_guided') "
+        "AND (SELECT COUNT(*) FROM symbols s2 WHERE s2.name = s.name) > 1"
+    ).fetchone()[0]
+    conn.close()
+    return count
+
+
+# --------------------------------------------------------------------------
+# Reporting
+# --------------------------------------------------------------------------
+
+
+def pct(value):
+    return "n/a" if value is None else f"{value * 100:.1f}%"
+
+
+def print_report(name, language, report, seconds):
+    print(f"\n== {name} ({language}) ==")
+    print(f"  files compared                 {report['files_compared']}")
+    print(f"  index time                     {seconds:.2f} s")
+    print(f"  oracle edges                   {report['oracle_edges']}")
+    print(f"  oracle edges found             {report['oracle_edges_found']}")
+    print(f"  Ariadne edges judged           {report['ariadne_edges_judged']}")
+    print(f"  Ariadne edges supported        {report['ariadne_edges_supported']}")
+    print(f"  precision (edges)              {pct(report['precision'])}   target >= {PRECISION_TARGET:.0%}")
+    print(f"  recall (edges)                 {pct(report['recall'])}   target >= {RECALL_TARGET:.0%}")
+    print(f"  tie-break links                {report['tie_break_links']}   target 0")
+    print(f"  misses without honest label    {report['misses_without_honest_label']}   target 0")
+    print(f"  site precision / recall        {pct(report['site_precision'])} / {pct(report['site_recall'])}")
+    print(f"  site verdicts                  {report['site_verdicts']}")
+    print("  linked sites by resolution:")
+    for label, counts in report["by_resolution"].items():
+        judged = sum(n for verdict, n in counts.items() if verdict != "unverifiable")
+        print(f"    {label:<26} correct {counts.get('correct', 0):>5} / judged {judged:>5}   {dict(counts)}")
+    print("  missed oracle call sites by Ariadne label:")
+    for label, n in report["misses_by_label"].items():
+        print(f"    {label:<26} {n}")
+
+
+def gate(report):
+    failures = []
+    if report["precision"] is None or report["precision"] < PRECISION_TARGET:
+        failures.append("precision")
+    if report["recall"] is None or report["recall"] < RECALL_TARGET:
+        failures.append("recall")
+    if report["tie_break_links"] != 0:
+        failures.append("tie-break links")
+    if report["misses_without_honest_label"] != 0:
+        failures.append("unlabelled misses")
+    return failures
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument("--binary", required=True, help="path to the ariadne binary under test")
+    parser.add_argument("--lang", help="comma-separated languages (default: all in the set)")
+    parser.add_argument("--set", default="gate", help="repository set: gate or holdout")
+    parser.add_argument("--gate", action="store_true", help="exit 1 unless every target is met")
+    parser.add_argument("--json", help="write the full report, with examples, to this file")
+    args = parser.parse_args()
+
+    with open(os.path.join(HERE, "repos.json")) as handle:
+        repos = [r for r in json.load(handle)["repos"] if r["set"] == args.set]
+    if args.lang:
+        wanted = set(args.lang.split(","))
+        repos = [r for r in repos if r["language"] in wanted]
+    if not repos:
+        sys.exit("no repositories selected")
+
+    binary = os.path.abspath(args.binary)
+    full = {}
+    failed = []
+    for repo in repos:
+        checkout = ensure_checkout(repo)
+        scip_path = ensure_scip(repo, checkout)
+        db_path, seconds = run_ariadne(binary, checkout)
+        oracle = Oracle(checkout, scip_path, repo["language"])
+        ariadne = Ariadne(db_path)
+        report = compare(oracle, ariadne)
+        if report["tie_break_links"] is None:
+            report["tie_break_links"] = legacy_tie_breaks(db_path)
+        report["index_seconds"] = round(seconds, 3)
+        report["commit"] = repo["commit"]
+        print_report(repo["name"], repo["language"], report, seconds)
+        failures = gate(report)
+        report["gate_failures"] = failures
+        full[repo["name"]] = report
+        if failures:
+            failed.append(f"{repo['name']}: {', '.join(failures)}")
+
+    if args.json:
+        with open(args.json, "w") as handle:
+            json.dump(full, handle, indent=2, sort_keys=True)
+            handle.write("\n")
+
+    print("\n== summary ==")
+    for name, report in full.items():
+        status = "PASS" if not report["gate_failures"] else "FAIL (" + ", ".join(report["gate_failures"]) + ")"
+        print(
+            f"  {name:<10} precision {pct(report['precision']):>6}  recall {pct(report['recall']):>6}  "
+            f"tie-break links {report['tie_break_links']}  unlabelled misses "
+            f"{report['misses_without_honest_label']}  {status}"
+        )
+    if args.gate and failed:
+        sys.exit(1)
+
+
+if __name__ == "__main__":
+    main()

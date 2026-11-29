@@ -61,3 +61,6 @@ Plans/
 docs/plans/
 LAUNCH-AUDIT.md
 .claude/
+
+# Oracle harness downloads (pinned repos, indexers, SCIP indexes)
+bench/oracle/.cache/

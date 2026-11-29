@@ -1,0 +1,56 @@
+{
+  "repos": [
+    {
+      "name": "ripgrep",
+      "set": "gate",
+      "language": "rust",
+      "url": "https://github.com/BurntSushi/ripgrep",
+      "ref": "16.0.0",
+      "commit": "669cb4c755db20b26c3af3d923c042ae224c7496",
+      "indexer": "rust-analyzer"
+    },
+    {
+      "name": "hono",
+      "set": "gate",
+      "language": "typescript",
+      "url": "https://github.com/honojs/hono",
+      "ref": "v4.13.23",
+      "commit": "717dc17cb80bff270ddc557614fe3c3e1b916a1f",
+      "indexer": "@sourcegraph/scip-typescript@0.6.2",
+      "project": "tsconfig.spec.json",
+      "prepare": [
+        [
+          "npx",
+          "-y",
+          "pnpm@12.6.0",
+          "install",
+          "--ignore-scripts",
+          "--frozen-lockfile"
+        ]
+      ]
+    },
+    {
+      "name": "flask",
+      "set": "gate",
+      "language": "python",
+      "url": "https://github.com/pallets/flask",
+      "ref": "3.1.3",
+      "commit": "22d924701a6ae2e4cd01e9a15bbaf3946094af65",
+      "indexer": "@sourcegraph/scip-python@0.6.8",
+      "pip": [
+        "werkzeug",
+        "jinja2",
+        "click",
+        "itsdangerous",
+        "blinker",
+        "markupsafe",
+        "pytest",
+        "asgiref",
+        "python-dotenv"
+      ],
+      "write": {
+        "pyrightconfig.json": "{\"extraPaths\": [\"src\"]}\n"
+      }
+    }
+  ]
+}
