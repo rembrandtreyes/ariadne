@@ -1081,7 +1081,12 @@ impl<'m> SwiftResolver<'m> {
             return Ty::Unknown;
         };
         let first_args: &[TypeExpr] = if rest.is_empty() { args } else { &[] };
-        let Some(mut current) = self.type_named(first, first_args, ctx, depth) else {
+        // `Self.Element`: a member type of the enclosing type.
+        let start = match (first.as_str(), &ctx.self_ty) {
+            ("Self", Some(ty)) => Some(ty.clone()),
+            _ => self.type_named(first, first_args, ctx, depth),
+        };
+        let Some(mut current) = start else {
             let evaluated = || args.iter().map(|a| self.eval(a, ctx, depth + 1)).collect();
             return match rest {
                 [] if std_swift::is_concrete(first) || std_swift::is_protocol(first) => {
@@ -1301,9 +1306,14 @@ impl<'m> SwiftResolver<'m> {
             // A type is not a value of a struct, a class or a collection,
             // and the other way round.
             (Ty::Meta(_), Ty::Meta(_)) => false,
+            // Nor is it a value known by a protocol of the repository:
+            // types do not conform to protocols.
             (Ty::Meta(_), other) | (other, Ty::Meta(_)) => match other {
-                Ty::Repo(sym, _) => concrete(sym),
+                Ty::Repo(..) => true,
                 Ty::Ext(name, _) => std_swift::is_concrete(name),
+                Ty::Bound(bounds) => {
+                    !bounds.is_empty() && bounds.iter().all(|b| matches!(b, Ty::Repo(..)))
+                }
                 _ => false,
             },
             _ => false,
@@ -2078,10 +2088,14 @@ impl<'m> SwiftResolver<'m> {
                 let ty = self.eval(receiver, ctx, depth + 1);
                 self.member_call(&ty, name, args, ctx, depth + 1)
             }
-            (CallForm::Method | CallForm::Path, None) => Outcome::unlinked(
-                Label::Unknown,
-                format!("nothing states the type `.{name}` is a member of"),
-            ),
+            (CallForm::Method | CallForm::Path, None) => Outcome {
+                decision: self.absent(
+                    name,
+                    format!("nothing states the type `.{name}` is a member of"),
+                ),
+                value: Ty::Unknown,
+                callee: Callee::None,
+            },
             // `@Name(…)`: the initializer of the type the attribute names.
             (CallForm::New, _) => match self.type_named(name, &[], ctx, depth) {
                 Some(ty) => self.init_call(&ty, args, ctx, depth + 1),
@@ -2324,39 +2338,26 @@ impl<'m> SwiftResolver<'m> {
         let described = self.describe_ty(receiver);
         let levels = self.method_levels(receiver, name, ctx.file);
         let pick = self.pick(&levels, args, Some(false), Some(receiver), depth);
-        let unfit = matches!(pick, Pick::Unfit(_));
-        if !unfit {
-            if let Some(outcome) = self.picked(
-                pick,
-                name,
-                Some(receiver),
-                ctx,
-                Via::Receiver,
-                &format!("method of `{described}`"),
-                depth,
-            ) {
-                return outcome;
-            }
-        }
-        if self.find_field(receiver, name, ctx.file).is_some() {
+        // No method takes the call, and a property goes by the name: the
+        // call is of the value it holds.
+        if matches!(pick, Pick::Unfit(_) | Pick::None)
+            && self.find_field(receiver, name, ctx.file).is_some()
+        {
             return Outcome::unlinked(
                 Label::Local,
                 format!("`{name}` is a property of `{described}` holding a value that is called"),
             );
         }
-        if unfit {
-            let pick = self.pick(&levels, args, Some(false), Some(receiver), depth);
-            if let Some(outcome) = self.picked(
-                pick,
-                name,
-                Some(receiver),
-                ctx,
-                Via::Receiver,
-                &format!("method of `{described}`"),
-                depth,
-            ) {
-                return outcome;
-            }
+        if let Some(outcome) = self.picked(
+            pick,
+            name,
+            Some(receiver),
+            ctx,
+            Via::Receiver,
+            &format!("method of `{described}`"),
+            depth,
+        ) {
+            return outcome;
         }
         // Not a member the repository defines: the library's, if the type
         // has any.
@@ -2787,12 +2788,13 @@ impl<'m> SwiftResolver<'m> {
         let (receiver, written): (Option<&TypeExpr>, &[TypeExpr]) = match &call.receiver_type {
             Some(TypeExpr::Named { path, args }) if path.len() == 1 && path[0] == "#call" => {
                 match args.split_first() {
-                    Some((receiver, rest)) => ((!receiver.is_unknown()).then_some(receiver), rest),
+                    Some((receiver, rest)) => (Some(receiver), rest),
                     None => (None, &[]),
                 }
             }
             other => (other.as_ref(), &[]),
         };
+        let wrapped = !written.is_empty();
         let args = CallArgs {
             labels: parse_labels(call.qualifier.as_deref()),
             types: written.iter().map(|t| self.eval(t, &ctx, 1)).collect(),
@@ -2804,11 +2806,11 @@ impl<'m> SwiftResolver<'m> {
             }
             // A call through a local: a closure, or a value with
             // `callAsFunction`. The call names the variable, not a definition.
-            (_, Some(_)) => Decision::unlinked(
+            (_, Some(_)) if !wrapped => Decision::unlinked(
                 Label::Local,
                 format!("`{name}` is a local value that is called"),
             ),
-            (_, None) => self.free_call(name, &args, &ctx, 0).decision,
+            _ => self.free_call(name, &args, &ctx, 0).decision,
         }
     }
 }

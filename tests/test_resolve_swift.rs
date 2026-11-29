@@ -828,6 +828,23 @@ fn a_type_passed_as_an_argument_is_not_a_value() {
 }
 
 #[test]
+fn a_type_is_not_a_value_known_by_a_protocol() {
+    let rows = one("protocol Command {}\n\
+         struct Exit {\n\
+         \x20 static func help(_ kind: Command.Type) -> Exit { Exit() }\n\
+         \x20 static func help(_ command: Command) -> Exit { Exit() }\n\
+         }\n\
+         extension Command {\n\
+         \x20 func leave() -> Exit { Exit.help(self) }\n\
+         \x20 static func leave() -> Exit { Exit.help(self) }\n\
+         }\n\
+         func use(c: Command) -> Exit { .help(type(of: c)) }\n");
+    links(&rows, 7, "help", "Exit.help@4");
+    links(&rows, 8, "help", "Exit.help@3");
+    links(&rows, 10, "help", "Exit.help@3");
+}
+
+#[test]
 fn a_function_wrapping_a_library_function_of_its_name_does_not_call_itself() {
     let rows = one("func ioctl(_ a: Int32, _ b: Int32) -> Int32 {\n\
          \x20 ioctl(CInt(a), UInt(b))\n\
@@ -1068,9 +1085,33 @@ fn an_enum_case_is_a_constructor_and_a_static_method_is_a_call() {
 fn an_implicit_member_without_a_stated_type_is_unknown() {
     let rows = one(
         "enum Kind { static func make() -> Kind { fatalError() } }\n\
-         func use() { elsewhere(.make()) }\n",
+         func use(x: Int) {\n\
+         \x20 elsewhere(.make())\n\
+         \x20 elsewhere(.make(x))\n\
+         \x20 elsewhere(.absent())\n\
+         \x20 elsewhere(.absent(x))\n\
+         }\n",
     );
-    unlinked(&rows, 2, "make", "unknown");
+    unlinked(&rows, 3, "make", "unknown");
+    unlinked(&rows, 4, "make", "unknown");
+    // Nothing in the repository goes by the name, whatever the type is.
+    unlinked(&rows, 5, "absent", "external");
+    unlinked(&rows, 6, "absent", "external");
+}
+
+#[test]
+fn self_names_the_enclosing_type_in_a_path() {
+    let rows = one("struct Item { func run() {} }\n\
+         struct Box {\n\
+         \x20 typealias Element = Item\n\
+         \x20 struct Slot { func fill() {} }\n\
+         \x20 func use(e: Self.Element, s: Self.Slot) {\n\
+         \x20   e.run()\n\
+         \x20   s.fill()\n\
+         \x20 }\n\
+         }\n");
+    links(&rows, 6, "run", "Item.run@1");
+    links(&rows, 7, "fill", "Box.Slot.fill@4");
 }
 
 #[test]
