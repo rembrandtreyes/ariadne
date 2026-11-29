@@ -608,8 +608,7 @@ impl<'a> Walker<'a> {
                 "user_type" if !parenthesized => {
                     name_node = named_kids(child)
                         .into_iter()
-                        .filter(|c| c.kind() == "type_identifier")
-                        .next_back();
+                        .rfind(|c| c.kind() == "type_identifier");
                 }
                 _ if parenthesized && child.is_named() => {
                     let labels_next = child.kind() == "simple_identifier"
@@ -2053,6 +2052,7 @@ impl<'a> Walker<'a> {
                 self.closure(node, expected);
                 TypeExpr::Unknown
             }
+            "value_parameter_pack" => self.each_call(node, None),
             "assignment" => {
                 let target = node
                     .child_by_field_name("target")
@@ -2222,6 +2222,8 @@ impl<'a> Walker<'a> {
                     .into_iter()
                     .rev()
                     .find(|c| c.kind() != "try_operator"),
+                // `repeat f(each x)`: the grammar ends `repeat` at `f`.
+                "value_pack_expansion" => named_kids(current).into_iter().next(),
                 _ => None,
             };
             match next {
@@ -2548,6 +2550,9 @@ impl<'a> Walker<'a> {
         };
         let callee = self.postfix_base(callee);
         let args = self.arguments(suffix);
+        if callee.kind() == "value_parameter_pack" {
+            return self.each_call(callee, Some(args));
+        }
         match callee.kind() {
             "simple_identifier" => {
                 let name = self.name_of(callee);
@@ -2672,6 +2677,58 @@ impl<'a> Walker<'a> {
         }
     }
 
+    /// `each { … }`, `each(…)`: a call of a function named `each`, which
+    /// the grammar reads as the `each` of a parameter pack. A real pack
+    /// reference, `each items`, names a pack and nothing else.
+    fn each_call(&mut self, pack: Node, suffix: Option<Args>) -> TypeExpr {
+        let Some(operand) = named_kids(pack).into_iter().next() else {
+            return TypeExpr::Unknown;
+        };
+        let mut args = Args {
+            brackets: false,
+            labels: Vec::new(),
+            values: Vec::new(),
+            closures: Vec::new(),
+        };
+        match operand.kind() {
+            "lambda_literal" => {
+                args.labels.push("{}".to_string());
+                args.closures.push(operand);
+            }
+            "tuple_expression" => {
+                let mut label: Option<String> = None;
+                for (child, field) in kids(operand) {
+                    match field {
+                        Some("name") => label = Some(self.name_of(child)),
+                        Some("value") => {
+                            args.labels
+                                .push(label.take().unwrap_or_else(|| "_".to_string()));
+                            args.values.push(Some(child));
+                        }
+                        _ => {}
+                    }
+                }
+            }
+            _ => return self.expr(operand, None),
+        }
+        if let Some(suffix) = suffix {
+            // Trailing closures written after the parentheses.
+            let first = suffix.values.len();
+            args.labels.extend(suffix.labels[first..].iter().cloned());
+            args.closures.extend(suffix.closures);
+        }
+        let call = TypeExpr::Call {
+            form: CallForm::Free,
+            name: "each".to_string(),
+            qualifier: args.labels.clone(),
+            receiver: None,
+        };
+        let row = self.record(pack, "each", CallForm::Free, None, None, &args);
+        let values = self.walk_arguments(&args, Some(&call));
+        self.argument_types(row, &values);
+        call
+    }
+
     fn is_implicit_member(&self, node: Node) -> bool {
         kids(node)
             .first()
@@ -2697,8 +2754,7 @@ impl<'a> Walker<'a> {
         let ty = self.ty(constructed);
         let name_node = named_kids(constructed)
             .into_iter()
-            .filter(|c| c.kind() == "type_identifier")
-            .next_back();
+            .rfind(|c| c.kind() == "type_identifier");
         let (Some(name_node), TypeExpr::Named { path, .. }) = (name_node, &ty) else {
             // `[Int](…)`, `[K: V](…)`: the standard library's.
             self.walk_arguments(&args, None);

@@ -808,6 +808,39 @@ fn a_postfix_after_an_operator_belongs_to_the_last_operand() {
 }
 
 #[test]
+fn a_function_named_each_is_called_like_any_other() {
+    // The grammar reads `each` as the keyword of parameter packs.
+    let result = parse(
+        "func run<each T>(items: repeat each T) {\n\
+         \x20 each { $0 }\n\
+         \x20 each(1, label: 2) { x in x }\n\
+         \x20 each(3)\n\
+         \x20 let all = (repeat wrap(each items))\n\
+         }\n",
+    );
+    let trailing = call(&result, 2, "each");
+    assert_eq!(trailing.form, CallForm::Free);
+    assert_eq!(trailing.col, Some(2));
+    assert_eq!(trailing.qualifier.as_deref(), Some("{}:"));
+    assert_eq!(
+        call(&result, 3, "each").qualifier.as_deref(),
+        Some("_:label:{}:")
+    );
+    assert_eq!(call(&result, 4, "each").qualifier.as_deref(), Some("_:"));
+    // A pack expansion is not a call of `each`, and the call under
+    // `repeat` is still a call.
+    assert_eq!(call(&result, 5, "wrap").form, CallForm::Free);
+    assert_eq!(
+        result
+            .calls
+            .iter()
+            .filter(|c| c.callee_name == "each")
+            .count(),
+        3
+    );
+}
+
+#[test]
 fn a_thrown_expression_is_walked() {
     let result = parse(
         "func run() throws {\n\
