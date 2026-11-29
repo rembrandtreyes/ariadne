@@ -137,6 +137,22 @@ class Statistics(unittest.TestCase):
         mixed = harness.paired_permutation([1] * 12 + [-1] * 8)
         self.assertAlmostEqual(mixed, 0.503, delta=0.01)
 
+    def test_not_less_accurate_needs_the_mean_and_the_interval(self):
+        # Equal everywhere: not less accurate.
+        self.assertTrue(harness.not_less_accurate([0.0] * 30)[0])
+        # A little better on a few pairs, the same elsewhere.
+        self.assertTrue(harness.not_less_accurate([0.1] * 5 + [0.0] * 25)[0])
+        # Lower on average is less accurate, however small the gap.
+        self.assertFalse(harness.not_less_accurate([-0.05] * 30)[0])
+        # A mean above zero that rests on a coin toss is not shown either:
+        # the interval reaches far below the margin.
+        self.assertFalse(harness.not_less_accurate([1.0, -0.9] * 15)[0])
+
+    def test_token_share_is_the_median_of_the_pairs(self):
+        self.assertTrue(harness.token_share([0.4, 0.5, 0.9])[0])
+        self.assertTrue(harness.token_share([0.6, 0.6, 0.6])[0])
+        self.assertFalse(harness.token_share([0.7, 0.8, 0.5])[0])
+
     def test_bootstrap_interval_brackets_the_mean(self):
         low, high = harness.bootstrap_interval([0, 0, 1, 1, 1, 1, 1, 1])
         self.assertLess(low, 0.75)

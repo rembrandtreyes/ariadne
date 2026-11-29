@@ -152,6 +152,18 @@ committed command reproduces:
 - Doc-parity tests enforce all of the above: a measured figure in the README
   or agent guide must sit in a section that names a `bench/` command
 
+### Added
+
+**Agent benchmark results** — `bench/agent/` now holds five runs of a
+headless coding agent on 30 structural tasks over six pinned repositories.
+With Ariadne's four tools the agent's answers are as accurate as with text
+search alone (0.924 against 0.918, not a significant difference) and take
+a median of 3 turns against 9, on a median of 44% of the tokens.
+`python3 bench/agent/harness.py gate --arm ariadne --run run-4 run-5
+--baseline run-1 run-2 run-5 --criterion not-lower` prints the checks. The
+README section "With a coding agent" summarises them; `bench/agent/README.md`
+has the method, the limits, and the check that was not met.
+
 ### Fixed
 
 **Rust: methods a macro generates are no longer written off as external** —

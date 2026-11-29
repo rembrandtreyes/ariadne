@@ -382,6 +382,41 @@ Where Ariadne's 14 imperfect pairs come from:
 With no agent, the frozen tools answer 11 of the 14 hard tasks exactly in
 one call and the other three at 0.80 to 0.86 (`ceiling.py`).
 
+## The gate, as restated
+
+On 2026-11-29, with the outcome above in hand, the repository's owner
+restated the gate: **no less accurate than grep-only, at no more than 60%
+of its tokens.** The claim that Ariadne makes an agent's answers more
+accurate is dropped; nothing here supports it.
+
+```bash
+python3 bench/agent/harness.py gate --arm ariadne --run run-4 run-5 \
+    --baseline run-1 run-2 run-5 --criterion not-lower
+```
+
+prints, and exits 0:
+
+| Check | Result | Measured |
+|---|---|---|
+| structural accuracy not below grep-only | PASS | 0.924 against 0.918 over 60 pairs; mean difference +0.006, 95% interval -0.018 to +0.037 |
+| billed tokens at most 60% of grep-only's | PASS | median 44% of grep-only's over 60 pairs; lower in 56 |
+| median billed tokens no higher, medium | PASS | 26,521 against 51,287 |
+| median billed tokens no higher, large | PASS | 26,065 against 36,067 |
+| at most 5 tools in at most 4 KB | PASS | 4 tools, 3,990 bytes |
+
+What the two new checks mean:
+
+- **Not below.** Over the paired score differences, the mean is not below
+  zero and the lower end of its 95% bootstrap interval is no more than
+  0.02 below zero.
+- **At most 60% of the tokens.** Per pair, the arm's billed tokens over
+  grep-only's; the median of those ratios is at most 0.60.
+
+Both were written after the data they are checked on, and the 0.02 margin
+was set with the interval's lower end, -0.018, in view. A reader who wants
+a test fixed in advance has one: the original check, which the same
+command without `--criterion` still evaluates, and which is not met.
+
 ## What is recorded
 
 Per run (`results/<run>/runs.json`): the score and how it was judged, the

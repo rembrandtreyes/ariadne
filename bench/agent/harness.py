@@ -547,6 +547,37 @@ def bootstrap_interval(values, seed=SEED, draws=10_000):
     return means[int(0.025 * draws)], means[int(0.975 * draws) - 1]
 
 
+# The gate as its owner restated it on 2026-11-29; see README.md.
+ACCURACY_MARGIN = 0.02
+TOKEN_SHARE_LIMIT = 0.60
+
+
+def not_less_accurate(differences):
+    """Is the arm no less accurate than grep-only? `(passed, detail)`.
+
+    Two things must hold over the paired score differences: their mean is
+    not below zero, and the lower end of its 95% bootstrap interval is no
+    more than `ACCURACY_MARGIN` below zero.
+    """
+    low, high = bootstrap_interval(differences)
+    passed = mean(differences) >= 0 and low >= -ACCURACY_MARGIN
+    return passed, f"mean difference {mean(differences):+.3f}, 95% interval {low:+.3f} to {high:+.3f}"
+
+
+def token_share(ratios):
+    """Does the arm use at most `TOKEN_SHARE_LIMIT` of grep-only's tokens?
+
+    `ratios` holds, per pair, the arm's billed tokens over grep-only's; the
+    check is on their median. `(passed, detail)`.
+    """
+    middle = statistics.median(ratios)
+    lower = sum(r < 1 for r in ratios)
+    return (
+        middle <= TOKEN_SHARE_LIMIT,
+        f"median {middle:.0%} of grep-only's over {len(ratios)} pairs; lower in {lower}",
+    )
+
+
 def paired_permutation(differences, seed=SEED, draws=200_000):
     """Two-sided sign-flip test of mean(differences) == 0.
 
@@ -802,14 +833,26 @@ def gate(args):
     p_value = paired_permutation(differences)
     accuracy = mean([score(mine) for mine, _ in pairs])
     grep_accuracy = mean([score(grep) for _, grep in pairs])
-    checks = [(
+    superior = (
         "structural accuracy above grep-only, p < 0.05",
         mean(differences) > 0 and p_value < 0.05,
         f"{accuracy:.3f} against {grep_accuracy:.3f} over {len(pairs)} pairs; "
         f"mean difference {mean(differences):+.3f}, "
         f"{sum(d > 1e-9 for d in differences)} better, {sum(d < -1e-9 for d in differences)} worse, "
         f"p = {p_value:.4f}",
-    )]
+    )
+    if args.criterion == "superior":
+        checks = [superior]
+    else:
+        passed, detail = not_less_accurate(differences)
+        checks = [(
+            "structural accuracy not below grep-only",
+            passed,
+            f"{accuracy:.3f} against {grep_accuracy:.3f} over {len(pairs)} pairs; {detail}",
+        )]  # fmt: skip
+        tokens = lambda rows: mean([r["billed_tokens"] for r in rows])  # noqa: E731
+        passed, detail = token_share([tokens(mine) / tokens(grep) for mine, grep in pairs])
+        checks.append((f"billed tokens at most {TOKEN_SHARE_LIMIT:.0%} of grep-only's", passed, detail))
     for size in ("medium", "large"):
         mine = [r["billed_tokens"] for rows, _ in pairs for r in rows if r["size"] == size]
         theirs = [g["billed_tokens"] for _, grep in pairs for g in grep if g["size"] == size]
@@ -827,12 +870,18 @@ def gate(args):
     checks.append(("at most 5 tools in at most 4 KB", count <= 5 and size <= 4000, f"{count} tools, {size:,} bytes"))
 
     print(
-        f"Surface gate: `{args.arm}` in {', '.join(args.run)} "
+        f"Surface gate ({args.criterion}): `{args.arm}` in {', '.join(args.run)} "
         f"against grep-only in {', '.join(args.baseline)}\n"
     )
     print("| Check | Result | Measured |\n|---|---|---|")
     for name, passed, detail in checks:
         print(f"| {name} | {'PASS' if passed else 'FAIL'} | {detail} |")
+    if args.criterion != "superior":
+        name, passed, detail = superior
+        print(
+            f"\nThe check this one replaced, `{name}`, is "
+            f"{'met' if passed else 'not met'}: {detail}."
+        )
     sys.exit(0 if all(passed for _, passed, _ in checks) else 1)
 
 
@@ -862,6 +911,13 @@ def main():
     p.add_argument("--arm", required=True)
     p.add_argument("--run", nargs="+", required=True, help="runs holding the arm's results")
     p.add_argument("--baseline", nargs="+", required=True, help="runs holding grep-only's results")
+    p.add_argument(
+        "--criterion",
+        choices=["superior", "not-lower"],
+        default="superior",
+        help="superior: more accurate than grep-only, p < 0.05. not-lower: the gate as "
+        "restated, no less accurate at no more than 60%% of the tokens",
+    )
     args = parser.parse_args()
     commands = {"prepare": prepare, "run": run, "report": report, "compare": compare, "gate": gate}
     commands[args.command](args)

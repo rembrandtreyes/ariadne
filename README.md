@@ -411,9 +411,29 @@ bench/oracle/run.sh --gate
 
 Precision is the share of Ariadne's call edges the compiler agrees with. Recall is the share of the compiler's call edges between repository functions that Ariadne links. The targets are 98% and 80%. [`bench/oracle/README.md`](bench/oracle/README.md) defines the terms and lists the choices behind them. Go, Java, C#, Ruby and PHP are not measured this way yet.
 
-The resolver was developed against those three repositories. Six more were measured afterwards (`bench/oracle/run.sh --set holdout` and `--set blind`); the first run on five of them found gaps, which that README lists with the figures before and after.
+The resolver was developed against those three repositories. Seven more were measured afterwards (`bench/oracle/run.sh --set holdout`, `--set blind` and `--set bench`); the first run on six of them found gaps, which that README lists with the figures before and after.
 
 Every row of the `calls` table says how it was decided: [`docs/RESOLUTION.md`](docs/RESOLUTION.md).
+
+## With a coding agent
+
+`bench/agent/` runs a headless coding agent on structural questions (who calls this, what does a change reach, which tests cover it, how does one function reach another) over six pinned repositories, with two model tiers, and scores each answer against a key. One arm has text search only; one has Ariadne as well. The figures are from 2026-11-29, over 30 tasks and 60 task-and-tier pairs:
+
+```bash
+python3 bench/agent/harness.py gate --arm ariadne --run run-4 run-5 \
+    --baseline run-1 run-2 run-5 --criterion not-lower
+```
+
+| | With Ariadne | Text search only |
+|---|---|---|
+| Accuracy of the answers | 0.924 | 0.918 |
+| Turns, median | 3 | 9 |
+| Billed tokens, median per pair | 44% of text search's | |
+| Billed tokens on the 14 hardest tasks, median | 31,009 | 116,112 |
+
+- **The answers are as accurate, not more.** The difference is inside the noise, and the benchmark was extended once to look for one. An agent with text search gets these questions right; it takes more turns to do it.
+- **The agent used Ariadne in every run.** With the 32 tools of earlier releases it used them in none.
+- **Limits.** One agent, two model tiers, 30 tasks, repositories from a few hundred files to 63,255. [`bench/agent/README.md`](bench/agent/README.md) has the method, the two other graph servers that were run, and where each arm lost points.
 
 ## Supported Languages
 
