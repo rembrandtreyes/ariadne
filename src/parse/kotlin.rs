@@ -58,7 +58,7 @@
 //! import is an `Item` (or a `Glob` for `.*`).
 
 use std::borrow::Cow;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use tree_sitter::Node;
 
@@ -90,6 +90,9 @@ pub const FUNCTION: &str = "->";
 pub const CONTEXT: &str = "#ctx:";
 /// Name of the symbol of an object expression.
 pub const ANONYMOUS_OBJECT: &str = "<object>";
+/// Target of the binding that names a declaration the grammar could not
+/// read.
+pub const UNREAD: &str = "#unparsed";
 
 /// How deep a call row's facts may nest.
 const MAX_FACTS_DEPTH: usize = 48;
@@ -121,14 +124,18 @@ impl LanguageParser for KotlinParser {
         let mut tree = parser
             .parse(source, None)
             .ok_or_else(|| anyhow::anyhow!("Failed to parse {}", file_path))?;
-        let mut text = Cow::Borrowed(source);
         if tree.root_node().has_error() {
-            // The grammar cannot read some layouts and then loses the rest
-            // of the file. Try the same text with a line break moved; each
-            // rewrite keeps every byte offset.
+            // The grammar cannot read some layouts and names, and then
+            // loses the rest of the file. Try the same text with one byte
+            // changed at each such place. No rewrite moves a byte, and
+            // names are read from the original text.
             let mut errors = crate::parse::count_syntax_errors(tree.root_node());
-            for (constructors, braces) in [(true, false), (false, true), (true, true)] {
-                let Some(repaired) = repair_layout(source, constructors, braces) else {
+            let mut text = Cow::Borrowed(source);
+            for repair in [Repair::Constructors, Repair::Braces, Repair::ModifierNames] {
+                if errors == 0 {
+                    break;
+                }
+                let Some(repaired) = repair_text(&text, repair) else {
                     continue;
                 };
                 let Some(second) = parser.parse(&repaired, None) else {
@@ -145,7 +152,7 @@ impl LanguageParser for KotlinParser {
         let root = tree.root_node();
         crate::parse::ensure_walkable(root, file_path)?;
         let mut walker = Walker {
-            src: &text,
+            src: source,
             lines: line_starts(source),
             out: ParseResult {
                 syntax_error_count: crate::parse::count_syntax_errors(root),
@@ -155,9 +162,12 @@ impl LanguageParser for KotlinParser {
             scopes: vec![Scope::default()],
             floor: 0,
             lambdas: Vec::new(),
-            transparent: std::collections::HashSet::new(),
+            transparent: HashSet::new(),
         };
         walker.file(root);
+        if walker.out.syntax_error_count > 0 {
+            walker.unread_text(root);
+        }
         Ok(walker.out)
     }
 }
@@ -175,49 +185,132 @@ fn line_starts(source: &str) -> Vec<usize> {
     starts
 }
 
-/// The source with line breaks moved where the grammar needs them, byte
-/// for byte as long as the original. `None` when nothing changes.
-///
-/// - `constructors`: the grammar ends a nested class at a line break
-///   before its primary constructor (`class A\n  private constructor(…)`);
-///   that line break becomes a space.
-/// - `braces`: the grammar wants a line break after the last member of a
-///   class body (`class A { val x = 1 }`); the space before a closing
-///   brace becomes one.
-fn repair_layout(source: &str, constructors: bool, braces: bool) -> Option<String> {
+/// A way of rewriting a file the grammar cannot read.
+#[derive(Clone, Copy, PartialEq)]
+enum Repair {
+    /// The grammar ends a nested class at a line break before its primary
+    /// constructor (`class A\n  private constructor(…)`): that line break
+    /// becomes a space.
+    Constructors,
+    /// The grammar wants a line break after the last member of a class
+    /// body (`class A { val x = 1 }`): the space before a closing brace
+    /// becomes one.
+    Braces,
+    /// The grammar takes `open`, `internal` and the like for modifiers
+    /// where a statement starts with them as names (`open().use { … }`):
+    /// the first letter of such a name becomes `_`.
+    ModifierNames,
+}
+
+/// Words that are modifiers before a declaration and names anywhere else.
+const MODIFIER_WORDS: &[&str] = &[
+    "open",
+    "final",
+    "abstract",
+    "sealed",
+    "inline",
+    "infix",
+    "external",
+    "internal",
+    "suspend",
+    "tailrec",
+    "override",
+    "lateinit",
+    "vararg",
+    "noinline",
+    "crossinline",
+    "public",
+    "private",
+    "protected",
+];
+
+fn is_name_byte(byte: u8) -> bool {
+    byte.is_ascii_alphanumeric() || byte == b'_' || byte >= 0x80
+}
+
+/// The source rewritten for one kind of repair, byte for byte as long as
+/// the original. `None` when nothing changes.
+fn repair_text(source: &str, repair: Repair) -> Option<String> {
     let mut bytes = source.as_bytes().to_vec();
     let mut changed = false;
     let mut previous: Option<(usize, &str)> = None;
     let mut offset = 0;
     for line in source.split_inclusive('\n') {
         let trimmed = line.trim();
-        if !trimmed.is_empty() {
-            if let Some((end, header)) = previous.filter(|_| constructors) {
-                if starts_primary_constructor(trimmed) && is_open_class_header(header) {
-                    for byte in &mut bytes[end..offset] {
-                        if *byte == b'\n' || *byte == b'\r' {
-                            *byte = b' ';
-                            changed = true;
+        let text = line.as_bytes();
+        match repair {
+            Repair::Constructors => {
+                if let Some((end, header)) = previous.filter(|_| !trimmed.is_empty()) {
+                    if starts_primary_constructor(trimmed) && is_open_class_header(header) {
+                        for byte in &mut bytes[end..offset] {
+                            if *byte == b'\n' || *byte == b'\r' {
+                                *byte = b' ';
+                                changed = true;
+                            }
                         }
                     }
                 }
             }
-            previous = Some((offset + line.trim_end().len(), trimmed));
-        }
-        if braces {
-            let text = line.as_bytes();
-            let mut in_string = false;
-            for i in 0..text.len() {
-                match text[i] {
-                    b'"' if i == 0 || text[i - 1] != b'\\' => in_string = !in_string,
-                    b'/' if !in_string && text.get(i + 1) == Some(&b'/') => break,
-                    b' ' if !in_string && text.get(i + 1) == Some(&b'}') => {
-                        bytes[offset + i] = b'\n';
-                        changed = true;
+            Repair::Braces => {
+                let mut in_string = false;
+                for i in 0..text.len() {
+                    match text[i] {
+                        b'"' if i == 0 || text[i - 1] != b'\\' => in_string = !in_string,
+                        b'/' if !in_string && text.get(i + 1) == Some(&b'/') => break,
+                        b' ' if !in_string && text.get(i + 1) == Some(&b'}') => {
+                            bytes[offset + i] = b'\n';
+                            changed = true;
+                        }
+                        _ => {}
                     }
-                    _ => {}
                 }
             }
+            Repair::ModifierNames => {
+                let mut i = 0;
+                while i < text.len() {
+                    if !is_name_byte(text[i]) || (i > 0 && is_name_byte(text[i - 1])) {
+                        i += 1;
+                        continue;
+                    }
+                    let end = (i..text.len())
+                        .find(|&j| !is_name_byte(text[j]))
+                        .unwrap_or(text.len());
+                    let word = line.get(i..end).unwrap_or_default();
+                    // A modifier is followed by the next word of the
+                    // declaration; a name by anything else.
+                    let next = text[end..]
+                        .iter()
+                        .copied()
+                        .find(|b| !matches!(b, b' ' | b'\t'));
+                    let used_as_name = matches!(
+                        next,
+                        Some(
+                            b'(' | b'.'
+                                | b'['
+                                | b'='
+                                | b'?'
+                                | b'!'
+                                | b')'
+                                | b','
+                                | b';'
+                                | b'}'
+                                | b'+'
+                                | b'-'
+                                | b'*'
+                                | b'/'
+                                | b'%'
+                        )
+                    );
+                    if used_as_name && MODIFIER_WORDS.contains(&word) {
+                        bytes[offset + i] = b'_';
+                        changed = true;
+                    }
+                    i = end;
+                }
+            }
+        }
+        if !trimmed.is_empty() {
+            previous = Some((offset + line.trim_end().len(), trimmed));
         }
         offset += line.len();
     }
@@ -360,7 +453,7 @@ struct Walker<'a> {
     /// Lambdas passed to calls around the current position, outermost first.
     lambdas: Vec<TypeExpr>,
     /// Prefix operators being applied after the calls that follow them.
-    transparent: std::collections::HashSet<usize>,
+    transparent: HashSet<usize>,
 }
 
 fn marker(name: &str) -> TypeExpr {
@@ -2705,6 +2798,376 @@ impl<'a> Walker<'a> {
         self.defs.pop();
         parents.into_iter().next().unwrap_or(TypeExpr::Unknown)
     }
+
+    // ------------------------------------------------------------------
+    // Text the grammar could not read
+    // ------------------------------------------------------------------
+
+    /// In a file with syntax errors, record what plain text still says: the
+    /// names declared without a symbol, so that no call of them is taken
+    /// for a library's, and the calls written without a row, with nothing
+    /// to resolve them by.
+    fn unread_text(&mut self, root: Node) {
+        let _ = root;
+        let tokens = tokens(self.src);
+        let text = |token: &Token| self.src.get(token.start..token.end).unwrap_or_default();
+        let is = |token: Option<&Token>, punct: u8| {
+            token.is_some_and(|t| t.kind == TokenKind::Punct(punct))
+        };
+        // Names being declared, by where they are written.
+        let mut declared: HashMap<usize, &str> = HashMap::new();
+        for (k, token) in tokens.iter().enumerate() {
+            if token.kind != TokenKind::Name {
+                continue;
+            }
+            let after_colons = k >= 2 && is(tokens.get(k - 1), b':') && is(tokens.get(k - 2), b':');
+            match text(token) {
+                "fun" => {
+                    // `fun <T> Receiver<T>.name(`: the name before the `(`.
+                    let mut j = k + 1;
+                    let mut depth = 0usize;
+                    let mut name = None;
+                    while let Some(next) = tokens.get(j) {
+                        match next.kind {
+                            TokenKind::Punct(b'<') => depth += 1,
+                            TokenKind::Punct(b'>') => depth = depth.saturating_sub(1),
+                            TokenKind::Punct(b'(') if depth == 0 => break,
+                            TokenKind::Punct(b'.' | b'?' | b',' | b'*' | b':') => {}
+                            TokenKind::Name if depth == 0 => name = Some(next),
+                            TokenKind::Name => {}
+                            TokenKind::Punct(_) => {
+                                name = None;
+                                break;
+                            }
+                        }
+                        j += 1;
+                    }
+                    if let Some(name) = name {
+                        declared.insert(name.start, text(name));
+                    }
+                }
+                "class" | "interface" | "object" | "typealias" if !after_colons => {
+                    if let Some(next) = tokens.get(k + 1) {
+                        if next.kind == TokenKind::Name && !NOT_CALLED.contains(&text(next)) {
+                            declared.insert(next.start, text(next));
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+        let symbols: HashSet<&str> = self.out.symbols.iter().map(|s| s.name.as_str()).collect();
+        let mut unread: Vec<&str> = declared
+            .values()
+            .copied()
+            .filter(|name| !symbols.contains(name))
+            .collect();
+        unread.sort_unstable();
+        unread.dedup();
+        let recorded: HashSet<(u32, u32)> = self
+            .out
+            .calls
+            .iter()
+            .filter_map(|c| c.col.map(|col| (c.line, col)))
+            .collect();
+        let mut found: Vec<ParsedCall> = Vec::new();
+        for (k, token) in tokens.iter().enumerate() {
+            if token.kind != TokenKind::Name || declared.contains_key(&token.start) {
+                continue;
+            }
+            let name = text(token);
+            if NOT_CALLED.contains(&name) || MODIFIER_WORDS.contains(&name) {
+                continue;
+            }
+            let before = k.checked_sub(1).and_then(|i| tokens.get(i));
+            let before_that = k.checked_sub(2).and_then(|i| tokens.get(i));
+            // `@Annotation(…)` and `@get:Annotation(…)`.
+            if is(before, b'@') || (is(before, b':') && k >= 3 && is(tokens.get(k - 3), b'@')) {
+                continue;
+            }
+            // What follows the name, after type arguments if any.
+            let mut j = k + 1;
+            if is(tokens.get(j), b'<') {
+                let mut depth = 0usize;
+                while let Some(next) = tokens.get(j) {
+                    match next.kind {
+                        TokenKind::Punct(b'<') => depth += 1,
+                        TokenKind::Punct(b'>') => depth -= 1,
+                        TokenKind::Name | TokenKind::Punct(b'.' | b',' | b'?' | b'*') => {}
+                        TokenKind::Punct(_) => break,
+                    }
+                    j += 1;
+                    if depth == 0 || next.after_break {
+                        break;
+                    }
+                }
+                if depth != 0 {
+                    continue;
+                }
+            }
+            let Some(next) = tokens.get(j).filter(|t| !t.after_break) else {
+                continue;
+            };
+            let called = match next.kind {
+                TokenKind::Punct(b'(') => {
+                    // `get()` and `set(value)` of a property are not calls.
+                    !(matches!(name, "get" | "set") && !is(before, b'.'))
+                }
+                // `name { … }`, but not the body after `: Type`.
+                TokenKind::Punct(b'{') => {
+                    !is(before, b':')
+                        && !(is(before, b'.')
+                            && before_that.is_some_and(|t| t.kind == TokenKind::Name)
+                            && k >= 3
+                            && (is(tokens.get(k - 3), b':') || is(tokens.get(k - 3), b'.')))
+                }
+                _ => false,
+            };
+            if !called {
+                continue;
+            }
+            let (line, col) = self.position(token.start);
+            if recorded.contains(&(line, col)) {
+                continue;
+            }
+            let caller_index = self
+                .out
+                .symbols
+                .iter()
+                .enumerate()
+                .filter(|(_, s)| s.line_start <= line && line <= s.line_end)
+                .min_by_key(|(_, s)| s.line_end - s.line_start)
+                .map(|(index, _)| index);
+            let caller_name = caller_index
+                .map(|i| self.out.symbols[i].qualified_name.clone())
+                .unwrap_or_else(|| "<module>".to_string());
+            found.push(ParsedCall {
+                caller_name,
+                callee_name: name.to_string(),
+                line,
+                col: Some(col),
+                form: if is(before, b'.') {
+                    CallForm::Method
+                } else {
+                    CallForm::Free
+                },
+                qualifier: None,
+                receiver: None,
+                receiver_type: None,
+                caller_index,
+                module: Vec::new(),
+                arg_count: None,
+            });
+        }
+        for name in unread {
+            self.out.bindings.push(ParsedBinding {
+                module: Vec::new(),
+                name: name.to_string(),
+                target: vec![UNREAD.to_string()],
+                kind: BindingKind::Child,
+                is_public: false,
+            });
+        }
+        self.out.calls.extend(found);
+        self.out.calls.sort_by_key(|c| (c.line, c.col));
+    }
+}
+
+/// Words that are followed by `(` or `{` without being called.
+const NOT_CALLED: &[&str] = &[
+    "if",
+    "else",
+    "for",
+    "while",
+    "when",
+    "do",
+    "try",
+    "catch",
+    "finally",
+    "return",
+    "throw",
+    "fun",
+    "class",
+    "interface",
+    "object",
+    "val",
+    "var",
+    "is",
+    "in",
+    "as",
+    "super",
+    "this",
+    "constructor",
+    "init",
+    "typealias",
+    "package",
+    "import",
+    "where",
+    "by",
+    "companion",
+    "null",
+    "true",
+    "false",
+    "break",
+    "continue",
+    "enum",
+    "data",
+    "annotation",
+    "value",
+    "inner",
+    "operator",
+    "const",
+    "reified",
+    "dynamic",
+    "expect",
+    "actual",
+];
+
+#[derive(Clone, Copy, PartialEq)]
+enum TokenKind {
+    Name,
+    Punct(u8),
+}
+
+#[derive(Clone, Copy)]
+struct Token {
+    start: usize,
+    end: usize,
+    kind: TokenKind,
+    /// A line break comes before it.
+    after_break: bool,
+}
+
+/// Names and punctuation of Kotlin text, without comments, literals and
+/// the text of strings; the code inside `${…}` is kept.
+fn tokens(source: &str) -> Vec<Token> {
+    let mut out = Vec::new();
+    code_tokens(source.as_bytes(), 0, false, &mut out);
+    out
+}
+
+/// Read code from `start`; stops after the `}` that closes a `${` when
+/// `in_template`. Returns where it stopped.
+fn code_tokens(bytes: &[u8], start: usize, in_template: bool, out: &mut Vec<Token>) -> usize {
+    let mut i = start;
+    let mut depth = 0usize;
+    let mut after_break = false;
+    while i < bytes.len() {
+        let byte = bytes[i];
+        match byte {
+            b'\n' => {
+                after_break = true;
+                i += 1;
+            }
+            b' ' | b'\t' | b'\r' => i += 1,
+            b'/' if bytes.get(i + 1) == Some(&b'/') => {
+                while i < bytes.len() && bytes[i] != b'\n' {
+                    i += 1;
+                }
+            }
+            b'/' if bytes.get(i + 1) == Some(&b'*') => {
+                i += 2;
+                while i < bytes.len() && !(bytes[i] == b'*' && bytes.get(i + 1) == Some(&b'/')) {
+                    after_break |= bytes[i] == b'\n';
+                    i += 1;
+                }
+                i = (i + 2).min(bytes.len());
+            }
+            b'"' => i = string_tokens(bytes, i, out),
+            b'\'' => {
+                // A character literal: `'a'`, `'\n'`, `'A'`.
+                let close = (i + 2..(i + 9).min(bytes.len())).find(|&j| bytes[j] == b'\'');
+                i = match close {
+                    Some(close) if bytes[i + 1] != b'\\' && close != i + 2 => i + 1,
+                    Some(close) => close + 1,
+                    None => i + 1,
+                };
+            }
+            b'`' => {
+                let end = (i + 1..bytes.len())
+                    .find(|&j| bytes[j] == b'`' || bytes[j] == b'\n')
+                    .unwrap_or(bytes.len());
+                let end = (end + 1).min(bytes.len());
+                out.push(Token {
+                    start: i,
+                    end,
+                    kind: TokenKind::Name,
+                    after_break,
+                });
+                after_break = false;
+                i = end;
+            }
+            _ if byte.is_ascii_digit() => {
+                while i < bytes.len() && (is_name_byte(bytes[i]) || bytes[i] == b'.') {
+                    // `1..2` is a range, not a number.
+                    if bytes[i] == b'.' && !bytes.get(i + 1).is_some_and(u8::is_ascii_digit) {
+                        break;
+                    }
+                    i += 1;
+                }
+            }
+            _ if is_name_byte(byte) => {
+                let end = (i..bytes.len())
+                    .find(|&j| !is_name_byte(bytes[j]))
+                    .unwrap_or(bytes.len());
+                out.push(Token {
+                    start: i,
+                    end,
+                    kind: TokenKind::Name,
+                    after_break,
+                });
+                after_break = false;
+                i = end;
+            }
+            _ => {
+                if byte == b'{' {
+                    depth += 1;
+                } else if byte == b'}' {
+                    if depth == 0 && in_template {
+                        return i + 1;
+                    }
+                    depth = depth.saturating_sub(1);
+                }
+                out.push(Token {
+                    start: i,
+                    end: i + 1,
+                    kind: TokenKind::Punct(byte),
+                    after_break,
+                });
+                after_break = false;
+                i += 1;
+            }
+        }
+    }
+    i
+}
+
+/// Skip a string literal that opens at `start`, reading the code of its
+/// `${…}` parts. Returns the index after it.
+fn string_tokens(bytes: &[u8], start: usize, out: &mut Vec<Token>) -> usize {
+    let raw = bytes[start..].starts_with(b"\"\"\"");
+    let mut i = start + if raw { 3 } else { 1 };
+    while i < bytes.len() {
+        match bytes[i] {
+            b'"' if raw => {
+                if bytes[i..].starts_with(b"\"\"\"") {
+                    i += 3;
+                    // More quotes belong to the text.
+                    while bytes.get(i) == Some(&b'"') {
+                        i += 1;
+                    }
+                    return i;
+                }
+                i += 1;
+            }
+            b'"' => return i + 1,
+            b'\n' if !raw => return i,
+            b'\\' if !raw => i += 2,
+            b'$' if bytes.get(i + 1) == Some(&b'{') => i = code_tokens(bytes, i + 2, true, out),
+            _ => i += 1,
+        }
+    }
+    i
 }
 
 /// `T::class`.

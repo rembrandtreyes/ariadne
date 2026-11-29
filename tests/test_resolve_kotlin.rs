@@ -625,7 +625,37 @@ fn enum_entries_and_type_aliases() {
         "src/A.kt:Token.shared",
     );
     assert_target(&calls, "src/A.kt", 15, "store.query", "src/A.kt:Db.query");
-    assert_unlinked(&calls, "src/A.kt", 16, "Token.valueOf", "external");
+    // The compiler writes `valueOf` for the enum: it is the repository's,
+    // though no line of it defines it.
+    assert_unlinked(&calls, "src/A.kt", 16, "Token.valueOf", "unknown");
+}
+
+#[test]
+fn members_the_compiler_generates_are_not_called_external() {
+    let calls = index(&[(
+        "src/A.kt",
+        "package app\n\
+         enum class Token { A, B; fun all() = values() }\n\
+         data class Point(val x: Int, val y: Int) {\n\
+         \x20 fun moved() = copy(x = 1)\n\
+         }\n\
+         class Plain(val x: Int)\n\
+         fun run(p: Point, q: Plain) {\n\
+         \x20 Token.values()\n\
+         \x20 p.copy(y = 2)\n\
+         \x20 p.component1()\n\
+         \x20 p.toString()\n\
+         \x20 q.toString()\n\
+         }\n",
+    )]);
+    assert_unlinked(&calls, "src/A.kt", 2, "values", "unknown");
+    assert_unlinked(&calls, "src/A.kt", 4, "copy", "unknown");
+    assert_unlinked(&calls, "src/A.kt", 8, "Token.values", "unknown");
+    assert_unlinked(&calls, "src/A.kt", 9, "p.copy", "unknown");
+    assert_unlinked(&calls, "src/A.kt", 10, "p.component1", "unknown");
+    assert_unlinked(&calls, "src/A.kt", 11, "p.toString", "unknown");
+    // A class that is not `data` has the `toString` of `Any`.
+    assert_unlinked(&calls, "src/A.kt", 12, "q.toString", "external");
 }
 
 #[test]
@@ -872,6 +902,32 @@ fn lambda_parameters_take_their_type_from_the_call() {
         "item.let{it.child()}.go",
         "src/A.kt:Item.go",
     );
+}
+
+#[test]
+fn a_lambda_for_a_fun_interface_takes_the_parameters_of_its_method() {
+    let calls = index(&[(
+        "src/A.kt",
+        "package app\n\
+         class Item { fun go() {} }\n\
+         fun interface Handler { fun handle(item: Item, count: Int) }\n\
+         interface Plain { fun handle(item: Item) }\n\
+         fun register(handler: Handler) {}\n\
+         fun run() {\n\
+         \x20 val h = Handler { item, n -> item.go() }\n\
+         \x20 register { item, n -> item.go() }\n\
+         \x20 register(Handler { item, _ -> item.go() })\n\
+         \x20 Plain { item -> item.go() }\n\
+         }\n",
+    )]);
+    // `Handler { … }` makes a `Handler`, as a constructor call would.
+    assert_target(&calls, "src/A.kt", 7, "Handler", "src/A.kt:Handler");
+    assert_target(&calls, "src/A.kt", 7, "item.go", "src/A.kt:Item.go");
+    assert_target(&calls, "src/A.kt", 8, "item.go", "src/A.kt:Item.go");
+    assert_target(&calls, "src/A.kt", 9, "item.go", "src/A.kt:Item.go");
+    // An interface that is not `fun` cannot be made from a lambda.
+    assert_unlinked(&calls, "src/A.kt", 10, "Plain", "unknown");
+    assert_unlinked(&calls, "src/A.kt", 10, "item.go", "unknown");
 }
 
 #[test]
@@ -1314,4 +1370,179 @@ fn a_name_only_another_language_defines_is_not_called_external() {
     // leaves the repository.
     assert_unlinked(&calls, "src/app/Main.kt", 3, "l.migrate", "unknown");
     assert_unlinked(&calls, "src/app/Main.kt", 4, "Legacy", "unknown");
+}
+
+#[test]
+fn an_extension_that_is_not_imported_is_neither_linked_nor_called_external() {
+    let calls = index(&[
+        (
+            "src/lib/Ext.kt",
+            "package lib\nfun String.shout(): String = this\n",
+        ),
+        (
+            "src/app/Main.kt",
+            "package app\nfun run(s: String, n: Int) {\n  s.shout()\n  n.shout()\n}\n",
+        ),
+    ]);
+    // `lib.shout` is not in scope here, so this is some other `shout`; but
+    // the repository does define one for a `String`.
+    assert_unlinked(&calls, "src/app/Main.kt", 3, "s.shout", "unknown");
+    // An `Int` is not a `String`: that one cannot be meant.
+    assert_unlinked(&calls, "src/app/Main.kt", 4, "n.shout", "external");
+}
+
+// ---------------------------------------------------------------------------
+// Declarations in two parts
+// ---------------------------------------------------------------------------
+
+#[test]
+fn an_expect_declaration_and_its_actual_are_one_definition() {
+    let calls = index(&[
+        (
+            "src/commonMain/kotlin/app/Platform.kt",
+            "package app\n\
+             expect fun platformName(): String\n\
+             expect class Clock() {\n\
+             \x20 fun now(): Long\n\
+             }\n\
+             fun describe(clock: Clock): String {\n\
+             \x20 clock.now()\n\
+             \x20 return platformName()\n\
+             }\n",
+        ),
+        (
+            "src/jvmMain/kotlin/app/Platform.jvm.kt",
+            "package app\n\
+             actual fun platformName(): String = \"jvm\"\n\
+             actual class Clock actual constructor() {\n\
+             \x20 actual fun now(): Long = tick()\n\
+             \x20 fun tick(): Long = 0\n\
+             }\n\
+             fun jvmOnly(clock: Clock) {\n\
+             \x20 clock.now()\n\
+             \x20 clock.tick()\n\
+             \x20 Clock()\n\
+             \x20 platformName()\n\
+             }\n",
+        ),
+        (
+            "src/jsMain/kotlin/app/Platform.js.kt",
+            "package app\n\
+             actual fun platformName(): String = \"js\"\n\
+             actual class Clock actual constructor() {\n\
+             \x20 actual fun now(): Long = 1\n\
+             }\n",
+        ),
+    ]);
+    let common = "src/commonMain/kotlin/app/Platform.kt";
+    let jvm = "src/jvmMain/kotlin/app/Platform.jvm.kt";
+    // Not three candidates: the call is of the declaration all platforms
+    // share.
+    assert_target(
+        &calls,
+        common,
+        7,
+        "clock.now",
+        &format!("{common}:Clock.now"),
+    );
+    assert_target(
+        &calls,
+        common,
+        8,
+        "platformName",
+        &format!("{common}:platformName"),
+    );
+    assert_target(&calls, jvm, 8, "clock.now", &format!("{common}:Clock.now"));
+    assert_target(&calls, jvm, 10, "Clock", &format!("{common}:Clock"));
+    assert_target(
+        &calls,
+        jvm,
+        11,
+        "platformName",
+        &format!("{common}:platformName"),
+    );
+    // Inside the actual class, its own members.
+    assert_target(&calls, jvm, 4, "tick", &format!("{jvm}:Clock.tick"));
+    // A member only one platform's class has cannot be told from here:
+    // the file may see another platform's class.
+    assert!(call(&calls, jvm, 9, "clock.tick").resolution != "external");
+}
+
+#[test]
+fn an_expect_class_with_an_actual_alias_is_not_guessed() {
+    let calls = index(&[
+        (
+            "src/commonMain/kotlin/app/Lock.kt",
+            "package app\n\
+             expect class Lock() { fun lock() }\n\
+             fun use(l: Lock) { l.lock() }\n",
+        ),
+        (
+            "src/jvmMain/kotlin/app/Lock.jvm.kt",
+            "package app\n\
+             actual typealias Lock = java.util.concurrent.locks.ReentrantLock\n\
+             fun jvm(l: Lock) { l.lock() }\n",
+        ),
+    ]);
+    // On the JVM `Lock` is a library class; in shared code it is the
+    // declaration. Which one a file sees is not written in it.
+    assert_unlinked(
+        &calls,
+        "src/jvmMain/kotlin/app/Lock.jvm.kt",
+        3,
+        "l.lock",
+        "unknown",
+    );
+    assert_unlinked(
+        &calls,
+        "src/commonMain/kotlin/app/Lock.kt",
+        3,
+        "l.lock",
+        "unknown",
+    );
+}
+
+// ---------------------------------------------------------------------------
+// Text the grammar cannot read
+// ---------------------------------------------------------------------------
+
+#[test]
+fn a_definition_in_text_the_grammar_cannot_read_still_owns_its_name() {
+    let calls = index(&[
+        (
+            "src/app/New.kt",
+            // Multi-dollar interpolation: newer than the grammar.
+            "package app\n\
+             fun lost(): String {\n\
+             \x20 return $$\"a $b $$c\"\n\
+             }\n\
+             fun alsoLost() = helper(1)\n",
+        ),
+        (
+            "src/app/Main.kt",
+            "package app\n\
+             fun helper(n: Int) {}\n\
+             fun run() {\n\
+             \x20 lost()\n\
+             \x20 println(\"x\")\n\
+             }\n",
+        ),
+    ]);
+    // `lost` is the repository's even if its file could not be read.
+    let lost = call(&calls, "src/app/Main.kt", 4, "lost");
+    assert!(
+        lost.target.is_some() || lost.resolution == "unknown",
+        "{lost:?}"
+    );
+    assert_unlinked(&calls, "src/app/Main.kt", 5, "println", "external");
+    // A call written in that text has a row, and an honest label.
+    let helper: Vec<_> = calls
+        .iter()
+        .filter(|c| c.file == "src/app/New.kt" && c.name == "helper")
+        .collect();
+    assert_eq!(helper.len(), 1, "{calls:#?}");
+    assert!(
+        helper[0].target.is_some() || helper[0].resolution == "unknown",
+        "{helper:?}"
+    );
 }

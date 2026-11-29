@@ -17,7 +17,7 @@ use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
 use crate::parse::kotlin::{
-    CONTEXT, FUNCTION, INT, LAMBDA, LOCAL_FN, NULL, NULLABLE, SUPER, THIS, TRAILING,
+    CONTEXT, FUNCTION, INT, LAMBDA, LOCAL_FN, NULL, NULLABLE, SUPER, THIS, TRAILING, UNREAD,
 };
 use crate::parse::types::{BindingKind, CallForm, Language, TypeExpr};
 
@@ -26,7 +26,7 @@ use super::kotlin_std::LambdaUse;
 use super::model::{CallRow, FileIdx, Kind, Model, SymId};
 use super::{Decision, Label};
 
-const MAX_DEPTH: u32 = 40;
+const MAX_DEPTH: u32 = 64;
 /// How many same-named definitions an unlinked call lists.
 const MAX_CANDIDATES: usize = 20;
 
@@ -256,8 +256,16 @@ pub struct KotlinResolver<'m> {
     callables: HashMap<String, Vec<SymId>>,
     /// Names of classes of any language in the repository.
     type_names: HashSet<String>,
-    /// Names of functions and classes written in other languages.
+    /// Names of functions and classes written in other languages, or in
+    /// Kotlin the grammar could not read.
     other_names: HashSet<String>,
+    /// The `expect` declaration an `actual` one implements, and back: the
+    /// two are one declaration written in two places.
+    counterparts: HashMap<SymId, Vec<SymId>>,
+    /// `actual` declarations, by the `expect` they are folded into.
+    expect_of: HashMap<SymId, SymId>,
+    /// `expect` classes that some platform makes an alias of another type.
+    aliased: HashSet<SymId>,
     symbol_types: RefCell<HashMap<SymId, Ty>>,
     resolved_supers: RefCell<HashMap<SymId, Rc<Vec<Ty>>>>,
     linearised: RefCell<HashMap<SymId, Rc<Vec<SymId>>>>,
@@ -290,6 +298,9 @@ impl<'m> KotlinResolver<'m> {
             callables: HashMap::new(),
             type_names: HashSet::new(),
             other_names: HashSet::new(),
+            counterparts: HashMap::new(),
+            expect_of: HashMap::new(),
+            aliased: HashSet::new(),
             symbol_types: RefCell::new(HashMap::new()),
             resolved_supers: RefCell::new(HashMap::new()),
             linearised: RefCell::new(HashMap::new()),
@@ -324,6 +335,11 @@ impl<'m> KotlinResolver<'m> {
                         .entry(file)
                         .or_default()
                         .push(binding.target.clone()),
+                    BindingKind::Child if binding.target.first().is_some_and(|t| t == UNREAD) => {
+                        resolver
+                            .other_names
+                            .insert(plain(&binding.name).to_string());
+                    }
                     _ => {}
                 }
             }
@@ -372,7 +388,74 @@ impl<'m> KotlinResolver<'m> {
                 }
             }
         }
+        resolver.fold_actual_declarations();
         resolver
+    }
+
+    /// An `actual` declaration is the same declaration as the `expect` it
+    /// implements: names reach the `expect` one, and its members are those
+    /// of both.
+    fn fold_actual_declarations(&mut self) {
+        let mut folded: Vec<(SymId, SymId)> = Vec::new();
+        for names in self.top.values() {
+            for syms in names.values() {
+                let expects: Vec<SymId> = syms
+                    .iter()
+                    .copied()
+                    .filter(|&s| self.has(s, "expect"))
+                    .collect();
+                if expects.is_empty() {
+                    continue;
+                }
+                for &sym in syms {
+                    if !self.has(sym, "actual") {
+                        continue;
+                    }
+                    if let Some(&expect) = expects.iter().find(|&&e| self.same_declaration(e, sym))
+                    {
+                        folded.push((expect, sym));
+                    }
+                }
+            }
+        }
+        for (expect, actual) in folded {
+            self.counterparts.entry(expect).or_default().push(actual);
+            self.counterparts.entry(actual).or_default().push(expect);
+            self.expect_of.insert(actual, expect);
+            if self.m.symbols[actual].kind == Kind::TypeAlias {
+                self.aliased.insert(expect);
+            }
+        }
+        let folded = &self.expect_of;
+        for names in self.top.values_mut() {
+            for syms in names.values_mut() {
+                syms.retain(|s| !folded.contains_key(s));
+            }
+        }
+        for syms in self.extensions.values_mut() {
+            syms.retain(|s| !folded.contains_key(s));
+        }
+    }
+
+    /// Can `actual` be the implementation of `expect`? Both are top-level
+    /// declarations of one name in one package.
+    fn same_declaration(&self, expect: SymId, actual: SymId) -> bool {
+        let (e, a) = (&self.m.symbols[expect], &self.m.symbols[actual]);
+        let is_type = |kind: Kind| kind.is_type();
+        if is_type(e.kind) || is_type(a.kind) {
+            return is_type(e.kind) && is_type(a.kind);
+        }
+        if e.kind.is_callable() != a.kind.is_callable() {
+            return false;
+        }
+        let head = |ty: &Option<TypeExpr>| ty.as_ref().and_then(type_head).map(str::to_string);
+        head(&e.facts.owner) == head(&a.facts.owner)
+            && e.facts.params.len() == a.facts.params.len()
+            && e.facts
+                .params
+                .iter()
+                .zip(&a.facts.params)
+                .all(|(x, y)| type_head(param_type(x)) == type_head(param_type(y)))
     }
 
     // ------------------------------------------------------------------
@@ -725,6 +808,8 @@ impl<'m> KotlinResolver<'m> {
         let args =
             |this: &Self| -> Vec<Ty> { args.iter().map(|a| this.eval(a, ctx.deeper())).collect() };
         match self.classifier(path, ctx) {
+            // On some platform this class is another type altogether.
+            Classifier::Sym(sym) if self.aliased.contains(&sym) => Ty::Unknown,
             Classifier::Sym(sym) => {
                 let s = &self.m.symbols[sym];
                 if s.kind == Kind::TypeAlias {
@@ -801,6 +886,11 @@ impl<'m> KotlinResolver<'m> {
                     if !order.contains(parent) {
                         order.push(*parent);
                     }
+                }
+            }
+            for other in self.counterparts.get(&current).into_iter().flatten() {
+                if !order.contains(other) {
+                    order.push(*other);
                 }
             }
         }
@@ -1127,6 +1217,10 @@ impl<'m> KotlinResolver<'m> {
         receiver: Option<&Ty>,
     ) -> LambdaShape {
         let s = &self.m.symbols[function];
+        if s.kind == Kind::Interface {
+            // `Handler { … }`: the lambda is the interface's one method.
+            return self.method_lambda_shape(function);
+        }
         let params: Vec<Param> = s.facts.params.iter().filter_map(param_of).collect();
         let param = if position == TRAILING {
             params.last()
@@ -1160,7 +1254,40 @@ impl<'m> KotlinResolver<'m> {
                     params: fun.params.into_iter().map(bind).collect(),
                 }
             }
+            // A lambda passed where a `fun interface` is wanted.
+            Ty::Inst(interface, _) => self.method_lambda_shape(interface),
             _ => LambdaShape::plain(),
+        }
+    }
+
+    /// The one method a lambda stands for when it is made into a
+    /// `fun interface`: its parameters are the lambda's.
+    fn method_lambda_shape(&self, interface: SymId) -> LambdaShape {
+        if !self.has(interface, "fun") {
+            return LambdaShape::plain();
+        }
+        let methods: Vec<SymId> = self
+            .m
+            .children
+            .get(&interface)
+            .into_iter()
+            .flatten()
+            .copied()
+            .filter(|&m| self.is_function(m))
+            .collect();
+        let [method] = methods.as_slice() else {
+            return LambdaShape::plain();
+        };
+        let ctx = self.ctx_of(*method);
+        LambdaShape {
+            receiver: None,
+            params: self.m.symbols[*method]
+                .facts
+                .params
+                .iter()
+                .filter_map(param_of)
+                .map(|p| self.eval(p.ty, ctx))
+                .collect(),
         }
     }
 
@@ -1600,6 +1727,9 @@ impl<'m> KotlinResolver<'m> {
 
     /// A class named as a value: an object is its one instance.
     fn class_value(&self, class: SymId) -> Ty {
+        if self.aliased.contains(&class) {
+            return Ty::Unknown;
+        }
         if self.is_object(class) || self.has(class, "enum_entry") {
             Ty::Inst(class, Vec::new())
         } else {
@@ -1995,6 +2125,13 @@ impl<'m> KotlinResolver<'m> {
             {
                 continue;
             }
+            // What `Name(…)` means for an interface or an object is not a
+            // matter of constructors: see `construct`.
+            let kind = self.m.symbols[candidate].kind;
+            if kind == Kind::Interface || (kind.is_type() && self.is_object(candidate)) {
+                fitting.push((candidate, Tri::Maybe));
+                continue;
+            }
             let mut best = Tri::No;
             for (owner, params) in self.signatures(candidate) {
                 match self.applicable(&params, owner, &args, &given) {
@@ -2031,7 +2168,9 @@ impl<'m> KotlinResolver<'m> {
     /// Two types of the same class, whatever their type arguments.
     fn same_class(&self, a: &Ty, b: &Ty) -> bool {
         match (a, b) {
-            (Ty::Inst(x, _), Ty::Inst(y, _)) => x == y,
+            (Ty::Inst(x, _), Ty::Inst(y, _)) => {
+                self.expect_of.get(x).unwrap_or(x) == self.expect_of.get(y).unwrap_or(y)
+            }
             (Ty::Ext(x, _), Ty::Ext(y, _)) => std_lib::canonical(x) == std_lib::canonical(y),
             _ => false,
         }
@@ -2299,9 +2438,88 @@ impl<'m> KotlinResolver<'m> {
         }
     }
 
+    /// Is `name` a function the compiler writes for this class: `copy` of
+    /// a data class, `values` of an enum? It is the repository's, but no
+    /// line defines it.
+    fn generated(&self, class: SymId, name: &str, on_instance: bool) -> bool {
+        let component = name
+            .strip_prefix("component")
+            .is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()));
+        let by_data = on_instance
+            && self.has(class, "data")
+            && (component || matches!(name, "copy" | "toString" | "equals" | "hashCode"));
+        let by_enum = !on_instance
+            && self.m.symbols[class].kind == Kind::Enum
+            && matches!(name, "values" | "valueOf");
+        (by_data || by_enum) && self.children_named(class, name).is_empty()
+    }
+
+    fn generated_outcome(&self, class: SymId, name: &str) -> Outcome {
+        Outcome::Unknown {
+            candidates: Vec::new(),
+            why: format!(
+                "the compiler writes `{name}` for `{}`; no line defines it",
+                self.m.symbols[class].name
+            ),
+        }
+    }
+
+    /// Extension functions of the repository named `name` that could take
+    /// a value of this type, wherever they are declared.
+    fn extensions_anywhere(&self, receiver: &Ty, name: &str) -> Vec<SymId> {
+        let mut out: Vec<SymId> = self
+            .extensions
+            .get(name)
+            .into_iter()
+            .flatten()
+            .copied()
+            .filter(|&sym| {
+                let s = &self.m.symbols[sym];
+                let Some(owner) = &s.facts.owner else {
+                    return false;
+                };
+                let wanted = self.eval(owner, self.ctx_of(sym));
+                self.is_function(sym)
+                    && self.compatible(receiver.strip(), wanted.strip()) != Tri::No
+            })
+            .collect();
+        out.truncate(MAX_CANDIDATES);
+        out
+    }
+
+    /// A call that is no member's and no visible extension's: a library
+    /// function, unless the repository declares an extension it could be.
+    fn outside_or_unseen(&self, receiver: &Ty, name: &str, why: String) -> Outcome {
+        let elsewhere = self.extensions_anywhere(receiver, name);
+        if elsewhere.is_empty() {
+            return Outcome::External { why };
+        }
+        Outcome::Unknown {
+            candidates: elsewhere,
+            why: format!("an extension `{name}` of the repository is not in scope here"),
+        }
+    }
+
     /// A call written `receiver.name(…)`.
     fn method_on(&self, receiver: &Ty, site: &Site, ctx: Ctx) -> Outcome {
         let name = plain(site.name);
+        match receiver.strip() {
+            Ty::Inst(class, _) => {
+                if let Some(&owner) = self
+                    .linearise(*class)
+                    .iter()
+                    .find(|&&c| self.generated(c, name, true))
+                {
+                    if self.member_functions(*class, name, false).is_empty() {
+                        return self.generated_outcome(owner, name);
+                    }
+                }
+            }
+            Ty::Class(class) if self.generated(*class, name, false) => {
+                return self.generated_outcome(*class, name);
+            }
+            _ => {}
+        }
         if !self.named_here(name, ctx.file) {
             // A property holding a function, called.
             if let Ty::Inst(class, _) = receiver.strip() {
@@ -2366,11 +2584,13 @@ impl<'m> KotlinResolver<'m> {
                     }
                 } else {
                     let _ = external;
-                    Outcome::External {
-                        why: format!(
+                    self.outside_or_unseen(
+                        &instance,
+                        name,
+                        format!(
                             "`{class_name}` and the classes it extends in the repository define no `{name}`"
                         ),
-                    }
+                    )
                 }
             }
             Ty::Class(class) => {
@@ -2401,12 +2621,6 @@ impl<'m> KotlinResolver<'m> {
                     }
                 }
                 let class_name = &self.m.symbols[*class].name;
-                if self.m.symbols[*class].kind == Kind::Enum && matches!(name, "valueOf" | "values")
-                {
-                    return Outcome::External {
-                        why: format!("`{name}` is generated for the enum `{class_name}`"),
-                    };
-                }
                 Outcome::Unknown {
                     candidates: self.same_named(name),
                     why: format!("`{class_name}` has no companion member `{name}`"),
@@ -2449,9 +2663,11 @@ impl<'m> KotlinResolver<'m> {
                 if let Some(outcome) = self.extension_call(receiver, site, ctx) {
                     return outcome;
                 }
-                Outcome::External {
-                    why: format!("`{qualified}` is defined outside the repository"),
-                }
+                self.outside_or_unseen(
+                    receiver,
+                    name,
+                    format!("`{qualified}` is defined outside the repository"),
+                )
             }
             Ty::Both(parts) => {
                 let mut fallback = None;
@@ -2491,9 +2707,11 @@ impl<'m> KotlinResolver<'m> {
                 if let Some(outcome) = self.extension_call(receiver, site, ctx) {
                     return outcome;
                 }
-                Outcome::External {
-                    why: format!("`{name}` of {}", self.describe_type(receiver)),
-                }
+                self.outside_or_unseen(
+                    receiver,
+                    name,
+                    format!("`{name}` of {}", self.describe_type(receiver)),
+                )
             }
             Ty::Nullable(_) | Ty::Unknown => Outcome::Unknown {
                 candidates: self.same_named(name),
@@ -2556,6 +2774,12 @@ impl<'m> KotlinResolver<'m> {
     /// of what cannot be constructed.
     fn construct(&self, class: SymId, site: &Site, ctx: Ctx, label: Label) -> Outcome {
         let s = &self.m.symbols[class];
+        if self.aliased.contains(&class) {
+            return Outcome::Unknown {
+                candidates: vec![class],
+                why: format!("`{}` is an alias of another type on some platform", s.name),
+            };
+        }
         let holder = if self.is_object(class) {
             Some(class)
         } else if s.kind == Kind::Interface {
@@ -2563,6 +2787,19 @@ impl<'m> KotlinResolver<'m> {
         } else {
             None
         };
+        // `Handler { … }` makes an instance of a `fun interface`.
+        let from_lambda = matches!(site.args, [only] if arg_of(only).lambda);
+        if s.kind == Kind::Interface && self.has(class, "fun") && from_lambda {
+            return Outcome::Linked {
+                target: class,
+                label: match label {
+                    Label::Qualified | Label::Import => label,
+                    _ if s.file == ctx.file => Label::SameFile,
+                    other => other,
+                },
+                why: format!("a lambda made into the `fun interface` `{}`", s.name),
+            };
+        }
         if self.is_object(class) || s.kind == Kind::Interface {
             let invoke = holder
                 .map(|h| self.member_functions(h, "invoke", false))
@@ -2699,6 +2936,28 @@ impl<'m> KotlinResolver<'m> {
 
     fn bare_in_scope(&self, site: &Site, ctx: Ctx) -> Outcome {
         let name = plain(site.name);
+        // `copy(…)` inside a data class, `values()` inside an enum.
+        let mut current = ctx.sym;
+        let mut guard = 0;
+        while let Some(sym) = current {
+            if self.is_classlike(sym) {
+                let generated = self
+                    .linearise(sym)
+                    .iter()
+                    .copied()
+                    .find(|&c| self.generated(c, name, true) || self.generated(c, name, false));
+                if let Some(owner) = generated {
+                    if self.member_functions(sym, name, false).is_empty() {
+                        return self.generated_outcome(owner, name);
+                    }
+                }
+            }
+            current = self.m.symbols[sym].parent;
+            guard += 1;
+            if guard > 64 {
+                break;
+            }
+        }
         if !self.named_here(name, ctx.file) {
             // A property holding a function, called.
             let held = self.name_value(name, ctx);
@@ -3116,14 +3375,6 @@ impl<'m> KotlinResolver<'m> {
     // ------------------------------------------------------------------
 
     pub fn resolve(&self, call: &CallRow) -> Decision {
-        let Some(TypeExpr::Tuple(parts)) = &call.receiver_type else {
-            return Decision::unlinked(Label::Unknown, "the call is too deeply nested to describe");
-        };
-        let [receiver, TypeExpr::Tuple(args), TypeExpr::Tuple(type_args), TypeExpr::Tuple(lambdas)] =
-            parts.as_slice()
-        else {
-            return Decision::unlinked(Label::Unknown, "the call is too deeply nested to describe");
-        };
         let name = match call.form {
             CallForm::Method => call
                 .callee_name
@@ -3131,6 +3382,31 @@ impl<'m> KotlinResolver<'m> {
                 .next()
                 .unwrap_or(&call.callee_name),
             _ => call.callee_name.as_str(),
+        };
+        // A call written in text the grammar could not read, or nested too
+        // deeply to describe: only its name is known.
+        let by_name_only = |why: &str| {
+            if !self.named_here(plain(name), call.file) {
+                return Decision::unlinked(
+                    Label::External,
+                    format!("the repository defines no `{name}`"),
+                );
+            }
+            let mut decision = Decision::unlinked(Label::Unknown, why);
+            decision.candidates = self.same_named(plain(name));
+            decision
+        };
+        let Some(TypeExpr::Tuple(parts)) = &call.receiver_type else {
+            return by_name_only(if call.receiver_type.is_none() {
+                "the call is written in text the grammar could not read"
+            } else {
+                "the call is too deeply nested to describe"
+            });
+        };
+        let [receiver, TypeExpr::Tuple(args), TypeExpr::Tuple(type_args), TypeExpr::Tuple(lambdas)] =
+            parts.as_slice()
+        else {
+            return by_name_only("the call is too deeply nested to describe");
         };
         let site = Site {
             form: call.form,

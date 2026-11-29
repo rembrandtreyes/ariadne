@@ -994,6 +994,78 @@ fn a_class_body_on_one_line_does_not_lose_the_file() {
 }
 
 #[test]
+fn a_modifier_word_used_as_a_name_does_not_lose_the_file() {
+    // `open`, `internal` and the like are names too; the grammar takes them
+    // for modifiers at the start of a statement.
+    let result = parse(
+        "fun run(internal: Db) {\n\
+         \x20 open().close()\n\
+         \x20 internal.go()\n\
+         \x20 final = open(1)\n\
+         }\n\
+         open class Base\n\
+         internal fun after() {}\n",
+    );
+    assert_eq!(result.syntax_error_count, 0);
+    assert_eq!(sym(&result, "run").line_end, 5);
+    let open = call(&result, 2, "open");
+    assert_eq!((open.form, open.col), (CallForm::Free, Some(2)));
+    assert_eq!(call(&result, 2, "open().close").col, Some(9));
+    assert_eq!(facts(call(&result, 3, "internal.go")).0, named(&["Db"]));
+    assert_eq!(call(&result, 4, "open").arg_count, Some(1));
+    // Where they are modifiers they stay modifiers.
+    assert_eq!(sym(&result, "Base").decorators, ["open"]);
+    assert_eq!(sym(&result, "after").decorators, ["internal"]);
+}
+
+#[test]
+fn text_the_grammar_cannot_read_keeps_its_names_and_calls() {
+    // Multi-dollar interpolation is newer than the grammar.
+    let result = parse(
+        "package app\n\
+         fun lost(): String {\n\
+         \x20 return $$\"a $b $$c\"\n\
+         }\n\
+         fun alsoLost(x: Foo) = helper(1) + x.count { it }\n\
+         class Gone { fun inside() {} }\n",
+    );
+    assert!(result.syntax_error_count > 0);
+    // Every declared name is known, as a symbol or as a name that could
+    // not be read.
+    for name in ["lost", "alsoLost", "Gone", "inside"] {
+        let symbol = result.symbols.iter().any(|s| s.name == name);
+        let unread = result
+            .bindings
+            .iter()
+            .any(|b| b.name == name && b.target == ["#unparsed"]);
+        assert!(
+            symbol || unread,
+            "`{name}` is recorded: {:?}",
+            result.bindings
+        );
+    }
+    // Every call has a row at the position of its name.
+    let helper: Vec<_> = result
+        .calls
+        .iter()
+        .filter(|c| c.callee_name == "helper")
+        .collect();
+    assert_eq!(helper.len(), 1, "{:?}", result.calls);
+    assert_eq!((helper[0].line, helper[0].col), (5, Some(23)));
+    let count: Vec<_> = result
+        .calls
+        .iter()
+        .filter(|c| c.callee_name.ends_with("count"))
+        .collect();
+    assert_eq!(count.len(), 1, "{:?}", result.calls);
+    assert_eq!((count[0].line, count[0].col), (5, Some(37)));
+    // A declaration is not a call.
+    assert!(result.calls.iter().all(|c| c.callee_name != "inside"
+        && c.callee_name != "lost"
+        && c.callee_name != "alsoLost"));
+}
+
+#[test]
 fn syntax_errors_are_counted() {
     let result = parse("fun broken( {\n");
     assert!(result.syntax_error_count > 0);
