@@ -18,6 +18,71 @@ class Signal {
         } catch (e) {
             console.error('Signal init error:', e);
         }
+        // Not awaited: the verdict indexes the last commit, which takes a
+        // moment, and the rest of the page does not depend on it.
+        Signal.loadCheck();
+    }
+
+    // What the working tree changes against the last commit: the report
+    // `ariadne check` prints. The section stays hidden where there is no
+    // history to compare with.
+    static async loadCheck() {
+        const section = document.getElementById('signal-check-section');
+        const panel = document.getElementById('check-panel');
+        if (!section || !panel) return;
+        try {
+            const res = await fetch('/api/check');
+            if (!res.ok) return;
+            Signal.renderCheck(await res.json(), section, panel);
+        } catch (e) {
+            console.error('Signal check error:', e);
+        }
+    }
+
+    static renderCheck(report, section, panel) {
+        const count = (n, noun) => `${n} ${noun}${n === 1 ? '' : 's'}`;
+        const verdict = String(report.verdict || '');
+        const tone = verdict === 'BLOCK' ? 'block' : verdict === 'WARN' ? 'warn' : 'pass';
+        const findings = report.findings || [];
+        const tests = report.affected_tests || [];
+        const testCount = tests.length + (report.affected_tests_omitted || 0);
+
+        let html = `<div class="check-head">
+            <span class="check-verdict check-verdict--${tone}">${esc(verdict)}</span>
+            <span class="check-summary">${esc(count(report.changed_files || 0, 'file'))} changed,
+                ${esc(count((report.touched || []).length, 'function'))} touched,
+                ${esc(count(testCount, 'test'))} to run</span>
+        </div>`;
+
+        if (!report.changed_files) {
+            html += '<div class="check-empty">Nothing is changed since the last commit.</div>';
+        }
+        for (const f of findings) {
+            const level = f.level === 'BLOCK' ? 'block' : 'warn';
+            const places = (f.related || []).slice(0, 5).map(p =>
+                `<div class="check-finding__place">${esc(p.name)} <span>${esc(p.file)}:${esc(String(p.line))}</span></div>`
+            ).join('');
+            const more = (f.related || []).length > 5 || f.related_omitted
+                ? `<div class="check-finding__place"><span>and more: run <code>ariadne check</code> for the whole list</span></div>`
+                : '';
+            html += `<div class="check-finding check-finding--${level}">
+                <div class="check-finding__rule">${esc(f.rule)}</div>
+                <div class="check-finding__message">${esc(f.message)}</div>
+                ${places}${more}
+            </div>`;
+        }
+        if (tests.length > 0) {
+            const listed = tests.slice(0, 8).map(t =>
+                `<div class="check-finding__place">${esc(t.name)} <span>${esc(t.file)}</span></div>`
+            ).join('');
+            html += `<div class="check-tests">
+                <div class="check-finding__rule">tests to run, nearest first</div>
+                ${listed}
+            </div>`;
+        }
+
+        panel.innerHTML = html;
+        section.classList.remove('hidden');
     }
 
     static async fetchData() {

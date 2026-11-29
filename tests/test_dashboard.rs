@@ -1,5 +1,6 @@
 use std::sync::Arc;
 
+use ariadne::dashboard::api;
 use ariadne::dashboard::api::{
     complexity_hotspots, coupling, dependency_path, describe, entry_points, god_objects,
     graph_data, modules, propose_edit_plan, search_symbols, source, stats, ComplexityHotspotsQuery,
@@ -8,6 +9,7 @@ use ariadne::dashboard::api::{
 };
 use axum::extract::{Query, State};
 use axum::response::IntoResponse;
+use axum::Json;
 
 /// Helper: create a temp DB, index the Python fixture, return (TempDir, DbState).
 /// TempDir must be kept alive for the duration of the test.
@@ -921,4 +923,106 @@ fn test_describe_symbol_propagates_db_errors() {
         result.is_err(),
         "describe_symbol must propagate DB errors instead of rendering empty metrics"
     );
+}
+
+/// A git repository with one commit: `run` in app.py calls `helper` in lib.py.
+fn committed_repo() -> tempfile::TempDir {
+    let dir = tempfile::TempDir::new().unwrap();
+    std::fs::write(dir.path().join("lib.py"), "def helper():\n    return 1\n").unwrap();
+    std::fs::write(
+        dir.path().join("app.py"),
+        "from lib import helper\n\n\ndef run():\n    return helper()\n",
+    )
+    .unwrap();
+    let repo = git2::Repository::init(dir.path()).unwrap();
+    let mut index = repo.index().unwrap();
+    index
+        .add_all(["*.py"], git2::IndexAddOption::DEFAULT, None)
+        .unwrap();
+    index.write().unwrap();
+    let tree = repo.find_tree(index.write_tree().unwrap()).unwrap();
+    let who = git2::Signature::now("Test", "test@example.invalid").unwrap();
+    repo.commit(Some("HEAD"), &who, &who, "base", &tree, &[])
+        .unwrap();
+    dir
+}
+
+#[tokio::test]
+async fn test_dashboard_check_gives_the_verdict_of_the_working_tree() {
+    let dir = committed_repo();
+    // `helper` is renamed where it is defined; `run` still calls it.
+    std::fs::write(
+        dir.path().join("lib.py"),
+        "def helper_v2():\n    return 1\n",
+    )
+    .unwrap();
+    let state: DbState = Arc::new(dir.path().join(".ariadne.db"));
+
+    let Json(report) = api::check(State(state), Query(api::CheckQuery { base: None }))
+        .await
+        .expect("a verdict");
+    let report = serde_json::to_value(&report).unwrap();
+    assert_eq!(report["verdict"], "BLOCK");
+    assert_eq!(report["base"], "HEAD");
+    assert_eq!(report["findings"][0]["rule"], "broken-callers");
+    assert_eq!(report["findings"][0]["related"][0]["name"], "run");
+}
+
+#[tokio::test]
+async fn test_dashboard_check_passes_an_unchanged_tree_and_refuses_what_is_no_repository() {
+    let dir = committed_repo();
+    let state: DbState = Arc::new(dir.path().join(".ariadne.db"));
+    let Json(report) = api::check(State(state), Query(api::CheckQuery { base: None }))
+        .await
+        .expect("a verdict");
+    assert_eq!(serde_json::to_value(&report).unwrap()["verdict"], "PASS");
+
+    let plain = tempfile::TempDir::new().unwrap();
+    let state: DbState = Arc::new(plain.path().join(".ariadne.db"));
+    let error = api::check(State(state), Query(api::CheckQuery { base: None }))
+        .await
+        .expect_err("no history to compare with");
+    assert_eq!(error.code, "check_unavailable");
+
+    // A base that is not a revision is refused the same way, and the
+    // message says nothing of the machine it ran on.
+    let state: DbState = Arc::new(dir.path().join(".ariadne.db"));
+    let error = api::check(
+        State(state),
+        Query(api::CheckQuery {
+            base: Some("no-such-branch".to_string()),
+        }),
+    )
+    .await
+    .expect_err("an unknown base");
+    assert_eq!(error.code, "check_unavailable");
+    assert!(!error.message.contains('/'));
+}
+
+/// The overview page asks for the verdict and has a place to show it.
+#[test]
+fn test_dashboard_page_shows_the_verdict_it_asks_for() {
+    let page = std::fs::read_to_string("src/dashboard/static/index.html").unwrap();
+    let script = std::fs::read_to_string("src/dashboard/static/signal.js").unwrap();
+    assert!(page.contains("id=\"signal-check-section\""));
+    assert!(page.contains("id=\"check-panel\""));
+    assert!(script.contains("fetch('/api/check')"));
+    // Everything the report says is written through the escaping helper.
+    let render = script
+        .split("static renderCheck")
+        .nth(1)
+        .expect("the function that draws the verdict");
+    for field in [
+        "f.rule",
+        "f.message",
+        "p.name",
+        "p.file",
+        "t.name",
+        "t.file",
+    ] {
+        assert!(
+            render.contains(&format!("esc({field})")),
+            "`{field}` is drawn unescaped"
+        );
+    }
 }

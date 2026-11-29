@@ -245,6 +245,65 @@ body {
     border-bottom: 1px solid var(--border-subtle);
 }
 
+/* The verdict on the working tree */
+.check-head {
+    display: flex;
+    align-items: baseline;
+    gap: var(--space-md);
+    margin-bottom: var(--space-md);
+}
+.check-verdict {
+    font-family: var(--font-mono);
+    font-size: 13px;
+    font-weight: 600;
+    letter-spacing: 0.08em;
+    padding: 4px 12px;
+    border-radius: 4px;
+    border: 1px solid currentColor;
+}
+.check-verdict--pass { color: var(--health-green); }
+.check-verdict--warn { color: var(--health-orange); }
+.check-verdict--block { color: var(--health-red); }
+.check-summary,
+.check-empty {
+    color: var(--text-secondary);
+    font-size: 13px;
+}
+.check-finding,
+.check-tests {
+    background: var(--bg-card);
+    border: 1px solid var(--border-subtle);
+    border-left: 3px solid var(--health-orange);
+    border-radius: 6px;
+    padding: var(--space-sm) var(--space-md);
+    margin-bottom: var(--space-sm);
+}
+.check-finding--block { border-left-color: var(--health-red); }
+.check-tests { border-left-color: var(--border-active); }
+.check-finding__rule {
+    font-family: var(--font-mono);
+    font-size: 11px;
+    text-transform: uppercase;
+    letter-spacing: 0.08em;
+    color: var(--text-muted);
+    margin-bottom: 4px;
+}
+.check-finding__message {
+    color: var(--text-primary);
+    font-size: 14px;
+    margin-bottom: 6px;
+}
+.check-finding__place {
+    font-family: var(--font-mono);
+    font-size: 12px;
+    color: var(--text-primary);
+    padding: 2px 0;
+}
+.check-finding__place span {
+    color: var(--text-muted);
+    margin-left: 8px;
+}
+
 /* Risk cards */
 .risk-cards {
     display: grid;

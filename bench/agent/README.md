@@ -712,6 +712,32 @@ tests, before the figures above were taken:
 Limits: renames only, Rust only, six references per rename, and a
 reference left behind alone, which is the easiest case to see.
 
+## What these runs do not call for
+
+Three things other tools in this field have, which Ariadne does not, were
+held back until a measurement here showed the lack of them costing
+something. None did:
+
+- **Search by meaning (embeddings).** Every arm found every string it was
+  asked to find: the three control tasks scored 1.00 in all four arms and
+  both tiers (`run-1`). None of the 14 imperfect answers of the Ariadne
+  arm is a failure to find the thing asked about: 6 are index gaps in
+  call resolution, 6 are the question's scope, 2 are slips of the model
+  (above). The tasks name their targets, so this is no test of finding
+  code from a vague description; it shows only that nothing measured here
+  was lost for want of it.
+- **Edges through APIs and infrastructure** (gRPC, GraphQL, container and
+  deployment files). No task here crosses a service boundary, and no
+  wrong answer traces to a missing edge of that kind. The six
+  repositories are single programs; a gap would have to be shown on a
+  repository of several services, which was not run.
+- **A tool that renames or moves code.** With the read-only tools an agent
+  renamed a function and every reference to it, among namesakes, in 64
+  runs of 64, missing none of 1,200 references and renaming no namesake
+  (`edit-1`, `edit-2`). A write tool could have made that cheaper, at a
+  median of 158,000 to 195,000 tokens a rename; it could not have made it
+  more correct. Ariadne's tools stay read-only.
+
 ## What is recorded
 
 Per run (`results/<run>/runs.json`): the score and how it was judged, the

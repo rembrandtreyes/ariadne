@@ -79,6 +79,7 @@ impl IntoResponse for ApiError {
     fn into_response(self) -> axum::response::Response {
         let status = match self.code {
             "db_unavailable" => StatusCode::SERVICE_UNAVAILABLE,
+            "check_unavailable" => StatusCode::UNPROCESSABLE_ENTITY,
             "ambiguous_symbol" => StatusCode::CONFLICT,
             _ => StatusCode::INTERNAL_SERVER_ERROR,
         };
@@ -194,6 +195,51 @@ pub async fn graph_data(State(db_path): State<DbState>) -> Result<Json<GraphData
     let db = open_db(&db_path)?;
     let data = build_graph_data(&db).map_err(log_query_failure("Failed to build graph data."))?;
     Ok(Json(data))
+}
+
+#[derive(Debug, Deserialize)]
+pub struct CheckQuery {
+    /// Revision to compare the working tree with; `HEAD` when not given.
+    pub base: Option<String>,
+}
+
+/// What the working tree changes against a base revision: the report
+/// `ariadne check --format json` prints.
+///
+/// The base is indexed from a copy of its files and the working tree's
+/// index is caught up first, so the answer is of the files as they are
+/// now. That is work, and it is done off the server's threads.
+pub async fn check(
+    State(db_path): State<DbState>,
+    Query(query): Query<CheckQuery>,
+) -> Result<Json<crate::analysis::check::Report>, ApiError> {
+    let unavailable = ApiError {
+        code: "check_unavailable",
+        message:
+            "No verdict: the repository has no such base revision, or is not a git repository.",
+        candidates: None,
+    };
+    let base = query.base.unwrap_or_else(|| "HEAD".to_string());
+    let Some(root) = db_path.parent().map(std::path::Path::to_path_buf) else {
+        return Err(unavailable);
+    };
+    if base.is_empty() || base.len() > 200 {
+        return Err(unavailable);
+    }
+    let report =
+        tokio::task::spawn_blocking(move || crate::analysis::check::check_repository(&root, &base))
+            .await;
+    match report {
+        Ok(Ok(report)) => Ok(Json(report)),
+        Ok(Err(error)) => {
+            tracing::warn!(error = %format!("{error:#}"), "Dashboard check failed");
+            Err(unavailable)
+        }
+        Err(error) => {
+            tracing::warn!(error = %error, "Dashboard check did not finish");
+            Err(unavailable)
+        }
+    }
 }
 
 pub async fn stats(State(db_path): State<DbState>) -> Result<Json<Stats>, ApiError> {

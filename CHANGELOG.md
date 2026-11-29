@@ -158,6 +158,13 @@ committed command reproduces:
 
 ### Added
 
+**The dashboard shows the verdict on your change** — the overview page
+opens with what `ariadne check` says of the working tree against the last
+commit: PASS, WARN or BLOCK, each finding with the callers it names, and
+the tests to run. `GET /api/check` returns the same report as
+`ariadne check --format json`, and `?base=` compares with another
+revision. Where the directory has no git history the section stays away.
+
 **Parser plugins are used when indexing** — until now a plugin could be
 built and installed but nothing ever called it. With the `plugins`
 feature, `ariadne index`, the server's catch-up and the watcher load the

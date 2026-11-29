@@ -284,6 +284,12 @@ never a 5xx.
 The rest of the MCP surface is MCP-only by design — see "When to use REST vs
 MCP" in [`docs/AGENT-GUIDE.md`](docs/AGENT-GUIDE.md).
 
+The overview page opens with the verdict on your uncommitted change: what
+`ariadne check` says of the working tree against the last commit, with the
+callers a change left behind and the tests to run. The same report is at
+`GET /api/check` (`?base=` names another revision), in the JSON form of
+[`ariadne check --format json`](#change-safety).
+
 ### Plugin System
 A parser plugin teaches Ariadne a language it has no parser for. It is a WebAssembly module with two functions:
 

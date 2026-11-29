@@ -41,6 +41,7 @@ pub async fn serve(config: DashboardConfig, db_path: &Path) -> anyhow::Result<()
     let app = axum::Router::new()
         .route("/api/health", axum::routing::get(health_handler))
         .route("/api/stats", axum::routing::get(api::stats))
+        .route("/api/check", axum::routing::get(api::check))
         .route("/api/graph", axum::routing::get(api::graph_data))
         .route("/api/search", axum::routing::get(api::search_symbols))
         .route(
