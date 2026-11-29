@@ -55,7 +55,7 @@ pub const FRIEND: &str = "friend";
 /// which class, cannot be read.
 pub const MACRO_DEFINED: &str = "macro_defined";
 /// Decorator prefix: a macro written among the specifiers of a function
-/// (`local int f()`, `int ZEXPORT f()`). What the macro expands to says
+/// (`local int f()`, `int EXPORTED f()`). What the macro expands to says
 /// whether the function is `static`.
 pub const SPECIFIER: &str = "specifier:";
 
