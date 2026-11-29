@@ -76,8 +76,17 @@ async function main() {
   try {
     const packed = path.join(work, wanted.file);
     fs.writeFileSync(packed, archive);
-    // bsdtar, shipped with Windows 10 and later, reads zip as well.
-    execFileSync('tar', ['-xf', packed, '-C', work], { stdio: 'inherit' });
+    if (process.platform === 'win32') {
+      // Not `tar`: with Git for Windows on PATH that is GNU tar, which
+      // reads the `C:` of a path as the name of a remote host.
+      execFileSync(
+        'powershell.exe',
+        ['-NoProfile', '-NonInteractive', '-Command', 'Expand-Archive', '-LiteralPath', packed, '-DestinationPath', work, '-Force'],
+        { stdio: 'inherit' }
+      );
+    } else {
+      execFileSync('tar', ['-xzf', packed, '-C', work], { stdio: 'inherit' });
+    }
     fs.mkdirSync(VENDOR, { recursive: true });
     const destination = path.join(VENDOR, wanted.binary);
     fs.copyFileSync(path.join(work, wanted.binary), destination);
