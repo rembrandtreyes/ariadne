@@ -827,3 +827,54 @@ fn test_readme_cli_commands_and_flags_exist() {
         }
     }
 }
+
+// ---------------------------------------------------------------------------
+// One owner in every URL that leads to this repository
+// ---------------------------------------------------------------------------
+
+#[test]
+fn test_every_repository_url_names_the_same_owner() {
+    // The owner in Cargo.toml is the reference: a README, an installer or a
+    // package manifest that points somewhere else sends a user to a
+    // repository that is not this one.
+    let manifest = read_repo_file("Cargo.toml");
+    let owner = manifest
+        .lines()
+        .find_map(|line| line.strip_prefix("repository = \"https://github.com/"))
+        .and_then(|rest| rest.split('/').next())
+        .expect("Cargo.toml names the repository");
+
+    for file in [
+        "README.md",
+        "CONTRIBUTING.md",
+        "install.sh",
+        "install.ps1",
+        "homebrew/ariadne.rb",
+        "npm/package.json",
+        "npm/install.js",
+        "npm/README.md",
+        "plugin/.claude-plugin/plugin.json",
+        "plugin/skills/ariadne/SKILL.md",
+    ] {
+        let content = read_repo_file(file);
+        for marker in ["github.com/", "githubusercontent.com/"] {
+            for (at, _) in content.match_indices(marker) {
+                let rest = &content[at + marker.len()..];
+                let mut parts = rest.split(|c: char| !(c.is_alphanumeric() || "-_.".contains(c)));
+                let (Some(found), Some(repo)) = (parts.next(), parts.next()) else {
+                    continue;
+                };
+                if repo.trim_end_matches(".git") == "ariadne" {
+                    assert_eq!(found, owner, "{file} points at github.com/{found}/ariadne");
+                }
+            }
+        }
+    }
+    // The installers build the URL from a variable; it must hold the owner.
+    for file in ["install.sh", "install.ps1", "npm/install.js"] {
+        assert!(
+            read_repo_file(file).contains(&format!("{owner}/ariadne")),
+            "{file} should name {owner}/ariadne"
+        );
+    }
+}

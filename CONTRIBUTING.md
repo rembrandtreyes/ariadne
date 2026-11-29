@@ -23,7 +23,7 @@ cargo test --all-features
 
 1. Clone the repository:
    ```bash
-   git clone https://github.com/loremllc/ariadne.git
+   git clone https://github.com/rembrandtreyes/ariadne.git
    cd ariadne
    ```
 
@@ -115,7 +115,7 @@ See `docs/PLUGINS.md` for the full plugin development guide.
 
 ## Reporting Issues
 
-Report bugs and request features via [GitHub Issues](https://github.com/loremllc/ariadne/issues).
+Report bugs and request features via [GitHub Issues](https://github.com/rembrandtreyes/ariadne/issues).
 
 **Security vulnerabilities** should be reported privately. Do not open a public issue for security concerns. Instead, email the maintainers directly or use GitHub's private vulnerability reporting feature.
 
