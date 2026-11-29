@@ -37,7 +37,9 @@ Not linked (`callee_symbol_id` is NULL):
 ## What the parsers record
 
 `calls.form` is `free`, `path`, `method`, `macro` or `new`. `qualifier` and
-`receiver` hold what was written before the name. `receiver_type` is a
+`receiver` hold what was written before the name (for Swift, `qualifier`
+holds the call's argument labels, which are part of a function's name
+there). `receiver_type` is a
 description of the receiver's type built from syntax alone: declared types,
 constructor calls, fields, patterns, loops. The resolver evaluates it against
 the whole index.
@@ -49,6 +51,7 @@ the whole index.
 | Rust | Crates, modules, `use` trees, globs, re-exports, function-local `use` | Parameters, `let`, patterns, fields, return types, trait bounds, associated types, deref through smart pointers, calls inside macro arguments |
 | TypeScript, JavaScript | Module scope, imports, re-exports, default exports, namespaces, `require` | Annotations, `new`, class fields, parameter properties, destructuring, `for…of`, `await`, `instanceof`, callback parameters, interfaces and class hierarchies |
 | Python | Interpreter import order, relative imports, `__init__` re-exports, function-local imports | Annotations, assignments, `self` attributes, base classes, `super()`, returned expressions |
+| Swift | The enclosing type and its extensions, nested types, the module (`Sources/<Target>/` beside a `Package.swift`), imports, `private` and `fileprivate` | Declared types, initializers, `if let`, `guard let`, `for`, `as`, closure parameters, return types, generic arguments, typealiases; superclasses and protocol extensions; a value known by a protocol calls the requirement; overloads by argument labels, then by argument types where both are readable |
 | Go | File and package scope, imports | The method's own receiver variable |
 | Java, C# | The enclosing class, imports | `this` |
 | Ruby, PHP | The enclosing class, a repository-wide unique name | `self`, `$this` |
@@ -71,6 +74,12 @@ the resolver was not developed against:
   in its body; they are attributed to the enclosing function or the module.
 - Python: a `with` target is `unknown` when the manager's class inherits
   `__enter__` from outside the repository.
+- Swift: a receiver whose type comes out of a closure or a generic library
+  call (`x.map { $0.f() }`, `.joined().f()`) is `unknown`; overloads that
+  differ only in a type so derived, or in a `where` clause, are
+  `ambiguous`. Both branches of an `#if` are indexed, so a function
+  defined in each is ambiguous to its callers. `path:` in `Package.swift`
+  and `@_exported import` are not read.
 
 ## Where it shows up
 
