@@ -177,15 +177,19 @@ def git(args, cwd, check=True):
 
 def worktree(repo, name):
     """A copy of the pinned checkout's tracked files, with an Ariadne index."""
-    source = common.ensure_checkout(repo)
+    source = common.checkout_path(repo)
     path = os.path.join(WORK, name)
-    if os.path.isdir(path):
-        git(["worktree", "remove", "--force", path], source, check=False)
-        shutil.rmtree(path, ignore_errors=True)
+    discard(repo, path)
     os.makedirs(WORK, exist_ok=True)
-    git(["worktree", "add", "--detach", path, repo["commit"]], source)
+    git(["worktree", "add", "--detach", path, "HEAD"], source)
     subprocess.run([BINARY, "index", "--full", "."], cwd=path, capture_output=True, check=True)
     return path
+
+
+def discard(repo, path):
+    git(["worktree", "remove", "--force", path], common.checkout_path(repo), check=False)
+    shutil.rmtree(path, ignore_errors=True)
+    git(["worktree", "prune"], common.checkout_path(repo), check=False)
 
 
 def hook_settings(directory):
@@ -224,9 +228,9 @@ def run_one(task, repo, arm, tier, run_dir, budget):
     key = sites(task, repo)
     if not harness.spend(os.path.basename(run_dir), name, budget):
         return name, "over budget"
-    checkout = worktree(repo, name)
-    source = common.checkout_path(repo)
+    checkout = os.path.join(WORK, name)
     try:
+        worktree(repo, name)
         servers = {"ariadne": {"command": BINARY, "args": ["serve"]}}
         config = os.path.join(run_dir, "raw", f"mcp-{name}.json")
         with open(config, "w") as handle:
@@ -296,8 +300,7 @@ def run_one(task, repo, arm, tier, run_dir, budget):
             handle.write(diff)
         return name, f"exit {code}, {wall:.0f}s, missed {row['missed']}/{row['references']}, wrong {row['wrong']}"
     finally:
-        git(["worktree", "remove", "--force", checkout], source, check=False)
-        shutil.rmtree(checkout, ignore_errors=True)
+        discard(repo, checkout)
         for stray in (os.path.join(run_dir, "raw", f"mcp-{name}.json"), hook_log):
             if os.path.exists(stray):
                 os.remove(stray)
@@ -317,6 +320,7 @@ def run(args):
     if args.limit:
         jobs = jobs[: args.limit]
     for task, repo, _, _ in jobs:
+        common.ensure_checkout(repo)  # once each, before runs share the checkout
         sites(task, repo)  # the compiler index is read before anything runs
     with ThreadPoolExecutor(args.jobs) as pool:
         futures = [pool.submit(run_one, *job, run_dir, args.budget) for job in jobs]
