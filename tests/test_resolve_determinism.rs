@@ -99,3 +99,32 @@ fn indexing_twice_gives_identical_calls() {
         assert_eq!(first, rows());
     }
 }
+
+#[test]
+fn resolution_rate_counts_undecided_calls_as_unresolved() {
+    // Every call gets a label, so "has a label" says nothing. The rate is
+    // the share of call sites the resolver decided: linked, or known to be
+    // outside the repository. `ambiguous` and `unknown` are undecided.
+    let dir = tempfile::tempdir().expect("temp dir");
+    fs::write(
+        dir.path().join("app.py"),
+        "def helper():\n    return 1\n\ndef run(thing):\n    helper()\n    len([])\n    thing.go()\n    missing()\n",
+    )
+    .unwrap();
+    let db = Database::open_in_memory().expect("in-memory db");
+    let stats = run_full_pipeline(&db, dir.path(), &RepoConfig::default()).expect("pipeline");
+    let labels: Vec<String> = db
+        .conn()
+        .prepare("SELECT resolution FROM calls ORDER BY line")
+        .unwrap()
+        .query_map([], |r| r.get(0))
+        .unwrap()
+        .map(Result::unwrap)
+        .collect();
+    assert_eq!(labels, ["same_file", "builtin", "unknown", "unknown"]);
+    assert!(
+        (stats.resolution_rate - 0.5).abs() < 1e-9,
+        "two of four calls are decided; got {}",
+        stats.resolution_rate
+    );
+}

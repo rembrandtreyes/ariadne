@@ -331,17 +331,22 @@ pub fn count_dead(db: &Database) -> anyhow::Result<u64> {
     Ok(count as u64)
 }
 
-/// Get the resolution rate (fraction of calls that were resolved).
+/// Share of call sites the resolver decided: linked to a definition, or
+/// known to lie outside the repository (`external`, `builtin`, `local`,
+/// `macro`, `constructor`). `ambiguous`, `unknown` and the legacy
+/// `unresolved` are undecided. Every call carries a label, so "has a label"
+/// would always be 100%.
 pub fn resolution_rate(db: &Database) -> anyhow::Result<f64> {
     let total_calls: i64 = db
         .conn()
         .query_row("SELECT COUNT(*) FROM calls", [], |row| row.get(0))?;
-    let resolved: i64 = db.conn().query_row(
-        &format!(
-            "SELECT COUNT(*) FROM calls WHERE resolution != '{}'",
-            super::RESOLUTION_UNRESOLVED
-        ),
-        [],
+    let undecided: i64 = db.conn().query_row(
+        "SELECT COUNT(*) FROM calls WHERE resolution IN (?1, ?2, ?3)",
+        rusqlite::params![
+            super::RESOLUTION_UNRESOLVED,
+            crate::resolve::Label::Ambiguous.as_str(),
+            crate::resolve::Label::Unknown.as_str(),
+        ],
         |row| row.get(0),
     )?;
 
@@ -349,7 +354,7 @@ pub fn resolution_rate(db: &Database) -> anyhow::Result<f64> {
         return Ok(0.0);
     }
 
-    Ok(resolved as f64 / total_calls as f64)
+    Ok((total_calls - undecided) as f64 / total_calls as f64)
 }
 
 /// Get a symbol by its database id.

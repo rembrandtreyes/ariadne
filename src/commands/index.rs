@@ -55,7 +55,7 @@ pub fn cmd_index(path: &Path, full: bool) -> anyhow::Result<()> {
 
     let resolution_pct = (stats.resolution_rate * 100.0) as u32;
     println!(
-        "{} {} {} {} ({resolution_pct}% resolved) {} {} dead functions {} {:.1}s",
+        "{} {} {} {} ({resolution_pct}% of calls resolved) {} {} dead functions {} {:.1}s",
         style("✓").green().bold(),
         style(format!("{}", stats.symbols_found)).cyan(),
         style("symbols").dim(),
@@ -152,7 +152,7 @@ fn cmd_index_workspace(
 
         let pct = (stats.resolution_rate * 100.0) as u32;
         println!(
-            "  {} {} — {} symbols ({pct}% resolved)",
+            "  {} {} — {} symbols ({pct}% of calls resolved)",
             style("✓").green(),
             style(&svc.name).bold(),
             stats.symbols_found,

@@ -74,6 +74,10 @@ one definition. Otherwise it is left unlinked and labelled:
   generates from a keyed name owns the calls in that invocation
 - `bench/oracle/` gains two more repository sets (`--set holdout`,
   `--set blind`) for checking that the gate figures generalise
+- The resolution rate (`ariadne index` summary, `/api/stats`, the `stats`
+  tools) is now the share of call sites the resolver decided: linked, or
+  known to lie outside the repository. It counted every labelled call
+  before, which made it 100% for any repository
 - `docs/RESOLUTION.md` documents the labels and what each language resolves
 - Schema: new columns on `calls` and `symbols`, new `file_facts` table.
   Existing databases gain the columns on open; re-run `ariadne index`
@@ -105,6 +109,15 @@ written to the MCP protocol stream, ahead of the first JSON-RPC message.
 Strict clients that parse every line as JSON-RPC failed on it. Logs now go to
 stderr for every command. A new end-to-end suite (`tests/test_e2e.rs`) drives
 the built binary over stdio and fails on any non-JSON-RPC line.
+
+**Indexing survives pathological files** — a file that nests thousands of
+levels deep (generated code, parser stress tests) aborted the index with a
+stack overflow. A file past 1,000 levels is now skipped with a warning, and
+parsing runs on threads with a 64 MB stack.
+
+**The dead-code phase is linear in the number of symbols** — marking the
+methods of known classes as entry points was a correlated `LIKE` subquery
+and took most of the index time from a few thousand files up.
 
 **Reference surfaces now expose import-edge references** — file dependents/
 dependencies and symbol dependents union resolved import rows (const-only,
