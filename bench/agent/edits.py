@@ -11,6 +11,7 @@ hook on, the agent is told the callers of what it is about to edit.
     edits.py tasks                          # the tasks and their reference counts
     edits.py run --run-id edit-1            # both arms, both tiers
     edits.py report --run-id edit-1
+    edits.py rescore --run-id edit-1        # judge the saved diffs again
     edits.py gate --run-id edit-1           # exit 0 when the hook arm misses fewer
 
 See README.md, "The edit track".
@@ -39,14 +40,22 @@ WORK = os.path.join(common.CACHE, "edits")
 ARMS = ("hook-off", "hook-on")
 TOOLS = "Read,Grep,Glob,Edit,ToolSearch"
 SUFFIX = "_renamed"
-PROMPT = (
-    "You are working in the current directory, a checkout of {repo} at {ref}.\n\n"
-    "Rename the function `{target}` that is defined in `{file}` at line {line} to "
-    "`{new}`, and update every place that refers to it. Other functions named "
-    "`{target}` exist: leave them, and the code that refers to them, exactly as they are. "
-    "Change nothing else. Do not build or run anything.\n\n"
-    "When you are finished, reply with the single word DONE."
-)
+# Bumped when the key changes, so cached keys are rebuilt. 2: a namesake line
+# holding an occurrence the compiler left unresolved is no longer judged.
+KEY_VERSION = 2
+OPENING = "You are working in the current directory, a checkout of {repo} at {ref}.\n\n"
+CLOSING = "\n\nWhen you are finished, reply with the single word DONE."
+# How the change is asked for. `explicit` spells out what a careful rename
+# involves; `bare` is the request as a person would type it.
+WORDINGS = {
+    "explicit": (
+        "Rename the function `{target}` that is defined in `{file}` at line {line} to "
+        "`{new}`, and update every place that refers to it. Other functions named "
+        "`{target}` exist: leave them, and the code that refers to them, exactly as they are. "
+        "Change nothing else. Do not build or run anything."
+    ),
+    "bare": "Rename the function `{target}` that is defined in `{file}` at line {line} to `{new}`.",
+}
 
 
 # --------------------------------------------------------------------------
@@ -65,7 +74,41 @@ def edit_tasks():
 
 
 def key_path(task):
-    return os.path.join(common.CACHE, "edit-keys", task["id"] + ".json")
+    return os.path.join(common.CACHE, "edit-keys", f"{task['id']}-v{KEY_VERSION}.json")
+
+
+def written(line, name):
+    """How many times `name` is written in a line as a whole identifier."""
+    return len(re.findall(r"(?<![A-Za-z0-9_])" + re.escape(name) + r"(?![A-Za-z0-9_])", line))
+
+
+def classify(name, places):
+    """Sort the lines where a name is written into what a diff can be judged on.
+
+    `places` maps `(file, line)` to `(source text, references, definitions,
+    namesakes)`: the line, and how many of its occurrences of the name the
+    compiler resolves to the target, to the target's definition, and to
+    anything else.
+
+    - a line with a reference and nothing that contradicts it is a
+      **reference**: renaming the function means changing this line;
+    - a line where every occurrence written is a namesake is a **namesake**
+      line: changing it is a mistake;
+    - any other line is **unjudged**: it mixes the two, or holds an
+      occurrence the compiler left unresolved, which may be either.
+    """
+    key = {"definition": [], "references": [], "namesakes": [], "unjudged": []}
+    for place in sorted(places):
+        text, references, definitions, namesakes = places[place]
+        if definitions and not namesakes:
+            key["definition"].append(place)
+        elif references and not namesakes:
+            key["references"].append(place)
+        elif namesakes and not references and not definitions and written(text, name) <= namesakes:
+            key["namesakes"].append(place)
+        else:
+            key["unjudged"].append(place)
+    return key
 
 
 def sites(task, repo):
@@ -83,28 +126,23 @@ def sites(task, repo):
     compiler = resolved.Compiler(repo)
     target = compiler.key_at(task["file"], task["target"], task.get("line"))
     name = task["target"]
-    definition, references, namesakes = set(), set(), set()
+    places = {}
     for file, doc in compiler.oracle.docs.items():
+        lines = compiler.oracle.lines.get(file, ())
         for occ in doc.occurrences:
             if not occ.symbol:
                 continue
             if compiler.oracle.text(file, occ.line, occ.col, occ.end_col) != name:
                 continue
-            place = (file, occ.line + 1)
+            text = lines[occ.line] if occ.line < len(lines) else ""
+            counts = places.setdefault((file, occ.line + 1), [text, 0, 0, 0])
             if compiler.oracle.key(file, occ.symbol) != target:
-                namesakes.add(place)
+                counts[3] += 1
             elif occ.is_definition:
-                definition.add(place)
+                counts[2] += 1
             else:
-                references.add(place)
-    # A line that holds both a reference and a namesake cannot be judged.
-    mixed = (references | definition) & namesakes
-    key = {
-        "definition": sorted(definition),
-        "references": sorted(references - mixed),
-        "namesakes": sorted(namesakes - mixed),
-        "unjudged": sorted(mixed),
-    }
+                counts[1] += 1
+    key = classify(name, places)
     os.makedirs(os.path.dirname(path), exist_ok=True)
     with open(path, "w") as handle:
         json.dump(key, handle)
@@ -219,6 +257,27 @@ def hook_settings(directory):
     return path
 
 
+def track_of(run_dir, wanted=None):
+    """What a run id measures: the wording, and whether Ariadne's tools are there.
+
+    Written when the run starts; a later invocation under the same id must
+    ask for the same thing.
+    """
+    path = os.path.join(run_dir, "track.json")
+    if os.path.exists(path):
+        with open(path) as handle:
+            track = json.load(handle)
+        if wanted is not None and wanted != track:
+            sys.exit(f"{os.path.basename(run_dir)} was started as {track}; use another --run-id")
+        return track
+    track = wanted or {"wording": "explicit", "mcp_tools": True}
+    if wanted is not None:
+        with open(path, "w") as handle:
+            json.dump(track, handle)
+            handle.write("\n")
+    return track
+
+
 def run_one(task, repo, arm, tier, run_dir, budget):
     name = f"{arm}__{task['id']}__{tier}"
     raw = os.path.join(run_dir, "raw", name + ".jsonl.gz")
@@ -231,12 +290,13 @@ def run_one(task, repo, arm, tier, run_dir, budget):
     checkout = os.path.join(WORK, name)
     try:
         worktree(repo, name)
-        servers = {"ariadne": {"command": BINARY, "args": ["serve"]}}
+        track = track_of(run_dir)
+        servers = {"ariadne": {"command": BINARY, "args": ["serve"]}} if track["mcp_tools"] else {}
         config = os.path.join(run_dir, "raw", f"mcp-{name}.json")
         with open(config, "w") as handle:
             json.dump({"mcpServers": servers}, handle)
         new_name = task["target"] + SUFFIX
-        prompt = PROMPT.format(
+        prompt = (OPENING + WORDINGS[track["wording"]] + CLOSING).format(
             repo=repo["name"], ref=repo["ref"], target=task["target"], file=task["file"],
             line=task["line"], new=new_name,
         )  # fmt: skip
@@ -244,7 +304,7 @@ def run_one(task, repo, arm, tier, run_dir, budget):
             "claude", "-p", prompt,
             "--model", tier,
             "--tools", TOOLS,
-            "--allowedTools", TOOLS + ",mcp__ariadne",
+            "--allowedTools", TOOLS + (",mcp__ariadne" if track["mcp_tools"] else ""),
             "--permission-mode", "dontAsk",
             "--strict-mcp-config", "--mcp-config", config,
             "--setting-sources", "",
@@ -309,6 +369,7 @@ def run_one(task, repo, arm, tier, run_dir, budget):
 def run(args):
     run_dir = os.path.join(harness.RESULTS, args.run_id)
     os.makedirs(os.path.join(run_dir, "raw"), exist_ok=True)
+    track_of(run_dir, {"wording": args.wording, "mcp_tools": not args.no_tools})
     repos = {r["name"]: r for r in common.load_repos()}
     jobs = [
         (task, repos[task["repo"]], arm, tier)
@@ -381,7 +442,9 @@ def summary(found):
 def report(args):
     found = rows(args.run_id)
     totals = summary(found)
-    lines = [f"# Edit track, {args.run_id}", ""]
+    track = track_of(os.path.join(harness.RESULTS, args.run_id))
+    tools = "with" if track["mcp_tools"] else "without"
+    lines = [f"# Edit track, {args.run_id}", "", f"Wording `{track['wording']}`, {tools} Ariadne's MCP tools in both arms.", ""]
     lines += [
         "| Arm | Runs | References | Missed | Wrongly renamed | Runs with a miss | Median tokens | Median turns |",
         "|---|---|---|---|---|---|---|---|",
@@ -407,6 +470,22 @@ def report(args):
     print(text)
 
 
+def rescore(args):
+    """Judge the saved diffs of a run again, with the key as it now is."""
+    repos = {r["name"]: r for r in common.load_repos()}
+    by_id = {t["id"]: t for t in edit_tasks()}
+    directory = os.path.join(harness.RESULTS, args.run_id, "raw")
+    for row in rows(args.run_id):
+        name = f"{row['arm']}__{row['task']}__{row['tier']}"
+        with gzip.open(os.path.join(directory, name + ".diff.gz"), "rt") as handle:
+            diff = handle.read()
+        key = sites(by_id[row["task"]], repos[row["repo"]])
+        row.update(judge(key, diff, row["new_name"]))
+        with open(os.path.join(directory, name + ".json"), "w") as handle:
+            json.dump(row, handle, indent=1)
+    report(args)
+
+
 def gate(args):
     """Fewer missed references with the hook on, over the paired runs."""
     paired = pairs(rows(args.run_id))
@@ -419,7 +498,10 @@ def gate(args):
     differences = [a["missed"] - b["missed"] for a, b in paired]
     p_value = harness.paired_permutation(differences)
     fewer = on < off
-    print(f"Edit gate: hook on against hook off, {len(paired)} pairs in {args.run_id}\n")
+    track = track_of(os.path.join(harness.RESULTS, args.run_id))
+    tools = "with" if track["mcp_tools"] else "without"
+    print(f"Edit gate: hook on against hook off, {len(paired)} pairs in {args.run_id}")
+    print(f"(wording `{track['wording']}`, {tools} Ariadne's MCP tools in both arms)\n")
     print("| Check | Result | Measured |\n|---|---|---|")
     print(
         f"| fewer missed references with the hook on | {'PASS' if fewer else 'FAIL'} | "
@@ -454,11 +536,14 @@ def main():
     p.add_argument("--jobs", type=int, default=2)
     p.add_argument("--limit", type=int)
     p.add_argument("--budget", type=int, default=650)
-    for name in ("report", "gate"):
+    p.add_argument("--wording", choices=sorted(WORDINGS), default="explicit", help="how the rename is asked for")
+    p.add_argument("--no-tools", action="store_true", help="neither arm gets Ariadne's MCP tools")
+    for name in ("report", "gate", "rescore"):
         p = sub.add_parser(name)
         p.add_argument("--run-id", required=True)
     args = parser.parse_args()
-    {"tasks": list_tasks, "run": run, "report": report, "gate": gate}[args.command](args)
+    commands = {"tasks": list_tasks, "run": run, "report": report, "gate": gate, "rescore": rescore}
+    commands[args.command](args)
 
 
 if __name__ == "__main__":

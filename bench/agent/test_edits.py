@@ -82,6 +82,36 @@ class Scoring(unittest.TestCase):
         self.assertEqual(edits.renamed_lines(text, "label_renamed"), set())
 
 
+class Keys(unittest.TestCase):
+    def key(self, **places):
+        return edits.classify("label", {("a.rs", int(line[1:])): value for line, value in places.items()})
+
+    def test_a_line_the_compiler_resolves_to_the_target_is_a_reference(self):
+        key = self.key(l5=("w.label()", 1, 0, 0))
+        self.assertEqual(key["references"], [("a.rs", 5)])
+
+    def test_a_line_of_namesakes_only_is_a_namesake_line(self):
+        key = self.key(l5=("a.label() == b.label()", 0, 0, 2))
+        self.assertEqual(key["namesakes"], [("a.rs", 5)])
+
+    def test_a_line_mixing_both_is_not_judged(self):
+        key = self.key(l5=("w.label() == self.label()", 1, 0, 1))
+        self.assertEqual((key["references"], key["namesakes"], key["unjudged"]), ([], [], [("a.rs", 5)]))
+
+    def test_a_namesake_beside_an_occurrence_the_compiler_left_unresolved_is_not_judged(self):
+        # `label:` is a field, which the compiler names; `webview.label()` in
+        # a closure it could not type, and that one may well be the target.
+        key = self.key(l28=("label: webview.label().into(),", 0, 0, 1))
+        self.assertEqual((key["namesakes"], key["unjudged"]), ([], [("a.rs", 28)]))
+
+    def test_longer_identifiers_are_not_occurrences(self):
+        self.assertEqual(edits.written("window_label: w.label(), label_renamed, relabel", "label"), 1)
+
+    def test_the_definition_line_is_kept_apart(self):
+        key = self.key(l9=("pub fn label(&self) -> &str {", 0, 1, 0))
+        self.assertEqual((key["definition"], key["references"]), ([("a.rs", 9)], []))
+
+
 class Pairing(unittest.TestCase):
     def rows(self):
         return [

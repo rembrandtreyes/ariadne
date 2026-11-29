@@ -1,0 +1,42 @@
+{
+ "arm": "hook-on",
+ "task": "tauri-callers-hard-1",
+ "repo": "tauri",
+ "tier": "sonnet",
+ "new_name": "label_renamed",
+ "references": 9,
+ "missed": 0,
+ "wrong": 0,
+ "definition_renamed": true,
+ "missed_places": [],
+ "wrong_places": [],
+ "hook_ran": 18,
+ "hook_spoke": 10,
+ "diff_lines": 99,
+ "finished": true,
+ "stop": "success",
+ "turns": 36,
+ "tool_calls": 35,
+ "tool_calls_by_name": {
+  "ToolSearch": 1,
+  "Read": 9,
+  "mcp__ariadne__impact": 1,
+  "Grep": 6,
+  "Edit": 18
+ },
+ "graph_tool_calls": 1,
+ "billed_tokens": 185010,
+ "usage": {
+  "input_tokens": 22,
+  "cache_creation_input_tokens": 21588,
+  "cache_read_input_tokens": 156124,
+  "output_tokens": 7276
+ },
+ "cost_usd": 0.1747684,
+ "wall_seconds": 46.55,
+ "model": "claude-sonnet-5-5",
+ "tools_offered": 9,
+ "mcp_servers": [
+  "ariadne:connected"
+ ]
+}

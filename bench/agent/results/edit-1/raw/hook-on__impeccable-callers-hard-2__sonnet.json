@@ -1,0 +1,43 @@
+{
+ "arm": "hook-on",
+ "task": "impeccable-callers-hard-2",
+ "repo": "impeccable",
+ "tier": "sonnet",
+ "new_name": "num_renamed",
+ "references": 32,
+ "missed": 0,
+ "wrong": 0,
+ "definition_renamed": true,
+ "missed_places": [],
+ "wrong_places": [],
+ "hook_ran": 22,
+ "hook_spoke": 18,
+ "diff_lines": 107,
+ "finished": true,
+ "stop": "success",
+ "turns": 35,
+ "tool_calls": 34,
+ "tool_calls_by_name": {
+  "ToolSearch": 1,
+  "mcp__ariadne__impact": 1,
+  "Grep": 4,
+  "Read": 5,
+  "Bash": 1,
+  "Edit": 22
+ },
+ "graph_tool_calls": 1,
+ "billed_tokens": 173678,
+ "usage": {
+  "input_tokens": 26,
+  "cache_creation_input_tokens": 18032,
+  "cache_read_input_tokens": 148904,
+  "output_tokens": 6716
+ },
+ "cost_usd": 0.1542304,
+ "wall_seconds": 44.86,
+ "model": "claude-sonnet-5-5",
+ "tools_offered": 9,
+ "mcp_servers": [
+  "ariadne:connected"
+ ]
+}

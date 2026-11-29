@@ -1,0 +1,42 @@
+{
+ "arm": "hook-off",
+ "task": "tauri-callers-hard-1",
+ "repo": "tauri",
+ "tier": "haiku",
+ "new_name": "label_renamed",
+ "references": 9,
+ "missed": 0,
+ "wrong": 0,
+ "definition_renamed": true,
+ "missed_places": [],
+ "wrong_places": [],
+ "hook_ran": 0,
+ "hook_spoke": 0,
+ "diff_lines": 99,
+ "finished": true,
+ "stop": "success",
+ "turns": 50,
+ "tool_calls": 49,
+ "tool_calls_by_name": {
+  "Read": 20,
+  "ToolSearch": 1,
+  "mcp__ariadne__impact": 1,
+  "Grep": 4,
+  "Edit": 23
+ },
+ "graph_tool_calls": 1,
+ "billed_tokens": 287071,
+ "usage": {
+  "input_tokens": 24,
+  "cache_creation_input_tokens": 37394,
+  "cache_read_input_tokens": 233895,
+  "output_tokens": 15758
+ },
+ "cost_usd": 0.017699150000000004,
+ "wall_seconds": 77.48,
+ "model": "claude-haiku-5-5",
+ "tools_offered": 9,
+ "mcp_servers": [
+  "ariadne:connected"
+ ]
+}

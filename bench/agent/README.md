@@ -438,15 +438,15 @@ anything was run. Each target is an inherent method or a free function
 whose name other functions share, so finding its callers by name alone
 finds the wrong ones too.
 
-| Task | Rename | References | Sites of namesakes |
+| Task | Rename | Lines with a reference | Lines of namesakes |
 |---|---|---|---|
 | axum-callers-typed-1 | `Router::into_make_service_with_connect_info` | 9 | 13 |
 | axum-callers-typed-2 | `Router::nest_service` | 14 | 2 |
 | impeccable-callers-hard-1 | `read_json` (crate `context`) | 28 | 44 |
 | impeccable-callers-hard-2 | `num` (crate `comp-verbs`) | 32 | 127 |
-| tauri-callers-hard-1 | `Window::label` | 9 | 219 |
-| tauri-callers-hard-2 | `Webview::label` | 11 | 216 |
-| uv-callers-hard-1 | `ProjectWorkspace::workspace` | 22 | 925 |
+| tauri-callers-hard-1 | `Window::label` | 9 | 209 |
+| tauri-callers-hard-2 | `Webview::label` | 11 | 203 |
+| uv-callers-hard-1 | `ProjectWorkspace::workspace` | 22 | 859 |
 | uv-callers-hard-2 | `DistExtension::from_path` | 25 | 93 |
 
 `python3 bench/agent/edits.py tasks` prints the table from the compiler
@@ -482,7 +482,9 @@ read by `edits.py`. Of every place the target's name is written:
   its definition;
 - a **namesake site** is one it resolves to anything else.
 
-A line holding both is not judged (7 lines, all in tauri).
+A line holding both is not judged, and neither is a namesake line that
+also holds an occurrence of the name the compiler left unresolved, which
+could be either (96 lines, in tauri and uv).
 
 After a run, `git diff -U0` of the agent's copy is read. A line counts as
 renamed when the diff replaces it with a line that holds the new name;
@@ -512,6 +514,66 @@ anything to say. Every pair counts, whether or not the hook spoke in it.
 With 16 pairs and one run per combination, a difference can pass the gate
 and still not be distinguishable from chance; the p-value is there so a
 reader can tell.
+
+### Outcome of the first run: not met
+
+`edit-1`, 32 runs, 2026-11-29:
+
+```bash
+python3 bench/agent/edits.py gate --run-id edit-1
+```
+
+| Check | Result | Measured |
+|---|---|---|
+| fewer missed references with the hook on | FAIL | 0 against 0 of 300 per arm; fewer in 0 pairs, more in 0, p = 1.0000 |
+
+| Arm | Runs | References | Missed | Wrongly renamed | Median tokens | Median turns |
+|---|---|---|---|---|---|---|
+| `hook-off` | 16 | 300 | 0 | 0 | 158,326 | 31.5 |
+| `hook-on` | 16 | 300 | 0 | 0 | 179,012 | 33.0 |
+
+Neither arm left a reference behind in any run, on either model tier, so
+there was nothing for the hook to reduce. The hook ran in all 16 of its
+runs and had callers to report in all 16; what it changed was the cost,
+13% more tokens at the median.
+
+One correction to the scoring was made after this run, to the count that
+is not part of the gate. The first scoring called a rename *wrong* on any
+line that held a namesake. Four such counts per arm came back, all on the
+same two lines of tauri, and on reading them all were right: the line
+held a namesake and a call to the target inside a closure, which the
+compiler index had left unresolved. A namesake line with an occurrence
+the compiler does not resolve is now unjudged (`KEY_VERSION` 2,
+`test_edits.py`), the saved diffs were judged again (`edits.py rescore`),
+and the table of tasks above carries the corrected counts. References and
+misses are as they were.
+
+### Second and third run, fixed before either
+
+The first run told the agent to "update every place that refers to it".
+That sentence asks for the very thing the hook is there to bring to mind,
+so the run could not show whether the hook does. Two further runs are
+fixed here, before either is made, each changing one thing for both arms:
+
+1. **`edit-2`, the request as a person would type it.** The whole task is
+   one sentence: *Rename the function `f` that is defined in `file` at
+   line `n` to `f_renamed`.* Nothing about callers, namesakes or what to
+   leave alone. Tasks, arms, tools, key, scoring and gate are those of
+   the first run.
+
+   ```bash
+   python3 bench/agent/edits.py run --run-id edit-2 --wording bare
+   python3 bench/agent/edits.py gate --run-id edit-2
+   ```
+
+2. **`edit-3`, only if `edit-2` does not meet the gate: the same bare
+   request, and no Ariadne MCP tools in either arm** (`--no-tools`), so
+   the hook is all of Ariadne the agent has.
+
+The gate is met by the first of these runs in which the hook-on arm
+misses fewer references than the hook-off arm. If neither does, it is not
+met, and this file will say so. Each run's outcome is added below as it
+is, whichever way it goes.
 
 ### Limits of this track
 

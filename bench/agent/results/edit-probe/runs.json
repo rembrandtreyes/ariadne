@@ -1,0 +1,87 @@
+[
+ {
+  "arm": "hook-off",
+  "task": "axum-callers-typed-2",
+  "repo": "axum",
+  "tier": "haiku",
+  "new_name": "nest_service_renamed",
+  "references": 14,
+  "missed": 0,
+  "wrong": 0,
+  "definition_renamed": true,
+  "missed_places": [],
+  "wrong_places": [],
+  "hook_ran": 0,
+  "hook_spoke": 0,
+  "diff_lines": 81,
+  "finished": true,
+  "stop": "success",
+  "turns": 32,
+  "tool_calls": 31,
+  "tool_calls_by_name": {
+   "ToolSearch": 1,
+   "Read": 9,
+   "mcp__ariadne__impact": 1,
+   "Grep": 3,
+   "Edit": 17
+  },
+  "graph_tool_calls": 1,
+  "billed_tokens": 134594,
+  "usage": {
+   "input_tokens": 14,
+   "cache_creation_input_tokens": 29012,
+   "cache_read_input_tokens": 96388,
+   "output_tokens": 9180
+  },
+  "cost_usd": 0.011357679999999998,
+  "wall_seconds": 41.65,
+  "model": "claude-haiku-5-5",
+  "tools_offered": 9,
+  "mcp_servers": [
+   "ariadne:connected"
+  ]
+ },
+ {
+  "arm": "hook-on",
+  "task": "axum-callers-typed-2",
+  "repo": "axum",
+  "tier": "haiku",
+  "new_name": "nest_service_renamed",
+  "references": 14,
+  "missed": 0,
+  "wrong": 0,
+  "definition_renamed": true,
+  "missed_places": [],
+  "wrong_places": [],
+  "hook_ran": 16,
+  "hook_spoke": 5,
+  "diff_lines": 81,
+  "finished": true,
+  "stop": "success",
+  "turns": 30,
+  "tool_calls": 29,
+  "tool_calls_by_name": {
+   "Read": 6,
+   "Grep": 3,
+   "ToolSearch": 1,
+   "mcp__ariadne__impact": 1,
+   "Bash": 1,
+   "Edit": 17
+  },
+  "graph_tool_calls": 1,
+  "billed_tokens": 197483,
+  "usage": {
+   "input_tokens": 22,
+   "cache_creation_input_tokens": 24951,
+   "cache_read_input_tokens": 163838,
+   "output_tokens": 8672
+  },
+  "cost_usd": 0.01096678,
+  "wall_seconds": 41.09,
+  "model": "claude-haiku-5-5",
+  "tools_offered": 9,
+  "mcp_servers": [
+   "ariadne:connected"
+  ]
+ }
+]
