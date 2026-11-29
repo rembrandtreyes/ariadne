@@ -98,7 +98,7 @@ def ask(server, task):
         chain = [{"file": s["file"], "name": s["name"]} for s in reply.get("path") or []]
         return chain, chain, reply, size
 
-    typed = task.get("track") == "typed"
+    typed = task.get("track") in ("typed", "hard")
     # callers: direct. impact: callers and their callers, or every function
     # that can reach it on the typed track. tests: within two calls.
     depth = {"callers": 1, "tests": 2, "impact": 0 if typed else 2}[kind]

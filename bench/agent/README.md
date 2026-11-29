@@ -332,6 +332,56 @@ runs named with `--baseline` that hold it. The three checks are those of
 the surface gate. The token check keeps to the medium and the large
 repository; the new repositories are small.
 
+### Outcome: the accuracy check is still not met
+
+The command above, run once, prints and exits 1:
+
+| Check | Result | Measured |
+|---|---|---|
+| structural accuracy above grep-only, p < 0.05 | FAIL | 0.924 against 0.918 over 60 pairs; mean difference +0.006, 11 better, 7 worse, p = 0.7643 |
+| median billed tokens no higher, medium | PASS | 26,521 against 51,287 |
+| median billed tokens no higher, large | PASS | 26,065 against 36,067 |
+| at most 5 tools in at most 4 KB | PASS | 4 tools, 3,990 bytes |
+
+**The harder tasks did not separate the arms on accuracy. They separated
+them on cost.** On the 14 hard tasks (run 5, 28 runs per arm):
+
+| Arm | Accuracy | Exactly right | Median tokens | Median turns | Used its graph tool |
+|---|---|---|---|---|---|
+| `grep` | 0.924 | 15 | 116,112 | 15 | |
+| `ariadne` | 0.918 | 18 | 31,009 | 3 | 28 of 28 runs |
+| `codegraph` | 0.883 | 14 | 151,419 | 14 | 16 of 28 |
+| `codebase-memory-mcp` | 0.887 | 15 | 112,666 | 13.5 | 4 of 28 |
+
+Over all 60 pairs, Ariadne against grep-only:
+
+- **Accuracy is the same.** The mean difference is +0.006, with a 95%
+  bootstrap interval of -0.017 to +0.036. Ariadne is exactly right on 46
+  pairs, grep-only on 39.
+- **Tokens are lower in 56 of 60 pairs**, at a median of 44% of
+  grep-only's: 53% to 72% on the first three repositories, 20% to 31% on
+  the three of the hard track. Median turns are 3 against 9.
+- **A text-searching agent gets these questions right.** Names defined up
+  to 38 times, most textual matches belonging to other definitions,
+  closures of 50 functions: grep-only still scores 0.92. It pays for it in
+  turns.
+
+Where Ariadne's 14 imperfect pairs come from:
+
+- **6: the index.** On tauri two `callers` answers list five callers the
+  compiler does not; on impeccable one misses three of twelve. These
+  repositories were never measured against the oracle, and nothing was
+  fixed before the run.
+- **6: the question's scope.** Every "which tests" question is asked with
+  no depth limit; where tests exist more than two calls away they are
+  listed too. Once that is 378 tests for a key of 14. Grep-only does the
+  same on the same tasks.
+- **2: other slips of the model.** One answer kept one test of five; one
+  added six functions after a search of its own.
+
+With no agent, the frozen tools answer 11 of the 14 hard tasks exactly in
+one call and the other three at 0.80 to 0.86 (`ceiling.py`).
+
 ## What is recorded
 
 Per run (`results/<run>/runs.json`): the score and how it was judged, the

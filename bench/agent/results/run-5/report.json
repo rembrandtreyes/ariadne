@@ -1,0 +1,170 @@
+{
+  "arms": {
+    "grep": {
+      "runs": 28,
+      "unfinished": 0,
+      "structural_accuracy": 0.924,
+      "structural_interval": [
+        0.8442,
+        0.9742
+      ],
+      "control_accuracy": null,
+      "median_billed_tokens": 116112,
+      "median_tool_calls": 14.0,
+      "median_turns": 15.0,
+      "median_wall_seconds": 31.840000000000003,
+      "total_cost_usd": 3.07
+    },
+    "ariadne": {
+      "runs": 28,
+      "unfinished": 0,
+      "structural_accuracy": 0.9177,
+      "structural_interval": [
+        0.838,
+        0.9702
+      ],
+      "control_accuracy": null,
+      "median_billed_tokens": 31009,
+      "median_tool_calls": 2.0,
+      "median_turns": 3.0,
+      "median_wall_seconds": 11.545,
+      "total_cost_usd": 0.93
+    },
+    "codegraph": {
+      "runs": 28,
+      "unfinished": 0,
+      "structural_accuracy": 0.8829,
+      "structural_interval": [
+        0.7832,
+        0.9583
+      ],
+      "control_accuracy": null,
+      "median_billed_tokens": 151419,
+      "median_tool_calls": 13.0,
+      "median_turns": 14.0,
+      "median_wall_seconds": 28.395,
+      "total_cost_usd": 3.12
+    },
+    "codebase-memory-mcp": {
+      "runs": 28,
+      "unfinished": 0,
+      "structural_accuracy": 0.8868,
+      "structural_interval": [
+        0.7833,
+        0.9642
+      ],
+      "control_accuracy": null,
+      "median_billed_tokens": 112666,
+      "median_tool_calls": 12.5,
+      "median_turns": 13.5,
+      "median_wall_seconds": 30.0,
+      "total_cost_usd": 3.15
+    }
+  },
+  "by_size": {
+    "small": {
+      "grep": {
+        "runs": 28,
+        "unfinished": 0,
+        "structural_accuracy": 0.924,
+        "structural_interval": [
+          0.8442,
+          0.9742
+        ],
+        "control_accuracy": null,
+        "median_billed_tokens": 116112,
+        "median_tool_calls": 14.0,
+        "median_turns": 15.0,
+        "median_wall_seconds": 31.840000000000003,
+        "total_cost_usd": 3.07
+      },
+      "ariadne": {
+        "runs": 28,
+        "unfinished": 0,
+        "structural_accuracy": 0.9177,
+        "structural_interval": [
+          0.838,
+          0.9702
+        ],
+        "control_accuracy": null,
+        "median_billed_tokens": 31009,
+        "median_tool_calls": 2.0,
+        "median_turns": 3.0,
+        "median_wall_seconds": 11.545,
+        "total_cost_usd": 0.93
+      },
+      "codegraph": {
+        "runs": 28,
+        "unfinished": 0,
+        "structural_accuracy": 0.8829,
+        "structural_interval": [
+          0.7832,
+          0.9583
+        ],
+        "control_accuracy": null,
+        "median_billed_tokens": 151419,
+        "median_tool_calls": 13.0,
+        "median_turns": 14.0,
+        "median_wall_seconds": 28.395,
+        "total_cost_usd": 3.12
+      },
+      "codebase-memory-mcp": {
+        "runs": 28,
+        "unfinished": 0,
+        "structural_accuracy": 0.8868,
+        "structural_interval": [
+          0.7833,
+          0.9642
+        ],
+        "control_accuracy": null,
+        "median_billed_tokens": 112666,
+        "median_tool_calls": 12.5,
+        "median_turns": 13.5,
+        "median_wall_seconds": 30.0,
+        "total_cost_usd": 3.15
+      }
+    }
+  },
+  "by_track": {},
+  "versus_grep": {
+    "ariadne": {
+      "pairs": 28,
+      "mean_difference": -0.0063,
+      "wins": 6,
+      "losses": 5,
+      "p_value": 0.41777291113544435,
+      "structural_tokens": {
+        "small": {
+          "median_billed_tokens": 31009,
+          "grep_median_billed_tokens": 116112
+        }
+      }
+    },
+    "codegraph": {
+      "pairs": 28,
+      "mean_difference": -0.0411,
+      "wins": 4,
+      "losses": 5,
+      "p_value": 0.18791906040469797,
+      "structural_tokens": {
+        "small": {
+          "median_billed_tokens": 151419,
+          "grep_median_billed_tokens": 116112
+        }
+      }
+    },
+    "codebase-memory-mcp": {
+      "pairs": 28,
+      "mean_difference": -0.0372,
+      "wins": 4,
+      "losses": 6,
+      "p_value": 0.18681906590467048,
+      "structural_tokens": {
+        "small": {
+          "median_billed_tokens": 112666,
+          "grep_median_billed_tokens": 116112
+        }
+      }
+    }
+  }
+}

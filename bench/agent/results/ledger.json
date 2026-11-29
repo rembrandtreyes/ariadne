@@ -1435,6 +1435,454 @@
   {
    "run": "run-4",
    "what": "ariadne__axum-callers__sonnet"
+  },
+  {
+   "run": "run-5",
+   "what": "ariadne__impeccable-callers-hard-2__haiku"
+  },
+  {
+   "run": "run-5",
+   "what": "grep__uv-impact-hard-2__sonnet"
+  },
+  {
+   "run": "run-5",
+   "what": "grep__tauri-callers-hard-1__sonnet"
+  },
+  {
+   "run": "run-5",
+   "what": "ariadne__tauri-callers-hard-1__sonnet"
+  },
+  {
+   "run": "run-5",
+   "what": "grep__tauri-tests-hard-1__haiku"
+  },
+  {
+   "run": "run-5",
+   "what": "ariadne__uv-impact-hard-2__haiku"
+  },
+  {
+   "run": "run-5",
+   "what": "ariadne__uv-callers-hard-1__haiku"
+  },
+  {
+   "run": "run-5",
+   "what": "grep__uv-callers-hard-2__haiku"
+  },
+  {
+   "run": "run-5",
+   "what": "ariadne__tauri-tests-hard-1__sonnet"
+  },
+  {
+   "run": "run-5",
+   "what": "ariadne__impeccable-callers-hard-3__sonnet"
+  },
+  {
+   "run": "run-5",
+   "what": "grep__impeccable-tests-hard-1__sonnet"
+  },
+  {
+   "run": "run-5",
+   "what": "grep__uv-impact-hard-1__haiku"
+  },
+  {
+   "run": "run-5",
+   "what": "grep__impeccable-callers-hard-2__haiku"
+  },
+  {
+   "run": "run-5",
+   "what": "grep__impeccable-callers-hard-3__haiku"
+  },
+  {
+   "run": "run-5",
+   "what": "ariadne__uv-impact-hard-1__sonnet"
+  },
+  {
+   "run": "run-5",
+   "what": "grep__uv-callers-hard-2__sonnet"
+  },
+  {
+   "run": "run-5",
+   "what": "grep__tauri-callers-hard-1__haiku"
+  },
+  {
+   "run": "run-5",
+   "what": "grep__impeccable-tests-hard-1__haiku"
+  },
+  {
+   "run": "run-5",
+   "what": "grep__impeccable-impact-hard-1__sonnet"
+  },
+  {
+   "run": "run-5",
+   "what": "grep__uv-tests-hard-1__haiku"
+  },
+  {
+   "run": "run-5",
+   "what": "ariadne__tauri-callers-hard-2__haiku"
+  },
+  {
+   "run": "run-5",
+   "what": "grep__uv-tests-hard-1__sonnet"
+  },
+  {
+   "run": "run-5",
+   "what": "grep__uv-impact-hard-1__sonnet"
+  },
+  {
+   "run": "run-5",
+   "what": "ariadne__tauri-callers-hard-1__haiku"
+  },
+  {
+   "run": "run-5",
+   "what": "ariadne__uv-callers-hard-2__haiku"
+  },
+  {
+   "run": "run-5",
+   "what": "grep__uv-callers-hard-3__sonnet"
+  },
+  {
+   "run": "run-5",
+   "what": "ariadne__uv-callers-hard-1__sonnet"
+  },
+  {
+   "run": "run-5",
+   "what": "ariadne__impeccable-impact-hard-1__haiku"
+  },
+  {
+   "run": "run-5",
+   "what": "grep__uv-impact-hard-2__haiku"
+  },
+  {
+   "run": "run-5",
+   "what": "ariadne__impeccable-callers-hard-2__sonnet"
+  },
+  {
+   "run": "run-5",
+   "what": "grep__tauri-tests-hard-1__sonnet"
+  },
+  {
+   "run": "run-5",
+   "what": "ariadne__uv-callers-hard-2__sonnet"
+  },
+  {
+   "run": "run-5",
+   "what": "grep__impeccable-callers-hard-1__haiku"
+  },
+  {
+   "run": "run-5",
+   "what": "ariadne__uv-tests-hard-1__haiku"
+  },
+  {
+   "run": "run-5",
+   "what": "ariadne__uv-callers-hard-3__haiku"
+  },
+  {
+   "run": "run-5",
+   "what": "grep__uv-callers-hard-1__haiku"
+  },
+  {
+   "run": "run-5",
+   "what": "grep__uv-callers-hard-1__sonnet"
+  },
+  {
+   "run": "run-5",
+   "what": "grep__tauri-callers-hard-2__haiku"
+  },
+  {
+   "run": "run-5",
+   "what": "ariadne__impeccable-impact-hard-1__sonnet"
+  },
+  {
+   "run": "run-5",
+   "what": "ariadne__impeccable-callers-hard-1__sonnet"
+  },
+  {
+   "run": "run-5",
+   "what": "grep__impeccable-callers-hard-3__sonnet"
+  },
+  {
+   "run": "run-5",
+   "what": "ariadne__tauri-tests-hard-1__haiku"
+  },
+  {
+   "run": "run-5",
+   "what": "grep__impeccable-callers-hard-2__sonnet"
+  },
+  {
+   "run": "run-5",
+   "what": "ariadne__uv-tests-hard-1__sonnet"
+  },
+  {
+   "run": "run-5",
+   "what": "grep__uv-callers-hard-3__haiku"
+  },
+  {
+   "run": "run-5",
+   "what": "grep__impeccable-impact-hard-1__haiku"
+  },
+  {
+   "run": "run-5",
+   "what": "ariadne__uv-impact-hard-2__sonnet"
+  },
+  {
+   "run": "run-5",
+   "what": "ariadne__uv-impact-hard-1__haiku"
+  },
+  {
+   "run": "run-5",
+   "what": "ariadne__impeccable-tests-hard-1__sonnet"
+  },
+  {
+   "run": "run-5",
+   "what": "grep__tauri-callers-hard-2__sonnet"
+  },
+  {
+   "run": "run-5",
+   "what": "ariadne__impeccable-callers-hard-1__haiku"
+  },
+  {
+   "run": "run-5",
+   "what": "ariadne__impeccable-callers-hard-3__haiku"
+  },
+  {
+   "run": "run-5",
+   "what": "ariadne__impeccable-tests-hard-1__haiku"
+  },
+  {
+   "run": "run-5",
+   "what": "ariadne__uv-callers-hard-3__sonnet"
+  },
+  {
+   "run": "run-5",
+   "what": "ariadne__tauri-callers-hard-2__sonnet"
+  },
+  {
+   "run": "run-5",
+   "what": "grep__impeccable-callers-hard-1__sonnet"
+  },
+  {
+   "run": "run-5",
+   "what": "codegraph__tauri-callers-hard-1__sonnet"
+  },
+  {
+   "run": "run-5",
+   "what": "codegraph__uv-impact-hard-2__sonnet"
+  },
+  {
+   "run": "run-5",
+   "what": "codebase-memory-mcp__impeccable-callers-hard-2__haiku"
+  },
+  {
+   "run": "run-5",
+   "what": "codebase-memory-mcp__tauri-callers-hard-1__sonnet"
+  },
+  {
+   "run": "run-5",
+   "what": "codegraph__tauri-tests-hard-1__haiku"
+  },
+  {
+   "run": "run-5",
+   "what": "codebase-memory-mcp__uv-impact-hard-2__haiku"
+  },
+  {
+   "run": "run-5",
+   "what": "codebase-memory-mcp__uv-callers-hard-1__haiku"
+  },
+  {
+   "run": "run-5",
+   "what": "codegraph__uv-callers-hard-2__haiku"
+  },
+  {
+   "run": "run-5",
+   "what": "codebase-memory-mcp__tauri-tests-hard-1__sonnet"
+  },
+  {
+   "run": "run-5",
+   "what": "codebase-memory-mcp__impeccable-callers-hard-3__sonnet"
+  },
+  {
+   "run": "run-5",
+   "what": "codegraph__impeccable-tests-hard-1__sonnet"
+  },
+  {
+   "run": "run-5",
+   "what": "codegraph__uv-impact-hard-1__haiku"
+  },
+  {
+   "run": "run-5",
+   "what": "codegraph__impeccable-callers-hard-2__haiku"
+  },
+  {
+   "run": "run-5",
+   "what": "codegraph__impeccable-callers-hard-3__haiku"
+  },
+  {
+   "run": "run-5",
+   "what": "codebase-memory-mcp__uv-impact-hard-1__sonnet"
+  },
+  {
+   "run": "run-5",
+   "what": "codegraph__uv-callers-hard-2__sonnet"
+  },
+  {
+   "run": "run-5",
+   "what": "codegraph__tauri-callers-hard-1__haiku"
+  },
+  {
+   "run": "run-5",
+   "what": "codegraph__impeccable-tests-hard-1__haiku"
+  },
+  {
+   "run": "run-5",
+   "what": "codegraph__impeccable-impact-hard-1__sonnet"
+  },
+  {
+   "run": "run-5",
+   "what": "codegraph__uv-tests-hard-1__haiku"
+  },
+  {
+   "run": "run-5",
+   "what": "codebase-memory-mcp__tauri-callers-hard-2__haiku"
+  },
+  {
+   "run": "run-5",
+   "what": "codegraph__uv-tests-hard-1__sonnet"
+  },
+  {
+   "run": "run-5",
+   "what": "codegraph__uv-impact-hard-1__sonnet"
+  },
+  {
+   "run": "run-5",
+   "what": "codebase-memory-mcp__tauri-callers-hard-1__haiku"
+  },
+  {
+   "run": "run-5",
+   "what": "codebase-memory-mcp__uv-callers-hard-2__haiku"
+  },
+  {
+   "run": "run-5",
+   "what": "codegraph__uv-callers-hard-3__sonnet"
+  },
+  {
+   "run": "run-5",
+   "what": "codebase-memory-mcp__uv-callers-hard-1__sonnet"
+  },
+  {
+   "run": "run-5",
+   "what": "codebase-memory-mcp__impeccable-impact-hard-1__haiku"
+  },
+  {
+   "run": "run-5",
+   "what": "codegraph__uv-impact-hard-2__haiku"
+  },
+  {
+   "run": "run-5",
+   "what": "codebase-memory-mcp__impeccable-callers-hard-2__sonnet"
+  },
+  {
+   "run": "run-5",
+   "what": "codegraph__tauri-tests-hard-1__sonnet"
+  },
+  {
+   "run": "run-5",
+   "what": "codebase-memory-mcp__uv-callers-hard-2__sonnet"
+  },
+  {
+   "run": "run-5",
+   "what": "codegraph__impeccable-callers-hard-1__haiku"
+  },
+  {
+   "run": "run-5",
+   "what": "codebase-memory-mcp__uv-tests-hard-1__haiku"
+  },
+  {
+   "run": "run-5",
+   "what": "codebase-memory-mcp__uv-callers-hard-3__haiku"
+  },
+  {
+   "run": "run-5",
+   "what": "codegraph__uv-callers-hard-1__haiku"
+  },
+  {
+   "run": "run-5",
+   "what": "codegraph__uv-callers-hard-1__sonnet"
+  },
+  {
+   "run": "run-5",
+   "what": "codegraph__tauri-callers-hard-2__haiku"
+  },
+  {
+   "run": "run-5",
+   "what": "codebase-memory-mcp__impeccable-impact-hard-1__sonnet"
+  },
+  {
+   "run": "run-5",
+   "what": "codebase-memory-mcp__impeccable-callers-hard-1__sonnet"
+  },
+  {
+   "run": "run-5",
+   "what": "codegraph__impeccable-callers-hard-3__sonnet"
+  },
+  {
+   "run": "run-5",
+   "what": "codebase-memory-mcp__tauri-tests-hard-1__haiku"
+  },
+  {
+   "run": "run-5",
+   "what": "codegraph__impeccable-callers-hard-2__sonnet"
+  },
+  {
+   "run": "run-5",
+   "what": "codebase-memory-mcp__uv-tests-hard-1__sonnet"
+  },
+  {
+   "run": "run-5",
+   "what": "codegraph__uv-callers-hard-3__haiku"
+  },
+  {
+   "run": "run-5",
+   "what": "codegraph__impeccable-impact-hard-1__haiku"
+  },
+  {
+   "run": "run-5",
+   "what": "codebase-memory-mcp__uv-impact-hard-2__sonnet"
+  },
+  {
+   "run": "run-5",
+   "what": "codebase-memory-mcp__uv-impact-hard-1__haiku"
+  },
+  {
+   "run": "run-5",
+   "what": "codebase-memory-mcp__impeccable-tests-hard-1__sonnet"
+  },
+  {
+   "run": "run-5",
+   "what": "codegraph__tauri-callers-hard-2__sonnet"
+  },
+  {
+   "run": "run-5",
+   "what": "codebase-memory-mcp__impeccable-callers-hard-1__haiku"
+  },
+  {
+   "run": "run-5",
+   "what": "codebase-memory-mcp__impeccable-callers-hard-3__haiku"
+  },
+  {
+   "run": "run-5",
+   "what": "codebase-memory-mcp__impeccable-tests-hard-1__haiku"
+  },
+  {
+   "run": "run-5",
+   "what": "codebase-memory-mcp__uv-callers-hard-3__sonnet"
+  },
+  {
+   "run": "run-5",
+   "what": "codebase-memory-mcp__tauri-callers-hard-2__sonnet"
+  },
+  {
+   "run": "run-5",
+   "what": "codegraph__impeccable-callers-hard-1__sonnet"
   }
  ]
 }

@@ -14,6 +14,8 @@ there.
 | `pilot-3/`, `pilot-4/` | Eight probe runs of the four-tool surface on one or two tasks; in no result |
 | `run-3/` | 32 runs: the four-tool surface, first iteration, structural tasks |
 | `run-4/` | 32 runs: the four-tool surface, second iteration, structural tasks |
+| `run-5/` | 112 runs: the 14 hard tasks, 4 arms, 2 model tiers |
+| `hard-track.json` | How the hard track's repositories and targets were chosen, step by step |
 
 Each run directory holds `report.md` (tables), `report.json` (the same
 figures), `runs.json` (one row per agent run, with its parsed answer) and
@@ -76,6 +78,36 @@ run-1 run-2` (and the same for `run-4`) prints, and exits 1:
 
 [`../README.md`](../README.md#outcome-the-accuracy-check-is-not-met) has
 what each iteration changed.
+
+## What run 5 shows: the hard track
+
+Fourteen tasks on three repositories no arm had seen, chosen by rules
+committed before anything was run
+([`../README.md`](../README.md#amendment-after-run-4-the-hard-track)).
+
+`python3 bench/agent/harness.py gate --arm ariadne --run run-4 run-5
+--baseline run-1 run-2 run-5` prints, and exits 1:
+
+| Check | Result |
+|---|---|
+| structural accuracy above grep-only, p < 0.05 | FAIL: 0.924 against 0.918 over 60 pairs, +0.006, 11 better, 7 worse, p = 0.7643 |
+| median billed tokens no higher, medium | PASS: 26,521 against 51,287 |
+| median billed tokens no higher, large | PASS: 26,065 against 36,067 |
+| at most 5 tools in at most 4 KB | PASS: 4 tools, 3,990 bytes |
+
+On the hard tasks alone, 28 runs per arm:
+
+| Arm | Accuracy | Median tokens | Median turns |
+|---|---|---|---|
+| `grep` | 0.924 | 116,112 | 15 |
+| `ariadne` | 0.918 | 31,009 | 3 |
+| `codegraph` | 0.883 | 151,419 | 14 |
+| `codebase-memory-mcp` | 0.887 | 112,666 | 13.5 |
+
+- **Accuracy does not separate Ariadne from grep-only**, on easy tasks or
+  hard ones.
+- **Cost does.** Ariadne's runs use a median of 44% of grep-only's tokens
+  over all 60 pairs, and 20% to 31% on the hard track's repositories.
 
 ## Indexing the large repository
 
