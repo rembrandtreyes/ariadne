@@ -19,52 +19,50 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/loremllc/ariadne/actions"><img src="https://github.com/loremllc/ariadne/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
-  <a href="https://github.com/loremllc/ariadne/blob/main/LICENSE-MIT"><img src="https://img.shields.io/badge/license-MIT%2FApache--2.0-blue.svg" alt="License"></a>
+  <a href="https://github.com/rembrandtreyes/ariadne/actions"><img src="https://github.com/rembrandtreyes/ariadne/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
+  <a href="https://github.com/rembrandtreyes/ariadne/blob/main/LICENSE-MIT"><img src="https://img.shields.io/badge/license-MIT%2FApache--2.0-blue.svg" alt="License"></a>
 </p>
 
 ---
 
 ## Why?
 
-AI coding agents are flying blind. They generate code without understanding how it connects to the rest of your codebase. Every "just add this function" risks breaking three callers. Every refactor is a game of whack-a-mole.
+AI coding agents change code without seeing how it connects to the rest of the codebase. A renamed function breaks three callers; a refactor turns into whack-a-mole.
 
-**Ariadne gives your AI agent a map of your entire codebase** -- every function, every call, every dependency, across every language, in milliseconds.
+**Ariadne gives your agent a map of the codebase** -- functions, calls, imports and class hierarchies across nine languages, in a local index it can query before it edits.
 
-The landscape of code intelligence for AI agents moved fast in 2025-2026. Here's where Ariadne sits against the current generation of graph/memory backends:
+### How Ariadne compares
 
-| Capability | Ariadne | GitNexus | Codebase-Memory | Greptile | Potpie | Understand-Anything | code-review-graph |
-|---|:---:|:---:|:---:|:---:|:---:|:---:|:---:|
-| Deterministic parsing (no LLM, no embeddings) | Yes | Yes | Yes | No | No | No | Partial |
-| Resolved call edges (not semantic similarity) | Yes | Yes | Yes | No | Partial | Yes | Yes |
-| Local-only, no cloud/API required | Yes | Yes | Yes | No | No | Yes | Yes |
-| Sub-5ms resident query latency | Yes | Partial | Yes | No | No | No | No |
-| MCP server | Yes | Yes | Yes | No | Partial | Yes | Yes |
-| LSP server | Yes | No | No | No | No | No | No |
-| REST dashboard | Yes | No | No | No | No | Yes | No |
-| CLI in the same binary | Yes | Yes | Yes | No | No | No | No |
-| Blast radius with certainty tiers (WILL/MAY break) | Yes | Partial | No | No | No | No | Yes |
-| Temporal + structural fusion (git churn × fan-in) | Yes | No | No | No | No | No | No |
-| Ordered affected-tests mapping | Yes | No | No | No | No | No | Yes |
-| Community detection (graph clustering) | Yes | No | No | No | No | No | No |
-| Architectural rules enforcement | Yes | No | No | No | No | No | No |
-| SCIP export (Sourcegraph interop) | Yes | No | No | No | No | No | No |
-| Cross-service API tracing | Yes | No | No | No | Partial | No | No |
-| File watcher + incremental re-index | Yes | No | Partial | No | No | No | No |
-| Single static binary, zero runtime deps | Yes | No | Yes | No | No | No | No |
+Three open-source code-graph servers lead this field. The table records what each project's README states as of 2026-11-29. "Not stated" means the README does not mention it, not that the feature is absent.
 
-Ariadne's moat is the **fusion** — no single competitor combines a resolved deterministic call graph with git-temporal history, community detection, architectural boundary enforcement, SCIP export, an LSP, AND a sub-5ms-latency MCP server in one local static binary. RAG/embedding systems (Greptile, Potpie) can't produce directed call graphs. Pure graph tools (GitNexus, Codebase-Memory) don't fuse temporal signal. Ariadne does both, offline, at agent-loop speed.
+| | Ariadne | [codebase-memory-mcp](https://github.com/DeusData/codebase-memory-mcp) | [CodeGraph](https://github.com/colbymchenry/codegraph) | [GitNexus](https://github.com/abhigyanpatwari/GitNexus) |
+|---|---|---|---|---|
+| Licence | MIT or Apache-2.0 | MIT | MIT | PolyForm Noncommercial |
+| Languages | 9 | 164 languages and file formats | 20+ | 18 |
+| Call resolution uses types | No: names and imports only | Yes | Not stated | Yes |
+| Installer writes agent config | No | Yes | Yes | Yes |
+| File watcher | Yes | Yes | Yes | Yes |
+| Community detection | Yes | Yes | Not stated | Not stated |
+| Routes or cross-service calls linked | Yes | Yes | Routes to handlers | Not stated |
+| Change impact | Yes, with WILL/MAY certainty tiers | Yes, with risk classification | Yes | Yes |
+| Tests affected by a change | Yes, ordered | Experimental | Not stated | Not stated |
+| Architecture rules enforced in CI | Yes | Not stated | Not stated | Not stated |
+| Git history fused with the graph | Yes | Not stated | Not stated | Not stated |
+| SCIP export | Yes | Not stated | Not stated | Not stated |
+| LSP server | Yes | Not stated | Not stated | Not stated |
+| Embedding search | No | Yes, bundled model | Not stated | Yes |
+| Semantic rename | No | Not stated | Not stated | Yes |
+| Telemetry | None | None | Anonymous, opt-out | Not stated |
+
+[Serena](https://github.com/oraios/serena) takes a different route: it drives language servers instead of storing a graph, and adds symbol-level editing.
+
+**Known limits.** Ariadne matches call edges by name and import, not by type, so a call such as `Vec::new()` can be linked to an unrelated `new` defined in the repository. Setup takes manual steps: build the binary, run `ariadne index`, and add the server to your agent's MCP config.
 
 ## Install
 
-**Homebrew:**
-```bash
-brew install loremllc/tap/ariadne
-```
-
 **Cargo (from git):**
 ```bash
-cargo install --git https://github.com/loremllc/ariadne
+cargo install --git https://github.com/rembrandtreyes/ariadne
 ```
 
 > Not on crates.io yet — the `ariadne` crate name belongs to the
@@ -73,15 +71,17 @@ cargo install --git https://github.com/loremllc/ariadne
 
 **From source:**
 ```bash
-git clone https://github.com/loremllc/ariadne
+git clone https://github.com/rembrandtreyes/ariadne
 cd ariadne
 cargo build --release
 ```
 
+There are no prebuilt binaries or package-manager installs yet.
+
 ## Quick Start
 
 ```bash
-# Index your codebase (takes seconds)
+# Index your codebase
 ariadne index .
 
 # Search for any symbol
@@ -272,22 +272,20 @@ Ariadne ships 32 MCP tools grouped by intent. See [`docs/AGENT-GUIDE.md`](docs/A
 
 ### Before and After
 
-**Without Ariadne** — agent wants to know what breaks if `generatePost` is renamed:
+**Without Ariadne** — the agent wants to know what breaks if `generatePost` is renamed:
 ```
-1. rg "generatePost" src/           # scan all files
-2. Read each match file              # 6 LLM context window reads
-3. Trace callers manually            # miss transitive dependents
-4. Ask again: "what calls those?"    # another round-trip
-5. Still uncertain about indirect callers
-Total: 4-6 LLM turns, partial picture
+1. rg "generatePost" src/           # text matches, including comments and strings
+2. Read each matching file
+3. Trace callers by hand
+4. Ask again: "what calls those?"
+5. Indirect callers remain uncertain
 ```
 
-**With Ariadne** — same question:
+**With Ariadne** — same question, one tool call (illustrative output):
 ```
 blast_radius("generatePost")
 → WILL BREAK (direct): [PostEditor, usePostDraft, ScheduleModal]
 → MAY BREAK (indirect): [PublishQueue, analytics/track]
-Total: 1 tool call, complete picture, <5ms
 ```
 
 ### Keep your index fresh
@@ -298,21 +296,20 @@ Run Ariadne as a background service that watches for file changes and keeps the 
 ariadne watch --serve
 ```
 
-This does two things at once: re-indexes only changed files when they save, and keeps the MCP server resident so queries are <2ms instead of ~20ms cold-start per call.
+This does two things at once: re-indexes only changed files when they save, and keeps the MCP server resident so queries skip process start-up. [Performance](#performance) has measured figures for both.
 
 For CI or one-shot use, `ariadne serve` starts the server against a static index.
 
 ### Steer your AI agent
 
-Claude Code and other MCP-compatible agents will pick up Ariadne's tools automatically, but adding a `CLAUDE.md` (or equivalent project instruction file) gets you consistent tool preference and real token savings:
+Claude Code and other MCP-compatible agents will pick up Ariadne's tools automatically. Adding a `CLAUDE.md` (or equivalent project instruction file) makes their tool preference consistent:
 
 ```markdown
 # Code Search — Use Ariadne MCP Tools
 
 Ariadne is indexed for this codebase. Prefer Ariadne MCP tools over
-built-in Grep/Glob/Read for code navigation. Built-in tools read raw
-files and burn tokens; Ariadne returns pre-resolved semantic data in
-one call.
+built-in Grep/Glob/Read for code navigation: they return resolved
+structure (callers, callees, imports) in one call.
 
 ## Tool Substitution Table
 
@@ -332,8 +329,6 @@ one call.
 - Searching for string literals, comments, or patterns (not symbols)
 - Before `ariadne index .` has been run
 ```
-
-Typical token reduction: a file-structure exploration that costs ~3K tokens via `Read` costs ~150 tokens via `get_file_summary`. A caller-trace across 6 files via `Grep + Read` costs ~12K tokens; `get_context` returns the same data in ~400 tokens.
 
 ### Setup checklist
 
@@ -360,7 +355,7 @@ Add `ariadne watch --serve` to your project's dev startup script (Makefile, `pac
 2. **Store** -- Everything goes into a local SQLite database (`.ariadne.db`)
 3. **Resolve** -- Import paths are resolved to actual symbols; call targets are linked
 4. **Graph** -- An in-memory petgraph is built for fast traversal queries
-5. **Query** -- Sub-millisecond lookups for any analysis: blast radius, dead code, affected tests
+5. **Query** -- Blast radius, dead code, affected tests and the other analyses are answered from the stored graph
 6. **Serve** -- Results are exposed via MCP, LSP, HTTP dashboard, or CLI
 
 ## Configuration
@@ -411,36 +406,25 @@ dedicated action required:
 
 ## Performance
 
-Benchmarked on **voicepost** — a real-world Next.js/TypeScript codebase:
-267 source files · 4,652 symbols · ~48K lines of code
+Measured on this repository's own `src/` directory by a committed script. The figures below are from one run of a release build on a 4-core Linux VM on 2026-11-29; rerun the command for your machine.
 
-| Operation | Ariadne | grep (text scan) | Notes |
-|---|---|---|---|
-| Cold index | 0.73s | — | tree-sitter parse + SQLite write, 267 files |
-| Re-run `ariadne index` | ~0.7s | — | full rebuild; per-file incremental updates are what `ariadne watch` is for |
-| Watch re-index (1 file save) | ms-scale | — | parse one file + re-resolve, single transaction per save batch |
-| Symbol search (MCP) | <2ms | 17ms | FTS5 SQLite vs. full text scan |
-| Blast radius (MCP) | <5ms | N/A | graph traversal, 82 dependents found |
-| Symbol search (CLI) | ~20ms | 17ms | includes binary cold-start; MCP server is resident |
+```bash
+bench/baseline.sh --release
+```
 
-Ariadne's query latency is **sub-millisecond** after the initial index because:
+| Operation | Result | JSON field |
+|---|---|---|
+| Cold index, median of 3 runs | 0.25 s | `timing.cold_index_seconds_median` |
+| Symbol search over MCP, resident server | p50 0.6 ms, p95 0.7 ms | `timing.mcp.search` |
+| Blast radius over MCP, resident server | p50 0.4 ms, p95 0.6 ms | `timing.mcp.impact` |
+| Symbol search from the CLI, including process start | median 6 ms | `timing.cli_search_ms_median` |
+
+The same script reports how call sites were resolved and the size of the MCP tool surface. There are no measurements on larger repositories yet.
+
+Queries are fast after indexing because:
 - Symbols, calls, and imports are pre-resolved into SQLite rows
 - An in-memory petgraph handles graph traversal at O(V+E)
 - FTS5 full-text index on symbol names enables fuzzy search without scanning files
-
-### Scale Projections
-
-> These are extrapolations from the measured voicepost numbers above, not
-> benchmark results — no committed benchmark harness produces them yet.
-
-| Codebase size | Index time | Search (MCP) | Blast radius (MCP) |
-|---|---|---|---|
-| Small (1K symbols) | <1s | <1ms | <1ms |
-| Medium (10K symbols) | ~5s | <5ms | <5ms |
-| Large (100K symbols) | ~45s | <10ms | <20ms |
-| Monorepo (1M symbols) | ~8min | <15ms | <50ms |
-
-Index time scales with file count (parse cost). Query time scales with graph density (edge count), not file count — a 1M-symbol query is still under 50ms because petgraph traversal is O(V+E) from the root node, not a full-graph scan.
 
 ## Supported Languages
 
@@ -456,7 +440,7 @@ Index time scales with file count (parse cost). Query time scales with graph den
 | Ruby | tree-sitter | Yes | Yes | Yes |
 | PHP | tree-sitter | Yes | Yes | Yes |
 
-More languages can be added via WASM plugins.
+Call resolution is by name and import for every language; see Known limits above.
 
 ## License
 

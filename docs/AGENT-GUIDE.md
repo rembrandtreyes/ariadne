@@ -4,12 +4,10 @@ This guide is for AI coding agents (Claude Code, Cursor, Continue, and any
 other MCP-compatible client) driving Ariadne's 32-tool MCP surface. It
 answers the question agents ask most often: **"which tool should I call?"**
 
-Ariadne returns pre-resolved structured data. A caller-trace that would
-cost ~12K tokens via `Grep + Read` returns in ~400 tokens via
-`get_context`. Picking the right tool compounds those savings across a
-session. The sections below are a decision tree — read the scenario,
-call the first tool, and only reach for subsequent tools if the answer
-isn't enough.
+Ariadne returns resolved structured data, so one well-chosen call can
+replace a chain of `Grep` and `Read` calls. The sections below are a
+decision tree — read the scenario, call the first tool, and only reach
+for subsequent tools if the answer isn't enough.
 
 ---
 
@@ -157,10 +155,17 @@ You're answering meta-questions about the codebase shape itself.
 
 ---
 
-## Token economics — why picking the right tool matters
+## Why picking the right tool matters
 
-| Operation | Without Ariadne | With Ariadne | Savings |
-|---|---|---|---|
+Each tool answers one question in one call, from a call graph the resident
+MCP server keeps in memory between requests. A tool that matches the
+question returns the callers, callees or impact directly; the wrong tool
+sends you back to reading files.
+
+This guide quotes no token or latency figures. `bench/baseline.sh` prints
+measured MCP latencies for your machine.
+
+---|---|---|---|
 | File structure exploration | ~3,000 tokens (`Read` the file) | ~150 tokens (`get_file_summary`) | ~20× |
 | Caller trace across 6 files | ~12,000 tokens (`Grep + Read × 6`) | ~400 tokens (`get_context`) | ~30× |
 | Change impact assessment | ~8,000 tokens (manual trace) | ~300 tokens (`diff_impact`) | ~25× |
@@ -186,7 +191,7 @@ the same data over HTTP for browsers, curl, and CI scripts.
 | `get_dependency_path` | `GET /api/dependency_path?from=&to=` |
 | `propose_edit_plan` | `GET /api/propose_edit_plan?symbol=` |
 
-**Use MCP from your agent.** Sub-5ms cached call graph, structured tool
+**Use MCP from your agent.** Resident call graph, structured tool
 descriptions, no JSON parsing, and the full 32-tool surface.
 
 **Use REST when wiring the dashboard, scripting with curl, or testing latency
@@ -195,7 +200,7 @@ data to their MCP counterparts but with `BTreeMap`-backed JSON for
 deterministic ordering across repeat queries (the MCP `HashMap` payloads are
 agent-consumed and order-tolerant). Missing-symbol queries return structured
 200 OK with a `summary` describing the miss, never 5xx — the same shape
-across all five routes. Measured latency: 1-34ms on a 1MB self-index.
+across all five routes.
 
 The remaining 27 MCP tools are MCP-only by design — they return rich nested
 structures (Mermaid call chains, multi-bucket impact reports) that fit MCP's

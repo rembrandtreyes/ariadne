@@ -273,31 +273,253 @@ fn test_changelog_rest_parity_lists_all_mirrors() {
 }
 
 #[test]
-fn test_readme_competitor_table_targets_current_threats() {
-    // The README competitor table must mention at least 2 of the current
-    // HIGH threats (from competitive landscape memory, as of 2026-04-24).
-    // Stale comparison against dependency-cruiser / Axon alone is itself
-    // a shipped strategic lie.
+fn test_readme_competitor_table_targets_current_field() {
+    // The README comparison must name the tools that lead the field today,
+    // and say when it was checked. Reviewed 2026-11-29 against each
+    // project's README; a table that compares against yesterday's field is
+    // a stale claim on the front door.
     let readme = read_repo_file("README.md");
-    let current_threats = [
-        "GitNexus",
-        "Codebase-Memory",
-        "Greptile",
-        "Potpie",
-        "Understand-Anything",
-        "code-review-graph",
-    ];
-    let hits: Vec<&str> = current_threats
+    let current_field = ["codebase-memory-mcp", "CodeGraph", "GitNexus", "Serena"];
+    let hits: Vec<&str> = current_field
         .iter()
         .copied()
         .filter(|t| readme.contains(t))
         .collect();
     assert!(
-        hits.len() >= 2,
-        "README competitor table should name ≥2 current HIGH-threat competitors \
+        hits.len() >= 3,
+        "README comparison should name at least 3 of the current field \
          ({:?}); found: {:?}",
-        current_threats,
+        current_field,
         hits
+    );
+    assert!(
+        readme.contains("as of 20"),
+        "README comparison must state the date it was verified (`as of YYYY-MM-DD`)"
+    );
+}
+
+// ---------------------------------------------------------------------------
+// Honest front door — one owner in every URL, no projections, and no measured
+// figure without the command that reproduces it.
+// ---------------------------------------------------------------------------
+
+/// The GitHub owner every install and project URL must use.
+const CANONICAL_OWNER: &str = "rembrandtreyes";
+
+/// Owners named in `github.com/<owner>/ariadne`-style URLs in `text`.
+fn ariadne_url_owners(text: &str) -> Vec<String> {
+    let mut owners = Vec::new();
+    for host in ["github.com/", "githubusercontent.com/"] {
+        let mut rest = text;
+        while let Some(pos) = rest.find(host) {
+            rest = &rest[pos + host.len()..];
+            let owner: String = rest
+                .chars()
+                .take_while(|c| c.is_ascii_alphanumeric() || *c == '-' || *c == '_')
+                .collect();
+            let after = &rest[owner.len()..];
+            if !owner.is_empty() && after.starts_with("/ariadne") {
+                owners.push(owner);
+            }
+        }
+    }
+    owners
+}
+
+#[test]
+fn test_project_urls_use_the_canonical_owner() {
+    for file in [
+        "README.md",
+        "install.sh",
+        "Cargo.toml",
+        "homebrew/ariadne.rb",
+        ".github/SECURITY.md",
+    ] {
+        let content = read_repo_file(file);
+        for owner in ariadne_url_owners(&content) {
+            assert_eq!(
+                owner, CANONICAL_OWNER,
+                "{file} points at github.com/{owner}/ariadne — every project \
+                 URL must use the canonical owner `{CANONICAL_OWNER}`"
+            );
+        }
+    }
+    assert!(
+        !ariadne_url_owners(&read_repo_file("README.md")).is_empty(),
+        "README should link to the repository"
+    );
+}
+
+#[test]
+fn test_readme_has_no_scale_projections() {
+    let readme = read_repo_file("README.md");
+    assert!(
+        !readme.contains("Scale Projections") && !readme.contains("extrapolat"),
+        "README must not publish extrapolated scale figures — only measured ones"
+    );
+}
+
+/// Units that mark a number as a measured performance or cost figure.
+const FIGURE_UNITS: &[&str] = &[
+    "ms", "sec", "seconds", "min", "tokens", "token", "%", "×", "KB", "MB",
+];
+
+/// Lines outside fenced code blocks that state a measured figure: a number
+/// with a time, size, ratio or token unit, or a number written as a bound or
+/// estimate (`<5`, `~20`). Returned with the heading of their section.
+fn measured_figure_lines(markdown: &str) -> Vec<(String, String)> {
+    let mut found = Vec::new();
+    let mut heading = String::from("(top)");
+    let mut in_fence = false;
+    for line in markdown.lines() {
+        let trimmed = line.trim_start();
+        if trimmed.starts_with("```") {
+            in_fence = !in_fence;
+            continue;
+        }
+        if in_fence {
+            continue;
+        }
+        if trimmed.starts_with('#') {
+            heading = trimmed.trim_start_matches('#').trim().to_string();
+            continue;
+        }
+        if line_states_a_figure(line) {
+            found.push((heading.clone(), line.to_string()));
+        }
+    }
+    found
+}
+
+fn line_states_a_figure(line: &str) -> bool {
+    let chars: Vec<char> = line.chars().collect();
+    let mut i = 0;
+    while i < chars.len() {
+        if !chars[i].is_ascii_digit() {
+            i += 1;
+            continue;
+        }
+        let start = i;
+        while i < chars.len() && (chars[i].is_ascii_digit() || chars[i] == '.' || chars[i] == ',') {
+            i += 1;
+        }
+        // A digit run inside a word (`v2`, `sha256`, `FTS5`) is not a figure.
+        if start > 0 && chars[start - 1].is_alphanumeric() {
+            continue;
+        }
+        let bound_or_estimate =
+            start > 0 && matches!(chars[start - 1], '<' | '>' | '~' | '≤' | '≥');
+        let mut rest: String = chars[i..].iter().collect();
+        if let Some(stripped) = rest.strip_prefix(['K', 'k', 'M']) {
+            rest = stripped.to_string();
+        }
+        let rest = rest.strip_prefix(' ').unwrap_or(&rest);
+        let unit = FIGURE_UNITS.iter().any(|unit| {
+            rest.strip_prefix(unit)
+                .is_some_and(|after| !after.starts_with(|c: char| c.is_alphanumeric()))
+        });
+        // `0.73s`, `45s` — a bare `s` glued to the number.
+        let seconds =
+            chars.get(i) == Some(&'s') && !chars.get(i + 1).is_some_and(|c| c.is_alphanumeric());
+        if unit || seconds || bound_or_estimate {
+            return true;
+        }
+    }
+    false
+}
+
+fn assert_figures_cite_a_bench_command(file: &str) {
+    let content = read_repo_file(file);
+    let sections = split_sections(&content);
+    for (heading, line) in measured_figure_lines(&content) {
+        let body = sections
+            .iter()
+            .find(|(h, _)| *h == heading)
+            .map(|(_, body)| body.as_str())
+            .unwrap_or("");
+        assert!(
+            body.contains("bench/"),
+            "{file}, section `{heading}`, states a measured figure without \
+             naming the `bench/…` command that reproduces it:\n  {line}"
+        );
+    }
+}
+
+/// Split markdown into (heading, body) pairs; fenced code is part of the body.
+fn split_sections(markdown: &str) -> Vec<(String, String)> {
+    let mut sections = vec![(String::from("(top)"), String::new())];
+    let mut in_fence = false;
+    for line in markdown.lines() {
+        let trimmed = line.trim_start();
+        if trimmed.starts_with("```") {
+            in_fence = !in_fence;
+        }
+        if !in_fence && trimmed.starts_with('#') {
+            let heading = trimmed.trim_start_matches('#').trim().to_string();
+            sections.push((heading, String::new()));
+            continue;
+        }
+        if let Some((_, body)) = sections.last_mut() {
+            body.push_str(line);
+            body.push('\n');
+        }
+    }
+    sections
+}
+
+#[test]
+fn test_figure_scanner_recognises_figures() {
+    for figure in [
+        "Cold index | 0.73s | tree-sitter",
+        "queries are <2ms instead of ~20ms",
+        "costs ~3K tokens via Read",
+        "about 12,000 tokens",
+        "~20× fewer",
+        "Sub-5ms resident query latency",
+        "resolves 98% of edges",
+        "definitions take 9.8 KB",
+    ] {
+        assert!(line_states_a_figure(figure), "should flag: {figure}");
+    }
+    for plain in [
+        "Ariadne ships 32 MCP tools grouped by intent.",
+        "Per-file 0–1 risk score",
+        "never a 5xx",
+        "Top 50 symbols by combined fan-in × fan-out",
+        "| Languages | 9 | 164 languages and file formats |",
+        "FTS5 full-text index, sha256 checksums, v2 schema",
+        "as of 2026-11-29",
+    ] {
+        assert!(!line_states_a_figure(plain), "should not flag: {plain}");
+    }
+}
+
+#[test]
+fn test_readme_figures_cite_a_bench_command() {
+    assert_figures_cite_a_bench_command("README.md");
+}
+
+#[test]
+fn test_agent_guide_figures_cite_a_bench_command() {
+    assert_figures_cite_a_bench_command("docs/AGENT-GUIDE.md");
+}
+
+#[test]
+fn test_baseline_script_is_committed_and_executable() {
+    let script = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("bench/baseline.sh");
+    let meta = fs::metadata(&script).expect("bench/baseline.sh should exist");
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        assert!(
+            meta.permissions().mode() & 0o111 != 0,
+            "bench/baseline.sh must be executable"
+        );
+    }
+    assert!(meta.len() > 0);
+    assert!(
+        read_repo_file("README.md").contains("bench/baseline.sh"),
+        "README should name the baseline command"
     );
 }
 

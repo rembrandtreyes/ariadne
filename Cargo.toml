@@ -4,7 +4,7 @@ version = "0.1.0"
 edition = "2021"
 description = "The thread through the labyrinth — universal dependency graph for AI agents"
 license = "MIT OR Apache-2.0"
-repository = "https://github.com/loremllc/ariadne"
+repository = "https://github.com/rembrandtreyes/ariadne"
 categories = ["development-tools", "command-line-utilities"]
 keywords = ["dependency-graph", "mcp", "static-analysis", "code-intelligence"]
 

@@ -10,7 +10,7 @@
 
 **Do NOT open a public issue for security vulnerabilities.**
 
-Please report security vulnerabilities via GitHub's [private vulnerability reporting](https://github.com/loremllc/ariadne/security/advisories/new).
+Please report security vulnerabilities via GitHub's [private vulnerability reporting](https://github.com/rembrandtreyes/ariadne/security/advisories/new).
 
 We aim to respond within 48 hours and issue a fix within 14 days for critical issues.
 

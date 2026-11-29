@@ -2,9 +2,9 @@
 set -euo pipefail
 
 # Ariadne installer — works on macOS and Linux
-# Usage: curl -fsSL https://raw.githubusercontent.com/loremllc/ariadne/main/install.sh | bash
+# Usage: curl -fsSL https://raw.githubusercontent.com/rembrandtreyes/ariadne/main/install.sh | bash
 
-REPO="loremllc/ariadne"
+REPO="rembrandtreyes/ariadne"
 INSTALL_DIR="${INSTALL_DIR:-/usr/local/bin}"
 
 main() {

@@ -7,7 +7,35 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+**Honest front door** — the README and agent guide now state only what a
+committed command reproduces:
+
+- `bench/baseline.sh` indexes a target (default: this repository's `src/`)
+  and prints edge-resolution counts, the MCP tool-surface size and wall-clock
+  timings as JSON. The README Performance section is generated from it and
+  names the command; the figures from a private repository are gone
+- README: the extrapolated scale table is removed, and the comparison table
+  is rebuilt against the current field (codebase-memory-mcp, CodeGraph,
+  GitNexus, Serena) from each project's README, with the date checked. It now
+  says where Ariadne is behind — call edges are matched by name and import,
+  not by type — as well as where it is ahead
+- README and `docs/AGENT-GUIDE.md`: token-saving and latency figures with no
+  reproducing command are removed
+- Every project URL (README, `install.sh`, `Cargo.toml`, the Homebrew
+  formula, the security policy) uses one owner. The README no longer
+  advertises a Homebrew install that has no release behind it
+- Doc-parity tests enforce all of the above: a measured figure in the README
+  or agent guide must sit in a section that names a `bench/` command
+
 ### Fixed
+
+**`ariadne serve` no longer logs to stdout** — the startup log line was
+written to the MCP protocol stream, ahead of the first JSON-RPC message.
+Strict clients that parse every line as JSON-RPC failed on it. Logs now go to
+stderr for every command. A new end-to-end suite (`tests/test_e2e.rs`) drives
+the built binary over stdio and fails on any non-JSON-RPC line.
 
 **Reference surfaces now expose import-edge references** — file dependents/
 dependencies and symbol dependents union resolved import rows (const-only,
@@ -340,8 +368,7 @@ Initial open source release.
 **Developer experience**
 - Single binary, zero runtime dependencies (SQLite bundled)
 - `cargo install ariadne`
-- Homebrew tap: `brew install loremllc/tap/ariadne`
 - Multi-platform CI (Linux, macOS, Windows)
 - GitHub Action for CI integration
 
-[0.1.0]: https://github.com/loremllc/ariadne/releases/tag/v0.1.0
+[0.1.0]: https://github.com/rembrandtreyes/ariadne/releases/tag/v0.1.0
