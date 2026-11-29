@@ -140,6 +140,9 @@ struct Passed<'c> {
     types: &'c [TypeExpr],
 }
 
+/// A file-level variable: the file that declares it and its type.
+type Variable = (FileIdx, TypeExpr);
+
 /// Files a file includes, directly or not.
 struct Closure {
     files: HashSet<FileIdx>,
@@ -162,8 +165,8 @@ pub struct CFamilyResolver<'m> {
     namespaces: HashSet<Vec<String>>,
     /// Functions, classes, aliases and enums by namespace and name.
     scope: HashMap<Vec<String>, HashMap<String, Vec<SymId>>>,
-    /// File-level variables by namespace and name, with file and type.
-    variables: HashMap<Vec<String>, HashMap<String, Vec<(FileIdx, TypeExpr)>>>,
+    /// File-level variables by namespace and name.
+    variables: HashMap<Vec<String>, HashMap<String, Vec<Variable>>>,
     macros: HashMap<String, Vec<SymId>>,
     classes: HashMap<Vec<String>, Vec<SymId>>,
     class_path: HashMap<SymId, Vec<String>>,
