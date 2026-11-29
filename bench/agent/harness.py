@@ -844,7 +844,7 @@ def main():
     p.add_argument("--jobs", type=int, default=3, help="agents running at once")
     p.add_argument("--limit", type=int, help="stop after this many runs")
     p.add_argument("--structural-only", action="store_true", help="leave the control tasks out")
-    p.add_argument("--budget", type=int, default=400, help="headless runs allowed in total")
+    p.add_argument("--budget", type=int, default=650, help="headless runs allowed in total (400 until 2026-11-29)")
     p = sub.add_parser("report", help="score a run and write its report")
     p.add_argument("--run-id", required=True)
     p = sub.add_parser("compare", help="does the second run reproduce the first?")

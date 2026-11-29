@@ -237,6 +237,78 @@ possible callers of a name defined once are counted. The sixteenth,
 possible. The gap between that and the agent runs is
 how agents read the question and the answer, not what the index holds.
 
+## Amendment after run 4: the hard track
+
+The accuracy check cannot be met on the sixteen tasks above for a reason
+the outcome names: grep-only is exactly right on 24 of the 32 pairs. On
+2026-11-29 the repository's owner chose to add harder tasks and measure
+again, and raised the limit on headless runs from 400 to at most 650. This
+section fixes how, and was committed before any repository was chosen or
+any run made.
+
+**Ariadne is frozen.** The indexer and the tools stay as they are at commit
+`47cc57a` until the gate below has been evaluated. Nothing found on the new
+repositories is fixed before then.
+
+**Repositories.** Three, in Rust: `resolved.py` builds compiler keys with
+rust-analyzer only (see the first amendment for why not Python; there is no
+text reader for TypeScript). They are taken from the list of the most
+starred Rust repositories on GitHub as published at
+`github.com/EvanLi/Github-Ranking`, `Top100/Rust.md`, read on 2026-11-29,
+going down it in order and skipping a repository when:
+
+1. it is already pinned here or in `bench/oracle/` (rust-lang/rust,
+   ripgrep, fd);
+2. it tracks fewer than 300 or more than 1,500 `.rs` files, or `.rs` files
+   are less than half of its tracked source files (`.rs`, `.ts`, `.tsx`,
+   `.js`, `.py`, `.go`, `.c`, `.cc`, `.cpp`, `.zig`, `.swift`, `.kt`,
+   `.java`, `.dart`): too little code has few colliding names, too much
+   does not fit rust-analyzer on the benchmark machine, and a mixed
+   repository is not a Rust code base;
+3. `rust-analyzer scip .` does not finish on the benchmark machine within
+   30 minutes;
+4. the rule below yields fewer than three targets in it.
+
+Each is pinned at the head of its default branch on the day. The log of the
+selection, with every skip and its reason, is `results/hard-track.json`.
+
+**Targets.** `resolved.py propose --hard` lists them. A candidate is an
+inherent method or a free function, outside test code, whose name is
+defined at least three times in the repository and which is not called from
+a `macro_rules!` body. What makes it hard for text search is fixed here,
+before any tool is asked about it:
+
+| Task | The target has |
+|---|---|
+| `callers` | 10 to 40 callers by the compiler, in at least 4 files; and at least twice as many functions call something of that name, by text, as call this definition |
+| `impact` (every function that can reach it) | 3 to 15 direct callers and 20 to 80 functions in all, more than are within two calls |
+| `tests` | 8 to 40 test functions within two calls, more than call it directly |
+
+Candidates are ordered by hash, as before. Each repository gives its first
+three `callers`, two `impact` and one `tests` targets; one target serves
+one task. The questions are worded as on the typed track. A sample of each
+key is read against the source before the run; a key found wrong drops its
+target and the next candidate in order takes its place, and the log says so.
+
+**No arm, Ariadne included, is queried about a target before `tasks.json`
+holds it.**
+
+**Runs.** `run-5` runs `grep` and `ariadne` on the new tasks, both tiers.
+`codegraph` and `codebase-memory-mcp` run on them afterwards; they do not
+enter the gate.
+
+**The gate is evaluated once**, over every structural task, old and new:
+
+```bash
+python3 bench/agent/harness.py gate --arm ariadne --run run-4 run-5 --baseline run-1 run-2 run-5
+```
+
+A pair is a task and a tier. The arm's score for a pair is its mean over
+the runs named with `--run` that hold it; grep-only's is its mean over the
+runs named with `--baseline` that hold it. The three checks are those of
+the surface gate. The token check keeps to the medium and the large
+repository; the new repositories are small.
+
 ## What is recorded
 
 Per run (`results/<run>/runs.json`): the score and how it was judged, the
