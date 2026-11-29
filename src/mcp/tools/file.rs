@@ -46,7 +46,7 @@ pub(crate) fn collect_transitive_file_deps(
 }
 
 impl AriadneService {
-    pub(crate) fn tool_get_imports(&self, params: &CallToolRequestParam) -> CallToolResult {
+    pub(crate) fn tool_get_imports(&self, params: &CallToolRequestParams) -> CallToolResult {
         let file_path = get_string_param(params, "file_path");
         match self.with_db(|db| {
             let file = query::find_file_by_path(db, &file_path)?
@@ -55,14 +55,14 @@ impl AriadneService {
         }) {
             Ok(Ok(imports)) => {
                 let json = serde_json::to_string_pretty(&imports).unwrap_or_else(|_| "[]".into());
-                CallToolResult::success(vec![Content::text(json)])
+                CallToolResult::success(vec![ContentBlock::text(json)])
             }
-            Ok(Err(e)) => CallToolResult::error(vec![Content::text(format!("{e}"))]),
-            Err(e) => CallToolResult::error(vec![Content::text(format!("{e}"))]),
+            Ok(Err(e)) => CallToolResult::error(vec![ContentBlock::text(format!("{e}"))]),
+            Err(e) => CallToolResult::error(vec![ContentBlock::text(format!("{e}"))]),
         }
     }
 
-    pub(crate) fn tool_get_file_summary(&self, params: &CallToolRequestParam) -> CallToolResult {
+    pub(crate) fn tool_get_file_summary(&self, params: &CallToolRequestParams) -> CallToolResult {
         let file_path_param = get_string_param(params, "file_path");
         match self.with_db(|db| {
             let file = query::find_file_by_path(db, &file_path_param)?
@@ -83,11 +83,11 @@ impl AriadneService {
                 "symbol_count": symbols.len(), "import_count": imports.len(),
             }))
         }) {
-            Ok(Ok(summary)) => CallToolResult::success(vec![Content::text(
+            Ok(Ok(summary)) => CallToolResult::success(vec![ContentBlock::text(
                 serde_json::to_string_pretty(&summary).unwrap_or_else(|_| "{}".into()),
             )]),
-            Ok(Err(e)) => CallToolResult::error(vec![Content::text(format!("{e}"))]),
-            Err(e) => CallToolResult::error(vec![Content::text(format!("{e}"))]),
+            Ok(Err(e)) => CallToolResult::error(vec![ContentBlock::text(format!("{e}"))]),
+            Err(e) => CallToolResult::error(vec![ContentBlock::text(format!("{e}"))]),
         }
     }
 
@@ -110,19 +110,19 @@ impl AriadneService {
                 "languages": languages,
             }))
         }) {
-            Ok(Ok(stats)) => CallToolResult::success(vec![Content::text(
+            Ok(Ok(stats)) => CallToolResult::success(vec![ContentBlock::text(
                 serde_json::to_string_pretty(&stats).unwrap_or_else(|_| "{}".into()),
             )]),
-            Ok(Err(e)) => {
-                CallToolResult::error(vec![Content::text(format!("Complexity query failed: {e}"))])
-            }
-            Err(e) => CallToolResult::error(vec![Content::text(format!("{e}"))]),
+            Ok(Err(e)) => CallToolResult::error(vec![ContentBlock::text(format!(
+                "Complexity query failed: {e}"
+            ))]),
+            Err(e) => CallToolResult::error(vec![ContentBlock::text(format!("{e}"))]),
         }
     }
 
     pub(crate) fn tool_get_file_dependencies(
         &self,
-        params: &CallToolRequestParam,
+        params: &CallToolRequestParams,
     ) -> CallToolResult {
         let file_path = get_string_param(params, "file_path");
         let depth = get_int_param(params, "depth").unwrap_or(1).clamp(1, 5) as usize;
@@ -157,14 +157,17 @@ impl AriadneService {
                     "count": files.len(),
                 });
                 let json = serde_json::to_string_pretty(&result).unwrap_or_else(|_| "{}".into());
-                CallToolResult::success(vec![Content::text(json)])
+                CallToolResult::success(vec![ContentBlock::text(json)])
             }
-            Ok(Err(e)) => CallToolResult::error(vec![Content::text(format!("{e}"))]),
-            Err(e) => CallToolResult::error(vec![Content::text(format!("{e}"))]),
+            Ok(Err(e)) => CallToolResult::error(vec![ContentBlock::text(format!("{e}"))]),
+            Err(e) => CallToolResult::error(vec![ContentBlock::text(format!("{e}"))]),
         }
     }
 
-    pub(crate) fn tool_get_file_dependents(&self, params: &CallToolRequestParam) -> CallToolResult {
+    pub(crate) fn tool_get_file_dependents(
+        &self,
+        params: &CallToolRequestParams,
+    ) -> CallToolResult {
         let file_path = get_string_param(params, "file_path");
         let depth = get_int_param(params, "depth").unwrap_or(1).clamp(1, 5) as usize;
 
@@ -198,10 +201,10 @@ impl AriadneService {
                     "count": files.len(),
                 });
                 let json = serde_json::to_string_pretty(&result).unwrap_or_else(|_| "{}".into());
-                CallToolResult::success(vec![Content::text(json)])
+                CallToolResult::success(vec![ContentBlock::text(json)])
             }
-            Ok(Err(e)) => CallToolResult::error(vec![Content::text(format!("{e}"))]),
-            Err(e) => CallToolResult::error(vec![Content::text(format!("{e}"))]),
+            Ok(Err(e)) => CallToolResult::error(vec![ContentBlock::text(format!("{e}"))]),
+            Err(e) => CallToolResult::error(vec![ContentBlock::text(format!("{e}"))]),
         }
     }
 }

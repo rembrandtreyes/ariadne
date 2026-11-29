@@ -3,10 +3,6 @@ use ariadne::graph::traversal::find_shortest_path;
 use ariadne::graph::{CallEdge, CallGraph, SymbolNode};
 use ariadne::mcp::tools::AriadneService;
 use rmcp::model::*;
-use rmcp::service::{AtomicU32RequestIdProvider, Peer, RequestContext, RoleServer};
-use rmcp::ServerHandler;
-use std::borrow::Cow;
-use std::sync::Arc;
 
 // ---------------------------------------------------------------------------
 // Graph-layer fixtures (no DB needed — test find_shortest_path directly)
@@ -105,21 +101,11 @@ fn test_shortest_path_prefers_direct_over_longer() {
 // MCP tool registration test
 // ---------------------------------------------------------------------------
 
-fn test_context() -> RequestContext<RoleServer> {
-    let provider = Arc::new(AtomicU32RequestIdProvider::default());
-    let client_info = ClientInfo::default();
-    let (peer, _rx) = Peer::<RoleServer>::new(provider, client_info);
-    let ct = tokio_util::sync::CancellationToken::new();
-    let id = RequestId::Number(1);
-    RequestContext { ct, id, peer }
-}
-
 #[tokio::test]
 async fn test_tool_is_registered() {
     let db = Database::open_in_memory().expect("in-memory db");
     let service = AriadneService::new(db);
-    let ctx = test_context();
-    let result = service.list_tools(None, ctx).await.unwrap();
+    let result = service.list_legacy();
     let names: Vec<&str> = result.tools.iter().map(|t| t.name.as_ref()).collect();
     assert!(
         names.contains(&"get_dependency_path"),
@@ -131,18 +117,18 @@ async fn test_tool_is_registered() {
 async fn test_unknown_symbol_returns_error_not_panic() {
     let db = Database::open_in_memory().expect("in-memory db");
     let service = AriadneService::new(db);
-    let ctx = test_context();
     let mut args = serde_json::Map::new();
     args.insert(
         "from_symbol".to_string(),
         serde_json::json!("nonexistent_a"),
     );
     args.insert("to_symbol".to_string(), serde_json::json!("nonexistent_b"));
-    let req = CallToolRequestParam {
-        name: Cow::Borrowed("get_dependency_path"),
-        arguments: Some(args),
+    let req = {
+        let mut request = CallToolRequestParams::new("get_dependency_path");
+        request.arguments = Some(args);
+        request
     };
-    let result = service.call_tool(req, ctx).await.unwrap();
+    let result = service.call_legacy(&req);
     // Should be an error result (symbol not found), not a panic or empty result
     assert!(
         result.is_error.unwrap_or(false),

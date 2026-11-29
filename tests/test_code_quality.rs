@@ -518,44 +518,26 @@ fn test_code_smell_candidates() {
 
 #[test]
 fn test_get_symbol_health_mcp_tool() {
-    use std::borrow::Cow;
-    use std::sync::Arc;
-
     use ariadne::mcp::tools::AriadneService;
     use rmcp::model::*;
-    use rmcp::service::{AtomicU32RequestIdProvider, Peer, RequestContext, RoleServer};
-    use rmcp::ServerHandler;
 
     let db = setup_quality_db();
     let service = AriadneService::new(db);
 
-    let provider = Arc::new(AtomicU32RequestIdProvider::default());
-    let client_info = ClientInfo::default();
-    let (peer, _rx) = Peer::<RoleServer>::new(provider, client_info);
-    let ct = tokio_util::sync::CancellationToken::new();
-    let id = RequestId::Number(1);
-    let ctx = RequestContext { ct, id, peer };
-
     let mut args = serde_json::Map::new();
     args.insert("symbol".to_string(), serde_json::json!("login"));
 
-    let req = CallToolRequestParam {
-        name: Cow::Owned("get_symbol_health".to_string()),
-        arguments: Some(args),
-    };
-
-    let rt = tokio::runtime::Runtime::new().unwrap();
-    let result = rt
-        .block_on(service.call_tool(req, ctx))
-        .expect("should succeed");
+    let mut req = CallToolRequestParams::new("get_symbol_health");
+    req.arguments = Some(args);
+    let result = service.call_legacy(&req);
 
     assert!(
         result.is_error != Some(true),
         "get_symbol_health should not error"
     );
 
-    let text = match &result.content[0].raw {
-        RawContent::Text(t) => &t.text,
+    let text = match &result.content[0] {
+        ContentBlock::Text(t) => &t.text,
         _ => panic!("expected text content"),
     };
     let parsed: serde_json::Value = serde_json::from_str(text).expect("should be valid JSON");
@@ -585,41 +567,23 @@ fn test_get_symbol_health_mcp_tool() {
 
 #[test]
 fn test_get_complexity_hotspots_mcp_tool() {
-    use std::borrow::Cow;
-    use std::sync::Arc;
-
     use ariadne::mcp::tools::AriadneService;
     use rmcp::model::*;
-    use rmcp::service::{AtomicU32RequestIdProvider, Peer, RequestContext, RoleServer};
-    use rmcp::ServerHandler;
 
     let db = setup_quality_db();
     let service = AriadneService::new(db);
 
-    let provider = Arc::new(AtomicU32RequestIdProvider::default());
-    let client_info = ClientInfo::default();
-    let (peer, _rx) = Peer::<RoleServer>::new(provider, client_info);
-    let ct = tokio_util::sync::CancellationToken::new();
-    let id = RequestId::Number(1);
-    let ctx = RequestContext { ct, id, peer };
-
-    let req = CallToolRequestParam {
-        name: Cow::Owned("get_complexity_hotspots".to_string()),
-        arguments: None,
-    };
-
-    let rt = tokio::runtime::Runtime::new().unwrap();
-    let result = rt
-        .block_on(service.call_tool(req, ctx))
-        .expect("should succeed");
+    let mut req = CallToolRequestParams::new("get_complexity_hotspots");
+    req.arguments = None;
+    let result = service.call_legacy(&req);
 
     assert!(
         result.is_error != Some(true),
         "get_complexity_hotspots should not error"
     );
 
-    let text = match &result.content[0].raw {
-        RawContent::Text(t) => &t.text,
+    let text = match &result.content[0] {
+        ContentBlock::Text(t) => &t.text,
         _ => panic!("expected text content"),
     };
     let parsed: serde_json::Value = serde_json::from_str(text).expect("should be valid JSON");
@@ -631,41 +595,23 @@ fn test_get_complexity_hotspots_mcp_tool() {
 
 #[test]
 fn test_get_code_smells_mcp_tool() {
-    use std::borrow::Cow;
-    use std::sync::Arc;
-
     use ariadne::mcp::tools::AriadneService;
     use rmcp::model::*;
-    use rmcp::service::{AtomicU32RequestIdProvider, Peer, RequestContext, RoleServer};
-    use rmcp::ServerHandler;
 
     let db = setup_quality_db();
     let service = AriadneService::new(db);
 
-    let provider = Arc::new(AtomicU32RequestIdProvider::default());
-    let client_info = ClientInfo::default();
-    let (peer, _rx) = Peer::<RoleServer>::new(provider, client_info);
-    let ct = tokio_util::sync::CancellationToken::new();
-    let id = RequestId::Number(1);
-    let ctx = RequestContext { ct, id, peer };
-
-    let req = CallToolRequestParam {
-        name: Cow::Owned("get_code_smells".to_string()),
-        arguments: None,
-    };
-
-    let rt = tokio::runtime::Runtime::new().unwrap();
-    let result = rt
-        .block_on(service.call_tool(req, ctx))
-        .expect("should succeed");
+    let mut req = CallToolRequestParams::new("get_code_smells");
+    req.arguments = None;
+    let result = service.call_legacy(&req);
 
     assert!(
         result.is_error != Some(true),
         "get_code_smells should not error"
     );
 
-    let text = match &result.content[0].raw {
-        RawContent::Text(t) => &t.text,
+    let text = match &result.content[0] {
+        ContentBlock::Text(t) => &t.text,
         _ => panic!("expected text content"),
     };
     let parsed: serde_json::Value = serde_json::from_str(text).expect("should be valid JSON");
@@ -729,44 +675,26 @@ fn test_god_objects_excludes_dead_and_test() {
 
 #[test]
 fn test_get_god_objects_mcp_tool() {
-    use std::borrow::Cow;
-    use std::sync::Arc;
-
     use ariadne::mcp::tools::AriadneService;
     use rmcp::model::*;
-    use rmcp::service::{AtomicU32RequestIdProvider, Peer, RequestContext, RoleServer};
-    use rmcp::ServerHandler;
 
     let db = setup_quality_db();
     let service = AriadneService::new(db);
 
-    let provider = Arc::new(AtomicU32RequestIdProvider::default());
-    let client_info = ClientInfo::default();
-    let (peer, _rx) = Peer::<RoleServer>::new(provider, client_info);
-    let ct = tokio_util::sync::CancellationToken::new();
-    let id = RequestId::Number(1);
-    let ctx = RequestContext { ct, id, peer };
-
     let mut args = serde_json::Map::new();
     args.insert("threshold".to_string(), serde_json::json!(1));
     args.insert("limit".to_string(), serde_json::json!(10));
-    let req = CallToolRequestParam {
-        name: Cow::Owned("get_god_objects".to_string()),
-        arguments: Some(args),
-    };
-
-    let rt = tokio::runtime::Runtime::new().unwrap();
-    let result = rt
-        .block_on(service.call_tool(req, ctx))
-        .expect("should succeed");
+    let mut req = CallToolRequestParams::new("get_god_objects");
+    req.arguments = Some(args);
+    let result = service.call_legacy(&req);
 
     assert!(
         result.is_error != Some(true),
         "get_god_objects should not error"
     );
 
-    let text = match &result.content[0].raw {
-        RawContent::Text(t) => &t.text,
+    let text = match &result.content[0] {
+        ContentBlock::Text(t) => &t.text,
         _ => panic!("expected text content"),
     };
     let parsed: serde_json::Value = serde_json::from_str(text).expect("should be valid JSON");
@@ -935,43 +863,25 @@ fn test_entry_points_excludes_dead() {
 
 #[test]
 fn test_get_entry_points_mcp_tool() {
-    use std::borrow::Cow;
-    use std::sync::Arc;
-
     use ariadne::mcp::tools::AriadneService;
     use rmcp::model::*;
-    use rmcp::service::{AtomicU32RequestIdProvider, Peer, RequestContext, RoleServer};
-    use rmcp::ServerHandler;
 
     let (db, _, _, _, _, _) = setup_entry_points_db();
     let service = AriadneService::new(db);
 
-    let provider = Arc::new(AtomicU32RequestIdProvider::default());
-    let client_info = ClientInfo::default();
-    let (peer, _rx) = Peer::<RoleServer>::new(provider, client_info);
-    let ct = tokio_util::sync::CancellationToken::new();
-    let id = RequestId::Number(1);
-    let ctx = RequestContext { ct, id, peer };
-
     let mut args = serde_json::Map::new();
     args.insert("category".to_string(), serde_json::json!("all"));
-    let req = CallToolRequestParam {
-        name: Cow::Owned("get_entry_points".to_string()),
-        arguments: Some(args),
-    };
-
-    let rt = tokio::runtime::Runtime::new().unwrap();
-    let result = rt
-        .block_on(service.call_tool(req, ctx))
-        .expect("should succeed");
+    let mut req = CallToolRequestParams::new("get_entry_points");
+    req.arguments = Some(args);
+    let result = service.call_legacy(&req);
 
     assert!(
         result.is_error != Some(true),
         "get_entry_points should not error"
     );
 
-    let text = match &result.content[0].raw {
-        RawContent::Text(t) => &t.text,
+    let text = match &result.content[0] {
+        ContentBlock::Text(t) => &t.text,
         _ => panic!("expected text content"),
     };
     let parsed: serde_json::Value = serde_json::from_str(text).expect("should be valid JSON");

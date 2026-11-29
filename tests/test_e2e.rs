@@ -85,8 +85,13 @@ struct McpServer {
 
 impl McpServer {
     fn start(dir: &Path) -> Self {
+        Self::start_with(dir, &[])
+    }
+
+    fn start_with(dir: &Path, args: &[&str]) -> Self {
         let mut child = Command::new(bin())
             .arg("serve")
+            .args(args)
             .current_dir(dir)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
@@ -295,12 +300,14 @@ fn blast_radius_cli_reports_evidence_and_possible_callers() {
 }
 
 #[test]
-fn blast_radius_over_mcp_reports_evidence_and_possible_callers() {
+fn legacy_profile_serves_blast_radius_with_evidence_over_stdio() {
     let repo = repo(STORE_REPO);
     index(repo.path());
 
-    let mut server = McpServer::start(repo.path());
+    let mut server = McpServer::start_with(repo.path(), &["--tools", "legacy"]);
     server.initialize();
+    let listed = server.request("tools/list", Value::Null);
+    assert_eq!(listed["tools"].as_array().expect("tools").len(), 32);
     let reply = server.request(
         "tools/call",
         json!({"name": "blast_radius", "arguments": {"symbol": "get"}}),
@@ -313,6 +320,84 @@ fn blast_radius_over_mcp_reports_evidence_and_possible_callers() {
     );
     assert!(report["direct_dependents"][0]["evidence"].is_string());
     assert_eq!(report["possible_dependents"][0]["name"], "opaque");
+}
+
+#[test]
+fn default_surface_is_at_most_five_tools_in_four_kilobytes_on_the_wire() {
+    let repo = repo(STORE_REPO);
+    index(repo.path());
+
+    let mut server = McpServer::start(repo.path());
+    let info = server.initialize();
+    assert!(
+        info["instructions"]
+            .as_str()
+            .is_some_and(|i| i.contains("`impact`")),
+        "the server tells the client when to use its tools: {info}"
+    );
+    let listed = server.request("tools/list", Value::Null);
+    let tools = listed["tools"].as_array().expect("tools array");
+    let names: Vec<&str> = tools.iter().map(|t| t["name"].as_str().unwrap()).collect();
+    assert_eq!(names, ["impact", "trace", "explore", "audit"]);
+    assert!(tools.len() <= 5);
+    let bytes = serde_json::to_string(&listed["tools"]).expect("json").len();
+    assert!(
+        bytes <= 4096,
+        "tool definitions are {bytes} bytes on the wire; the budget is 4096"
+    );
+    for tool in tools {
+        assert_eq!(tool["annotations"]["readOnlyHint"], true, "{tool}");
+        assert!(tool["outputSchema"].is_object(), "{tool}");
+    }
+}
+
+/// One real call per default tool, over stdio, on a freshly indexed repo.
+#[test]
+fn every_default_tool_answers_over_stdio() {
+    let repo = repo(STORE_REPO);
+    index(repo.path());
+
+    let mut server = McpServer::start(repo.path());
+    server.initialize();
+    let mut call = |name: &str, arguments: Value| -> Value {
+        let reply = server.request("tools/call", json!({"name": name, "arguments": arguments}));
+        assert_ne!(reply["isError"], true, "`{name}` failed: {reply}");
+        let text = reply["content"][0]["text"].as_str().expect("text content");
+        let parsed: Value = serde_json::from_str(text).expect("tool output is JSON");
+        assert_eq!(
+            reply["structuredContent"], parsed,
+            "`{name}` returns the same JSON as structured content"
+        );
+        parsed
+    };
+
+    let impact = call("impact", json!({"symbol": "get", "depth": 2}));
+    assert_eq!(impact["target"]["name"], "get");
+    let callers = impact["callers"].as_array().expect("callers");
+    assert_eq!(callers[0]["name"], "direct");
+    assert_eq!(callers[0]["evidence"], "receiver_type");
+    assert_eq!(callers[1]["name"], "outer");
+    assert_eq!(callers[1]["distance"], 2);
+    assert_eq!(impact["possible_callers"][0]["name"], "opaque");
+
+    let trace = call("trace", json!({"from": "outer", "to": "get"}));
+    let path: Vec<&str> = trace["path"]
+        .as_array()
+        .expect("path")
+        .iter()
+        .map(|step| step["name"].as_str().unwrap())
+        .collect();
+    assert_eq!(path, ["outer", "direct", "get"]);
+
+    let explore = call("explore", json!({"query": "direct"}));
+    assert_eq!(explore["definition"]["file"], "src/lib.rs");
+    assert!(explore["source"]
+        .as_str()
+        .expect("source")
+        .contains("store.get()"));
+
+    let audit = call("audit", json!({"check": "health"}));
+    assert!(audit["result"]["grade"].is_string(), "{audit}");
 }
 
 #[cfg(unix)]

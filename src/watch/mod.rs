@@ -145,5 +145,5 @@ pub async fn watch_and_serve(
     });
 
     // Run MCP server on the tokio runtime
-    crate::mcp::serve_stdio().await
+    crate::mcp::serve_stdio(crate::mcp::ToolProfile::default()).await
 }

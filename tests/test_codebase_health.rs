@@ -1,11 +1,6 @@
-use std::borrow::Cow;
-use std::sync::Arc;
-
 use ariadne::db::Database;
 use ariadne::mcp::tools::AriadneService;
 use rmcp::model::*;
-use rmcp::service::{AtomicU32RequestIdProvider, Peer, RequestContext, RoleServer};
-use rmcp::ServerHandler;
 
 /// Helper: create an AriadneService backed by an in-memory DB.
 fn make_service() -> AriadneService {
@@ -13,31 +8,20 @@ fn make_service() -> AriadneService {
     AriadneService::new(db)
 }
 
-/// Helper: build a `RequestContext<RoleServer>` suitable for tests.
-fn test_context() -> RequestContext<RoleServer> {
-    let provider = Arc::new(AtomicU32RequestIdProvider::default());
-    let client_info = ClientInfo::default();
-    let (peer, _rx) = Peer::<RoleServer>::new(provider, client_info);
-    let ct = tokio_util::sync::CancellationToken::new();
-    let id = RequestId::Number(1);
-    RequestContext { ct, id, peer }
-}
-
-/// Helper: build a CallToolRequestParam.
+/// Helper: build a CallToolRequestParams.
 fn tool_request(
     name: &str,
     args: Option<serde_json::Map<String, serde_json::Value>>,
-) -> CallToolRequestParam {
-    CallToolRequestParam {
-        name: Cow::Owned(name.to_string()),
-        arguments: args,
-    }
+) -> CallToolRequestParams {
+    let mut request = CallToolRequestParams::new(name.to_string());
+    request.arguments = args;
+    request
 }
 
 /// Helper: extract text from first content block.
 fn extract_text(result: &CallToolResult) -> &str {
-    match &result.content[0].raw {
-        RawContent::Text(t) => &t.text,
+    match &result.content[0] {
+        ContentBlock::Text(t) => &t.text,
         _ => panic!("expected text content"),
     }
 }
@@ -46,8 +30,7 @@ fn extract_text(result: &CallToolResult) -> &str {
 #[tokio::test]
 async fn test_list_tools_includes_health() {
     let service = make_service();
-    let ctx = test_context();
-    let result = service.list_tools(None, ctx).await.unwrap();
+    let result = service.list_legacy();
     let names: Vec<&str> = result.tools.iter().map(|t| &*t.name).collect();
     assert!(
         names.contains(&"get_codebase_health"),
@@ -59,9 +42,8 @@ async fn test_list_tools_includes_health() {
 #[tokio::test]
 async fn test_health_empty_db() {
     let service = make_service();
-    let ctx = test_context();
     let req = tool_request("get_codebase_health", None);
-    let result = service.call_tool(req, ctx).await.unwrap();
+    let result = service.call_legacy(&req);
     assert!(
         !result.is_error.unwrap_or(false),
         "Should not error on empty DB"
@@ -83,9 +65,8 @@ async fn test_health_empty_db() {
 #[tokio::test]
 async fn test_health_grade_format() {
     let service = make_service();
-    let ctx = test_context();
     let req = tool_request("get_codebase_health", None);
-    let result = service.call_tool(req, ctx).await.unwrap();
+    let result = service.call_legacy(&req);
 
     let text = extract_text(&result);
     let json: serde_json::Value = serde_json::from_str(text).expect("valid JSON");
@@ -101,9 +82,8 @@ async fn test_health_grade_format() {
 #[tokio::test]
 async fn test_health_response_fields() {
     let service = make_service();
-    let ctx = test_context();
     let req = tool_request("get_codebase_health", None);
-    let result = service.call_tool(req, ctx).await.unwrap();
+    let result = service.call_legacy(&req);
 
     let text = extract_text(&result);
     let json: serde_json::Value = serde_json::from_str(text).expect("valid JSON");

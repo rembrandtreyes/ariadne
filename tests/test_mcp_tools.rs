@@ -1,11 +1,6 @@
-use std::borrow::Cow;
-use std::sync::Arc;
-
 use ariadne::db::Database;
 use ariadne::mcp::tools::AriadneService;
 use rmcp::model::*;
-use rmcp::service::{AtomicU32RequestIdProvider, Peer, RequestContext, RoleServer};
-use rmcp::ServerHandler;
 
 /// Helper: create an AriadneService backed by an in-memory DB.
 fn make_service() -> AriadneService {
@@ -13,25 +8,14 @@ fn make_service() -> AriadneService {
     AriadneService::new(db)
 }
 
-/// Helper: build a `RequestContext<RoleServer>` suitable for tests.
-fn test_context() -> RequestContext<RoleServer> {
-    let provider = Arc::new(AtomicU32RequestIdProvider::default());
-    let client_info = ClientInfo::default();
-    let (peer, _rx) = Peer::<RoleServer>::new(provider, client_info);
-    let ct = tokio_util::sync::CancellationToken::new();
-    let id = RequestId::Number(1);
-    RequestContext { ct, id, peer }
-}
-
-/// Helper: build a CallToolRequestParam.
+/// Helper: build a CallToolRequestParams.
 fn tool_request(
     name: &str,
     args: Option<serde_json::Map<String, serde_json::Value>>,
-) -> CallToolRequestParam {
-    CallToolRequestParam {
-        name: Cow::Owned(name.to_string()),
-        arguments: args,
-    }
+) -> CallToolRequestParams {
+    let mut request = CallToolRequestParams::new(name.to_string());
+    request.arguments = args;
+    request
 }
 
 #[test]
@@ -42,7 +26,7 @@ fn test_service_creation() {
 #[test]
 fn test_server_info() {
     let service = make_service();
-    let info = service.get_info();
+    let info = service.legacy_info();
     assert_eq!(info.server_info.name, "ariadne");
     assert!(!info.server_info.version.is_empty());
     assert!(info.instructions.is_some());
@@ -51,27 +35,19 @@ fn test_server_info() {
 #[tokio::test]
 async fn test_list_tools_returns_full_surface() {
     let service = make_service();
-    let ctx = test_context();
-    let result = service
-        .list_tools(None, ctx)
-        .await
-        .expect("list_tools should succeed");
+    let result = service.list_legacy();
     assert_eq!(result.tools.len(), 32, "Ariadne exposes 32 MCP tools");
 }
 
 #[tokio::test]
 async fn test_search_tool_dispatch() {
     let service = make_service();
-    let ctx = test_context();
 
     let mut args = serde_json::Map::new();
     args.insert("query".to_string(), serde_json::json!("nonexistent_xyz"));
 
     let req = tool_request("search_symbol", Some(args));
-    let result = service
-        .call_tool(req, ctx)
-        .await
-        .expect("call_tool should succeed");
+    let result = service.call_legacy(&req);
     // The search should return a success result (possibly empty list)
     assert!(
         result.is_error != Some(true),
@@ -86,21 +62,17 @@ async fn test_search_tool_dispatch() {
 #[tokio::test]
 async fn test_get_complexity_tool() {
     let service = make_service();
-    let ctx = test_context();
 
     let req = tool_request("get_complexity", None);
-    let result = service
-        .call_tool(req, ctx)
-        .await
-        .expect("call_tool should succeed");
+    let result = service.call_legacy(&req);
     assert!(
         result.is_error != Some(true),
         "get_complexity should not error"
     );
 
     // Parse the content as JSON and verify expected keys
-    let text = match &result.content[0].raw {
-        RawContent::Text(t) => &t.text,
+    let text = match &result.content[0] {
+        ContentBlock::Text(t) => &t.text,
         _ => panic!("expected text content"),
     };
     let parsed: serde_json::Value = serde_json::from_str(text).expect("should be valid JSON");
@@ -124,21 +96,17 @@ async fn test_get_complexity_tool() {
 #[tokio::test]
 async fn test_unknown_tool_error() {
     let service = make_service();
-    let ctx = test_context();
 
     let req = tool_request("nonexistent_tool", None);
-    let result = service
-        .call_tool(req, ctx)
-        .await
-        .expect("call_tool should succeed");
+    let result = service.call_legacy(&req);
     assert_eq!(
         result.is_error,
         Some(true),
         "unknown tool should return error"
     );
 
-    let text = match &result.content[0].raw {
-        RawContent::Text(t) => &t.text,
+    let text = match &result.content[0] {
+        ContentBlock::Text(t) => &t.text,
         _ => panic!("expected text content"),
     };
     assert!(
@@ -151,13 +119,9 @@ async fn test_unknown_tool_error() {
 #[tokio::test]
 async fn test_find_dead_code_empty_db() {
     let service = make_service();
-    let ctx = test_context();
 
     let req = tool_request("find_dead_code", None);
-    let result = service
-        .call_tool(req, ctx)
-        .await
-        .expect("call_tool should succeed");
+    let result = service.call_legacy(&req);
     assert!(
         result.is_error != Some(true),
         "find_dead_code should not error on empty DB"
@@ -167,7 +131,6 @@ async fn test_find_dead_code_empty_db() {
 #[tokio::test]
 async fn test_diff_impact_empty_db() {
     let service = make_service();
-    let ctx = test_context();
 
     let mut args = serde_json::Map::new();
     args.insert(
@@ -176,17 +139,14 @@ async fn test_diff_impact_empty_db() {
     );
 
     let req = tool_request("diff_impact", Some(args));
-    let result = service
-        .call_tool(req, ctx)
-        .await
-        .expect("call_tool should succeed");
+    let result = service.call_legacy(&req);
     assert!(
         result.is_error != Some(true),
         "diff_impact should not error on empty DB"
     );
 
-    let text = match &result.content[0].raw {
-        RawContent::Text(t) => &t.text,
+    let text = match &result.content[0] {
+        ContentBlock::Text(t) => &t.text,
         _ => panic!("expected text content"),
     };
     let parsed: serde_json::Value = serde_json::from_str(text).expect("should be valid JSON");
@@ -207,13 +167,9 @@ async fn test_diff_impact_empty_db() {
 #[tokio::test]
 async fn test_diff_impact_missing_param() {
     let service = make_service();
-    let ctx = test_context();
 
     let req = tool_request("diff_impact", None);
-    let result = service
-        .call_tool(req, ctx)
-        .await
-        .expect("call_tool should succeed");
+    let result = service.call_legacy(&req);
     assert_eq!(
         result.is_error,
         Some(true),
@@ -224,7 +180,6 @@ async fn test_diff_impact_missing_param() {
 #[tokio::test]
 async fn test_affected_tests_empty_db() {
     let service = make_service();
-    let ctx = test_context();
 
     let mut args = serde_json::Map::new();
     args.insert(
@@ -233,17 +188,14 @@ async fn test_affected_tests_empty_db() {
     );
 
     let req = tool_request("affected_tests", Some(args));
-    let result = service
-        .call_tool(req, ctx)
-        .await
-        .expect("call_tool should succeed");
+    let result = service.call_legacy(&req);
     assert!(
         result.is_error != Some(true),
         "affected_tests should not error on empty DB"
     );
 
-    let text = match &result.content[0].raw {
-        RawContent::Text(t) => &t.text,
+    let text = match &result.content[0] {
+        ContentBlock::Text(t) => &t.text,
         _ => panic!("expected text content"),
     };
     let parsed: serde_json::Value = serde_json::from_str(text).expect("should be valid JSON");
@@ -261,7 +213,6 @@ async fn test_affected_tests_empty_db() {
 #[tokio::test]
 async fn test_why_symbol_not_found() {
     let service = make_service();
-    let ctx = test_context();
 
     let mut args = serde_json::Map::new();
     args.insert(
@@ -270,10 +221,7 @@ async fn test_why_symbol_not_found() {
     );
 
     let req = tool_request("why_symbol", Some(args));
-    let result = service
-        .call_tool(req, ctx)
-        .await
-        .expect("call_tool should succeed");
+    let result = service.call_legacy(&req);
     assert_eq!(
         result.is_error,
         Some(true),
@@ -284,11 +232,7 @@ async fn test_why_symbol_not_found() {
 #[tokio::test]
 async fn test_tool_names_include_new_tools() {
     let service = make_service();
-    let ctx = test_context();
-    let result = service
-        .list_tools(None, ctx)
-        .await
-        .expect("list_tools should succeed");
+    let result = service.list_legacy();
 
     let names: Vec<String> = result.tools.iter().map(|t| t.name.to_string()).collect();
     assert!(
@@ -328,7 +272,6 @@ async fn test_tool_names_include_new_tools() {
 #[tokio::test]
 async fn test_get_heritage_symbol_not_found() {
     let service = make_service();
-    let ctx = test_context();
 
     let mut args = serde_json::Map::new();
     args.insert(
@@ -337,10 +280,7 @@ async fn test_get_heritage_symbol_not_found() {
     );
 
     let req = tool_request("get_heritage", Some(args));
-    let result = service
-        .call_tool(req, ctx)
-        .await
-        .expect("call_tool should succeed");
+    let result = service.call_legacy(&req);
     assert_eq!(
         result.is_error,
         Some(true),
@@ -351,7 +291,6 @@ async fn test_get_heritage_symbol_not_found() {
 #[tokio::test]
 async fn test_get_execution_flows_symbol_not_found() {
     let service = make_service();
-    let ctx = test_context();
 
     let mut args = serde_json::Map::new();
     args.insert(
@@ -360,10 +299,7 @@ async fn test_get_execution_flows_symbol_not_found() {
     );
 
     let req = tool_request("get_execution_flows", Some(args));
-    let result = service
-        .call_tool(req, ctx)
-        .await
-        .expect("call_tool should succeed");
+    let result = service.call_legacy(&req);
     assert_eq!(
         result.is_error,
         Some(true),
@@ -374,20 +310,16 @@ async fn test_get_execution_flows_symbol_not_found() {
 #[tokio::test]
 async fn test_get_coupling_empty_db() {
     let service = make_service();
-    let ctx = test_context();
 
     let req = tool_request("get_coupling", None);
-    let result = service
-        .call_tool(req, ctx)
-        .await
-        .expect("call_tool should succeed");
+    let result = service.call_legacy(&req);
     assert!(
         result.is_error != Some(true),
         "get_coupling should not error on empty DB"
     );
 
-    let text = match &result.content[0].raw {
-        RawContent::Text(t) => &t.text,
+    let text = match &result.content[0] {
+        ContentBlock::Text(t) => &t.text,
         _ => panic!("expected text content"),
     };
     let parsed: serde_json::Value = serde_json::from_str(text).expect("should be valid JSON");
@@ -405,20 +337,16 @@ async fn test_get_coupling_empty_db() {
 #[tokio::test]
 async fn test_get_communities_empty_db() {
     let service = make_service();
-    let ctx = test_context();
 
     let req = tool_request("get_communities", None);
-    let result = service
-        .call_tool(req, ctx)
-        .await
-        .expect("call_tool should succeed");
+    let result = service.call_legacy(&req);
     assert!(
         result.is_error != Some(true),
         "get_communities should not error on empty DB"
     );
 
-    let text = match &result.content[0].raw {
-        RawContent::Text(t) => &t.text,
+    let text = match &result.content[0] {
+        ContentBlock::Text(t) => &t.text,
         _ => panic!("expected text content"),
     };
     let parsed: serde_json::Value = serde_json::from_str(text).expect("should be valid JSON");
@@ -436,20 +364,16 @@ async fn test_get_communities_empty_db() {
 #[tokio::test]
 async fn test_get_api_endpoints_empty_db() {
     let service = make_service();
-    let ctx = test_context();
 
     let req = tool_request("get_api_endpoints", None);
-    let result = service
-        .call_tool(req, ctx)
-        .await
-        .expect("call_tool should succeed");
+    let result = service.call_legacy(&req);
     assert!(
         result.is_error != Some(true),
         "get_api_endpoints should not error on empty DB"
     );
 
-    let text = match &result.content[0].raw {
-        RawContent::Text(t) => &t.text,
+    let text = match &result.content[0] {
+        ContentBlock::Text(t) => &t.text,
         _ => panic!("expected text content"),
     };
     let parsed: serde_json::Value = serde_json::from_str(text).expect("should be valid JSON");
@@ -482,14 +406,10 @@ async fn test_get_file_summary_includes_parse_error_count() {
     write::set_file_parse_error_count(&db, file_id, 3).unwrap();
 
     let service = AriadneService::new(db);
-    let ctx = test_context();
     let mut args = serde_json::Map::new();
     args.insert("file_path".to_string(), serde_json::json!("src/app.tsx"));
     let req = tool_request("get_file_summary", Some(args));
-    let result = service
-        .call_tool(req, ctx)
-        .await
-        .expect("call_tool should succeed");
+    let result = service.call_legacy(&req);
     assert!(
         result.is_error != Some(true),
         "get_file_summary should not error"
@@ -548,14 +468,10 @@ fn service_with_symbol(dirty: bool) -> AriadneService {
 
 /// Helper: call a tool with a `symbol` arg and return the response text.
 async fn call_symbol_tool(service: &AriadneService, tool: &str, symbol: &str) -> String {
-    let ctx = test_context();
     let mut args = serde_json::Map::new();
     args.insert("symbol".to_string(), serde_json::json!(symbol));
     let req = tool_request(tool, Some(args));
-    let result = service
-        .call_tool(req, ctx)
-        .await
-        .expect("call_tool should succeed");
+    let result = service.call_legacy(&req);
     serde_json::to_string(&result.content).expect("serializable content")
 }
 
@@ -652,11 +568,10 @@ fn service_with_broken_table(drop_sql: &str) -> AriadneService {
 #[tokio::test]
 async fn test_get_context_propagates_db_errors() {
     let service = service_with_broken_table("DROP TABLE coupling");
-    let ctx = test_context();
     let mut args = serde_json::Map::new();
     args.insert("symbol".to_string(), serde_json::json!("target_fn"));
     let req = tool_request("get_context", Some(args));
-    let result = service.call_tool(req, ctx).await.expect("call_tool");
+    let result = service.call_legacy(&req);
     assert_eq!(
         result.is_error,
         Some(true),
@@ -667,11 +582,10 @@ async fn test_get_context_propagates_db_errors() {
 #[tokio::test]
 async fn test_why_symbol_propagates_db_errors() {
     let service = service_with_broken_table("DROP TABLE coupling");
-    let ctx = test_context();
     let mut args = serde_json::Map::new();
     args.insert("symbol".to_string(), serde_json::json!("target_fn"));
     let req = tool_request("why_symbol", Some(args));
-    let result = service.call_tool(req, ctx).await.expect("call_tool");
+    let result = service.call_legacy(&req);
     assert_eq!(
         result.is_error,
         Some(true),
@@ -682,11 +596,10 @@ async fn test_why_symbol_propagates_db_errors() {
 #[tokio::test]
 async fn test_get_file_summary_propagates_db_errors() {
     let service = service_with_broken_table("DROP TABLE imports");
-    let ctx = test_context();
     let mut args = serde_json::Map::new();
     args.insert("file_path".to_string(), serde_json::json!("src/a.rs"));
     let req = tool_request("get_file_summary", Some(args));
-    let result = service.call_tool(req, ctx).await.expect("call_tool");
+    let result = service.call_legacy(&req);
     assert_eq!(
         result.is_error,
         Some(true),

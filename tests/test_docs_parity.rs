@@ -630,12 +630,10 @@ fn test_pipeline_phase_count_matches_docs() {
 
 #[test]
 fn test_mcp_server_instructions_match_tool_count() {
-    use rmcp::ServerHandler;
-
     let db = ariadne::db::Database::open_in_memory().expect("in-memory db");
     let service = ariadne::mcp::tools::AriadneService::new(db);
     let instructions = service
-        .get_info()
+        .legacy_info()
         .instructions
         .expect("server should ship instructions");
 

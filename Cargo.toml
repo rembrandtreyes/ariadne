@@ -14,9 +14,10 @@ path = "src/main.rs"
 
 [dependencies]
 # MCP server
-# SECURITY: transport-sse-server intentionally excluded — SSE/HTTP transport would expose
-# all MCP tools over the network without authentication. Only stdio transport is safe.
-rmcp = { version = "0.1", features = ["server", "transport-io"] }
+# SECURITY: the HTTP transports (`transport-streamable-http-*`) are intentionally
+# excluded — they would expose all MCP tools over the network without
+# authentication. Only stdio transport is safe.
+rmcp = { version = "3.12", default-features = false, features = ["server", "transport-io"] }
 tokio = { version = "1", features = ["full"] }
 
 # Parsing

@@ -230,23 +230,11 @@ fn test_file_risk_data_no_git_history() {
 
 #[test]
 fn test_compute_file_risk_mcp_tool() {
-    use std::borrow::Cow;
-    use std::sync::Arc;
-
     use ariadne::mcp::tools::AriadneService;
     use rmcp::model::*;
-    use rmcp::service::{AtomicU32RequestIdProvider, Peer, RequestContext, RoleServer};
-    use rmcp::ServerHandler;
 
     let (db, _file_a, _file_b, _svc) = setup_risk_db();
     let service = AriadneService::new(db);
-
-    let provider = Arc::new(AtomicU32RequestIdProvider::default());
-    let client_info = ClientInfo::default();
-    let (peer, _rx) = Peer::<RoleServer>::new(provider, client_info);
-    let ct = tokio_util::sync::CancellationToken::new();
-    let id = RequestId::Number(1);
-    let ctx = RequestContext { ct, id, peer };
 
     let mut args = serde_json::Map::new();
     args.insert(
@@ -254,23 +242,17 @@ fn test_compute_file_risk_mcp_tool() {
         serde_json::json!("src/auth.rs,src/utils.rs"),
     );
 
-    let req = CallToolRequestParam {
-        name: Cow::Owned("compute_file_risk".to_string()),
-        arguments: Some(args),
-    };
-
-    let rt = tokio::runtime::Runtime::new().unwrap();
-    let result = rt
-        .block_on(service.call_tool(req, ctx))
-        .expect("should succeed");
+    let mut req = CallToolRequestParams::new("compute_file_risk");
+    req.arguments = Some(args);
+    let result = service.call_legacy(&req);
 
     assert!(
         result.is_error != Some(true),
         "compute_file_risk should not error"
     );
 
-    let text = match &result.content[0].raw {
-        RawContent::Text(t) => &t.text,
+    let text = match &result.content[0] {
+        ContentBlock::Text(t) => &t.text,
         _ => panic!("expected text content"),
     };
     let parsed: serde_json::Value = serde_json::from_str(text).expect("should be valid JSON");
@@ -339,33 +321,15 @@ fn test_compute_file_risk_mcp_tool() {
 
 #[test]
 fn test_compute_file_risk_missing_param() {
-    use std::borrow::Cow;
-    use std::sync::Arc;
-
     use ariadne::mcp::tools::AriadneService;
     use rmcp::model::*;
-    use rmcp::service::{AtomicU32RequestIdProvider, Peer, RequestContext, RoleServer};
-    use rmcp::ServerHandler;
 
     let db = Database::open_in_memory().expect("in-memory db");
     let service = AriadneService::new(db);
 
-    let provider = Arc::new(AtomicU32RequestIdProvider::default());
-    let client_info = ClientInfo::default();
-    let (peer, _rx) = Peer::<RoleServer>::new(provider, client_info);
-    let ct = tokio_util::sync::CancellationToken::new();
-    let id = RequestId::Number(1);
-    let ctx = RequestContext { ct, id, peer };
-
-    let req = CallToolRequestParam {
-        name: Cow::Owned("compute_file_risk".to_string()),
-        arguments: None,
-    };
-
-    let rt = tokio::runtime::Runtime::new().unwrap();
-    let result = rt
-        .block_on(service.call_tool(req, ctx))
-        .expect("should succeed");
+    let mut req = CallToolRequestParams::new("compute_file_risk");
+    req.arguments = None;
+    let result = service.call_legacy(&req);
 
     assert_eq!(
         result.is_error,
@@ -376,23 +340,11 @@ fn test_compute_file_risk_missing_param() {
 
 #[test]
 fn test_compute_file_risk_unknown_file() {
-    use std::borrow::Cow;
-    use std::sync::Arc;
-
     use ariadne::mcp::tools::AriadneService;
     use rmcp::model::*;
-    use rmcp::service::{AtomicU32RequestIdProvider, Peer, RequestContext, RoleServer};
-    use rmcp::ServerHandler;
 
     let db = Database::open_in_memory().expect("in-memory db");
     let service = AriadneService::new(db);
-
-    let provider = Arc::new(AtomicU32RequestIdProvider::default());
-    let client_info = ClientInfo::default();
-    let (peer, _rx) = Peer::<RoleServer>::new(provider, client_info);
-    let ct = tokio_util::sync::CancellationToken::new();
-    let id = RequestId::Number(1);
-    let ctx = RequestContext { ct, id, peer };
 
     let mut args = serde_json::Map::new();
     args.insert(
@@ -400,15 +352,9 @@ fn test_compute_file_risk_unknown_file() {
         serde_json::json!("src/nonexistent.rs"),
     );
 
-    let req = CallToolRequestParam {
-        name: Cow::Owned("compute_file_risk".to_string()),
-        arguments: Some(args),
-    };
-
-    let rt = tokio::runtime::Runtime::new().unwrap();
-    let result = rt
-        .block_on(service.call_tool(req, ctx))
-        .expect("should succeed");
+    let mut req = CallToolRequestParams::new("compute_file_risk");
+    req.arguments = Some(args);
+    let result = service.call_legacy(&req);
 
     // Unknown file should still succeed but with zero confidence
     assert!(
@@ -416,8 +362,8 @@ fn test_compute_file_risk_unknown_file() {
         "unknown file should not error, should return low confidence"
     );
 
-    let text = match &result.content[0].raw {
-        RawContent::Text(t) => &t.text,
+    let text = match &result.content[0] {
+        ContentBlock::Text(t) => &t.text,
         _ => panic!("expected text content"),
     };
     let parsed: serde_json::Value = serde_json::from_str(text).expect("should be valid JSON");

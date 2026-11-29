@@ -1,12 +1,9 @@
-use std::borrow::Cow;
 use std::sync::Arc;
 
 use ariadne::commands::resolve_symbol;
 use ariadne::db::{query, Database};
 use ariadne::mcp::tools::AriadneService;
 use rmcp::model::*;
-use rmcp::service::{AtomicU32RequestIdProvider, Peer, RequestContext, RoleServer};
-use rmcp::ServerHandler;
 
 /// Two files each defining a `process` function (bare-name collision), plus a
 /// unique `alpha` symbol as the control. `billing.process` gets the lower
@@ -58,23 +55,14 @@ fn populate_collision_fixture(db: &Database) {
     .unwrap();
 }
 
-/// Helper: build a `RequestContext<RoleServer>` suitable for tests.
-fn test_context() -> RequestContext<RoleServer> {
-    let provider = Arc::new(AtomicU32RequestIdProvider::default());
-    let client_info = ClientInfo::default();
-    let (peer, _rx) = Peer::<RoleServer>::new(provider, client_info);
-    let ct = tokio_util::sync::CancellationToken::new();
-    let id = RequestId::Number(1);
-    RequestContext { ct, id, peer }
-}
-
-/// Helper: build a CallToolRequestParam with a single `symbol` argument.
-fn symbol_request(tool: &str, symbol: &str) -> CallToolRequestParam {
+/// Helper: build a CallToolRequestParams with a single `symbol` argument.
+fn symbol_request(tool: &str, symbol: &str) -> CallToolRequestParams {
     let mut args = serde_json::Map::new();
     args.insert("symbol".to_string(), serde_json::json!(symbol));
-    CallToolRequestParam {
-        name: Cow::Owned(tool.to_string()),
-        arguments: Some(args),
+    {
+        let mut request = CallToolRequestParams::new(tool.to_string());
+        request.arguments = Some(args);
+        request
     }
 }
 
@@ -140,20 +128,16 @@ fn module_colon_suffix_resolves_against_qualified_name() {
 #[tokio::test]
 async fn mcp_ambiguous_symbol_returns_structured_candidates() {
     let service = AriadneService::new(setup_collision_db());
-    let ctx = test_context();
 
-    let result = service
-        .call_tool(symbol_request("why_symbol", "process"), ctx)
-        .await
-        .expect("call_tool should succeed");
+    let result = service.call_legacy(&symbol_request("why_symbol", "process"));
 
     assert_eq!(
         result.is_error,
         Some(true),
         "ambiguous symbol must not silently resolve to one candidate"
     );
-    let text = match &result.content[0].raw {
-        RawContent::Text(t) => &t.text,
+    let text = match &result.content[0] {
+        ContentBlock::Text(t) => &t.text,
         _ => panic!("expected text content"),
     };
     let parsed: serde_json::Value =
@@ -230,19 +214,15 @@ fn not_found_semantics_preserved() {
 #[tokio::test]
 async fn mcp_propose_edit_plan_soft_reply_on_ambiguity() {
     let service = AriadneService::new(setup_collision_db());
-    let ctx = test_context();
 
-    let result = service
-        .call_tool(symbol_request("propose_edit_plan", "process"), ctx)
-        .await
-        .expect("call_tool should succeed");
+    let result = service.call_legacy(&symbol_request("propose_edit_plan", "process"));
 
     assert!(
         result.is_error != Some(true),
         "propose_edit_plan must soft-reply on ambiguity, not error"
     );
-    let text = match &result.content[0].raw {
-        RawContent::Text(t) => &t.text,
+    let text = match &result.content[0] {
+        ContentBlock::Text(t) => &t.text,
         _ => panic!("expected text content"),
     };
     let parsed: serde_json::Value = serde_json::from_str(text).expect("must be structured JSON");

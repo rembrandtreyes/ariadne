@@ -506,6 +506,9 @@ impl Walker {
         if is_test {
             decorators.push("test".to_string());
         }
+        if is_test_fn_attribute(attrs) {
+            decorators.push("test_fn".to_string());
+        }
         if owner.as_ref().is_some_and(|o| o.is_trait_impl) {
             decorators.push("trait_impl".to_string());
         }
@@ -1741,6 +1744,23 @@ fn is_test_attribute(attrs: &[String]) -> bool {
             || trimmed.starts_with("#[cfg(test,")
             || trimmed.ends_with("::test]")
             || trimmed.contains("::test(")
+    })
+}
+
+/// An attribute that makes the test runner invoke the function: `#[test]`,
+/// a `…::test` macro (`#[tokio::test]`, `#[crate::test]`), `#[rstest]` or
+/// `#[test_case(…)]`. `#[cfg(test)]` only gates compilation.
+fn is_test_fn_attribute(attrs: &[String]) -> bool {
+    attrs.iter().any(|a| {
+        let inner = a.trim().trim_start_matches("#[").trim_start();
+        let path = inner
+            .split(|c: char| c == '(' || c == ']' || c.is_whitespace())
+            .next()
+            .unwrap_or("");
+        matches!(
+            path.rsplit("::").next(),
+            Some("test" | "rstest" | "test_case")
+        )
     })
 }
 

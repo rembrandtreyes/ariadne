@@ -7,14 +7,9 @@
 //! detection, the tool falls back to BFS-depth-grouped ordering and
 //! flags `cycle_detected: true`.
 
-use std::borrow::Cow;
-use std::sync::Arc;
-
 use ariadne::db::{write, Database};
 use ariadne::mcp::tools::AriadneService;
 use rmcp::model::*;
-use rmcp::service::{AtomicU32RequestIdProvider, Peer, RequestContext, RoleServer};
-use rmcp::ServerHandler;
 use rusqlite::params;
 
 // ---------------------------------------------------------------------------
@@ -75,31 +70,19 @@ fn setup_db(symbols: &[(&str, bool)], edges: &[(usize, usize)]) -> (Database, Ve
     (db, sym_ids)
 }
 
-fn test_context() -> RequestContext<RoleServer> {
-    let provider = Arc::new(AtomicU32RequestIdProvider::default());
-    let client_info = ClientInfo::default();
-    let (peer, _rx) = Peer::<RoleServer>::new(provider, client_info);
-    let ct = tokio_util::sync::CancellationToken::new();
-    let id = RequestId::Number(1);
-    RequestContext { ct, id, peer }
-}
-
-fn tool_request(name: &str, symbol: &str) -> CallToolRequestParam {
+fn tool_request(name: &str, symbol: &str) -> CallToolRequestParams {
     let mut args = serde_json::Map::new();
     args.insert("symbol".to_string(), serde_json::json!(symbol));
-    CallToolRequestParam {
-        name: Cow::Owned(name.to_string()),
-        arguments: Some(args),
+    {
+        let mut request = CallToolRequestParams::new(name.to_string());
+        request.arguments = Some(args);
+        request
     }
 }
 
 async fn call_propose_edit_plan(service: &AriadneService, symbol: &str) -> serde_json::Value {
-    let ctx = test_context();
     let req = tool_request("propose_edit_plan", symbol);
-    let result = service
-        .call_tool(req, ctx)
-        .await
-        .expect("call_tool should succeed");
+    let result = service.call_legacy(&req);
     assert!(
         result.is_error != Some(true),
         "propose_edit_plan should not raise tool error (use structured summary instead)"

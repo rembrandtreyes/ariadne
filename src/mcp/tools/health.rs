@@ -214,6 +214,6 @@ impl AriadneService {
         });
 
         let json = serde_json::to_string_pretty(&result).unwrap_or_else(|_| "{}".into());
-        CallToolResult::success(vec![Content::text(json)])
+        CallToolResult::success(vec![ContentBlock::text(json)])
     }
 }

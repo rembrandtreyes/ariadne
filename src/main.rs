@@ -91,6 +91,11 @@ enum Commands {
         /// always speaks stdio.
         #[arg(long)]
         http: Option<String>,
+
+        /// Tool set to expose: `default` (four intent-level tools) or
+        /// `legacy` (the 32 single-purpose tools of earlier releases).
+        #[arg(long, default_value = "default")]
+        tools: ariadne::mcp::ToolProfile,
     },
 
     /// Detect module communities in the dependency graph
@@ -211,14 +216,14 @@ async fn main() -> anyhow::Result<()> {
         } => commands::graph::cmd_call_chain(&symbol, cross_service, json),
         Commands::DeadCode { json } => commands::analysis::cmd_dead_code(json),
         Commands::Stats { json } => commands::analysis::cmd_stats(json),
-        Commands::Serve { http } => {
+        Commands::Serve { http, tools } => {
             if http.is_some() {
                 eprintln!(
                     "Warning: --http is not supported (no authentication layer). \
                      Using stdio transport only."
                 );
             }
-            ariadne::mcp::serve_stdio().await
+            ariadne::mcp::serve_stdio(tools).await
         }
         Commands::Communities { json } => commands::analysis::cmd_communities(json),
         Commands::Boundaries { json } => commands::analysis::cmd_boundaries(json),

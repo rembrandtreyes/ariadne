@@ -1,0 +1,456 @@
+//! The default MCP surface: four intent-level tools.
+//!
+//! Each test indexes a small repository and calls a tool the way a client
+//! would, through the server's own dispatch.
+
+use std::fs;
+
+use ariadne::config::RepoConfig;
+use ariadne::db::Database;
+use ariadne::mcp::tools::AriadneService;
+use ariadne::mcp::{AriadneServer, ToolProfile};
+use ariadne::pipeline::run_full_pipeline;
+use rmcp::model::{CallToolRequestParams, ContentBlock};
+use serde_json::{json, Value};
+
+/// A server over an index of `files`. The directory must outlive the
+/// server: `explore` reads source from it.
+fn server(files: &[(&str, &str)], profile: ToolProfile) -> (AriadneServer, tempfile::TempDir) {
+    let dir = tempfile::tempdir().expect("temp dir");
+    for (path, content) in files {
+        let full = dir.path().join(path);
+        fs::create_dir_all(full.parent().unwrap()).unwrap();
+        fs::write(full, content).unwrap();
+    }
+    let db = Database::open_in_memory().expect("in-memory db");
+    run_full_pipeline(&db, dir.path(), &RepoConfig::default()).expect("pipeline");
+    let service = AriadneService::with_root(db, dir.path());
+    (AriadneServer::new(service, profile), dir)
+}
+
+fn run(
+    server: &AriadneServer,
+    tool: &str,
+    arguments: Value,
+) -> (rmcp::model::CallToolResult, Value) {
+    let mut request = CallToolRequestParams::new(tool.to_string());
+    request.arguments = arguments.as_object().cloned();
+    let result = server.call(&request);
+    let text = match result.content.first() {
+        Some(ContentBlock::Text(text)) => text.text.clone(),
+        other => panic!("expected text content, got {other:?}"),
+    };
+    let value = serde_json::from_str(&text).unwrap_or(Value::String(text));
+    (result, value)
+}
+
+/// Call a tool; return whether it failed and what it said.
+fn call(server: &AriadneServer, tool: &str, arguments: Value) -> (bool, Value) {
+    let (result, value) = run(server, tool, arguments);
+    (result.is_error == Some(true), value)
+}
+
+/// Call a default tool that must succeed. Its structured content is the
+/// same JSON its text carries.
+fn ok(server: &AriadneServer, tool: &str, arguments: Value) -> Value {
+    let (result, value) = run(server, tool, arguments);
+    assert!(result.is_error != Some(true), "`{tool}` failed: {value}");
+    assert_eq!(
+        result.structured_content.as_ref(),
+        Some(&value),
+        "structured content must be the JSON the text carries"
+    );
+    value
+}
+
+/// `file::name` of every entry of a list, sorted.
+fn names(list: &Value) -> Vec<String> {
+    let mut out: Vec<String> = list
+        .as_array()
+        .unwrap_or_else(|| panic!("expected a list, got {list}"))
+        .iter()
+        .map(|e| {
+            format!(
+                "{}::{}",
+                e["file"].as_str().unwrap(),
+                e["name"].as_str().unwrap()
+            )
+        })
+        .collect();
+    out.sort();
+    out
+}
+
+const TWO_TYPES: &[(&str, &str)] = &[
+    (
+        "src/lib.rs",
+        "pub mod a;\npub mod b;\n\
+         pub fn start() {\n    middle();\n}\n\
+         pub fn middle() {\n    a::make().go();\n}\n\
+         pub fn other() {\n    b::make().go();\n}\n\
+         pub fn lonely() {}\n\
+         #[cfg(test)]\nmod tests {\n\
+         \x20   fn setup() {\n        super::middle();\n    }\n\
+         \x20   #[test]\n    fn direct() {\n        super::a::make().go();\n    }\n\
+         \x20   #[test]\n    fn through_middle() {\n        super::middle();\n    }\n\
+         \x20   #[test]\n    fn through_setup() {\n        setup();\n    }\n\
+         }\n",
+    ),
+    (
+        "src/a.rs",
+        "pub struct A;\nimpl A {\n    pub fn go(&self) {}\n}\npub fn make() -> A {\n    A\n}\n",
+    ),
+    (
+        "src/b.rs",
+        "pub struct B;\nimpl B {\n    pub fn go(&self) {}\n}\npub fn make() -> B {\n    B\n}\n",
+    ),
+];
+
+// ---------------------------------------------------------------------------
+// The surface itself
+// ---------------------------------------------------------------------------
+
+#[test]
+fn default_surface_is_at_most_five_tools_in_four_kilobytes() {
+    let (server, _dir) = server(TWO_TYPES, ToolProfile::Default);
+    let tools = server.tools();
+    let listed: Vec<&str> = tools.iter().map(|t| t.name.as_ref()).collect();
+    assert_eq!(listed, ["impact", "trace", "explore", "audit"]);
+    assert!(tools.len() <= 5);
+
+    let wire = serde_json::to_string(&tools).unwrap();
+    assert!(
+        wire.len() <= 4096,
+        "tool definitions are {} bytes on the wire; the budget is 4096",
+        wire.len()
+    );
+    for tool in &tools {
+        let annotations = tool.annotations.as_ref().expect("annotations");
+        assert_eq!(
+            annotations.read_only_hint,
+            Some(true),
+            "{} is read-only",
+            tool.name
+        );
+        assert!(
+            tool.output_schema.is_some(),
+            "{} declares its output",
+            tool.name
+        );
+        assert!(
+            tool.input_schema.contains_key("required"),
+            "{} says which argument is required",
+            tool.name
+        );
+    }
+    let info = server.info();
+    let instructions = info.instructions.expect("instructions");
+    for tool in &listed {
+        assert!(
+            instructions.contains(&format!("`{tool}`")),
+            "instructions name `{tool}`"
+        );
+    }
+}
+
+#[test]
+fn legacy_profile_keeps_the_thirty_two_tools_and_the_default_does_not_serve_them() {
+    let (legacy, _dir) = server(TWO_TYPES, ToolProfile::Legacy);
+    assert_eq!(legacy.tools().len(), 32);
+    let (failed, _) = call(&legacy, "get_dependents", json!({"symbol": "middle"}));
+    assert!(!failed, "a legacy tool answers under the legacy profile");
+
+    let (default, _dir) = server(TWO_TYPES, ToolProfile::Default);
+    let (failed, message) = call(&default, "get_dependents", json!({"symbol": "middle"}));
+    assert!(failed);
+    assert!(
+        message.as_str().unwrap().contains("--tools legacy"),
+        "the error says where the old tools went: {message}"
+    );
+}
+
+// ---------------------------------------------------------------------------
+// impact
+// ---------------------------------------------------------------------------
+
+#[test]
+fn impact_keeps_same_named_methods_apart() {
+    let (server, _dir) = server(TWO_TYPES, ToolProfile::Default);
+
+    // `go` is defined on A and on B: say so, do not pick.
+    let reply = ok(&server, "impact", json!({"symbol": "go"}));
+    assert_eq!(reply["ambiguous"], "go");
+    assert_eq!(
+        names(&reply["candidates"]),
+        ["src/a.rs::go", "src/b.rs::go"]
+    );
+    assert!(reply.get("callers").is_none());
+
+    // With the file, only the callers of that definition.
+    let reply = ok(
+        &server,
+        "impact",
+        json!({"symbol": "go", "file": "src/a.rs"}),
+    );
+    assert_eq!(reply["target"]["file"], "src/a.rs");
+    assert_eq!(
+        names(&reply["callers"]),
+        ["src/lib.rs::direct", "src/lib.rs::middle"]
+    );
+    let reply = ok(
+        &server,
+        "impact",
+        json!({"symbol": "go", "file": "src/b.rs"}),
+    );
+    assert_eq!(names(&reply["callers"]), ["src/lib.rs::other"]);
+
+    // A qualifier does the same.
+    let reply = ok(&server, "impact", json!({"symbol": "B::go"}));
+    assert_eq!(names(&reply["callers"]), ["src/lib.rs::other"]);
+}
+
+#[test]
+fn impact_depth_adds_callers_of_callers_and_names_the_tests() {
+    let (server, _dir) = server(TWO_TYPES, ToolProfile::Default);
+    let target = json!({"symbol": "go", "file": "src/a.rs"});
+    let with = |depth: u32| {
+        let mut args = target.clone();
+        args["depth"] = json!(depth);
+        ok(&server, "impact", args)
+    };
+
+    let one = with(1);
+    assert_eq!(
+        names(&one["callers"]),
+        ["src/lib.rs::direct", "src/lib.rs::middle"]
+    );
+    assert_eq!(names(&one["tests"]), ["src/lib.rs::direct"]);
+    for caller in one["callers"].as_array().unwrap() {
+        assert_eq!(caller["distance"], 1);
+        assert_eq!(caller["evidence"], "receiver_type", "{caller}");
+        assert!(caller["call_line"].as_u64().is_some());
+    }
+
+    let two = with(2);
+    assert_eq!(
+        names(&two["callers"]),
+        [
+            "src/lib.rs::direct",
+            "src/lib.rs::middle",
+            "src/lib.rs::setup",
+            "src/lib.rs::start",
+            "src/lib.rs::through_middle",
+        ]
+    );
+    // `setup` is test code but not a test; `through_setup` is three calls away.
+    assert_eq!(
+        names(&two["tests"]),
+        ["src/lib.rs::direct", "src/lib.rs::through_middle"]
+    );
+    let start = two["callers"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|c| c["name"] == "start")
+        .unwrap();
+    assert_eq!(start["distance"], 2);
+    assert_eq!(start["via"], "middle");
+    assert_eq!(two["counts"]["callers"], 5);
+    assert_eq!(two["counts"]["tests"], 2);
+
+    let all = with(0);
+    assert_eq!(all["depth"], "unlimited");
+    assert_eq!(
+        names(&all["tests"]),
+        [
+            "src/lib.rs::direct",
+            "src/lib.rs::through_middle",
+            "src/lib.rs::through_setup"
+        ]
+    );
+    assert_eq!(all["counts"]["callers"], 6);
+}
+
+#[test]
+fn impact_lists_calls_it_could_not_link_apart_from_callers() {
+    let (server, _dir) = server(
+        &[(
+            "app.py",
+            "class Engine:\n\
+             \x20   def ignite(self):\n        pass\n\n\
+             def typed(engine: Engine):\n    engine.ignite()\n\n\
+             def untyped(thing):\n    thing.ignite()\n",
+        )],
+        ToolProfile::Default,
+    );
+    let reply = ok(&server, "impact", json!({"symbol": "ignite"}));
+    assert_eq!(names(&reply["callers"]), ["app.py::typed"]);
+    assert_eq!(names(&reply["possible_callers"]), ["app.py::untyped"]);
+    assert_eq!(reply["counts"]["possible_callers"], 1);
+    let note = reply["possible_callers_note"].as_str().unwrap();
+    assert!(note.contains("defined once"), "{note}");
+}
+
+#[test]
+fn impact_says_when_nothing_has_the_name() {
+    let (server, _dir) = server(TWO_TYPES, ToolProfile::Default);
+    let reply = ok(&server, "impact", json!({"symbol": "no_such_function"}));
+    assert_eq!(reply["not_found"], "no_such_function");
+    let (failed, _) = call(&server, "impact", json!({}));
+    assert!(failed, "a missing `symbol` is an error");
+}
+
+// ---------------------------------------------------------------------------
+// trace
+// ---------------------------------------------------------------------------
+
+#[test]
+fn trace_gives_the_chain_of_calls_or_says_there_is_none() {
+    let (server, _dir) = server(TWO_TYPES, ToolProfile::Default);
+    let reply = ok(
+        &server,
+        "trace",
+        json!({"from": "start", "to": "go", "to_file": "src/a.rs"}),
+    );
+    let path: Vec<&str> = reply["path"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|step| step["name"].as_str().unwrap())
+        .collect();
+    assert_eq!(path, ["start", "middle", "go"]);
+    assert_eq!(reply["calls"], 2);
+
+    let reply = ok(
+        &server,
+        "trace",
+        json!({"from": "lonely", "to": "go", "to_file": "src/a.rs"}),
+    );
+    assert!(reply["path"].is_null());
+    assert!(reply["note"].as_str().unwrap().contains("No chain"));
+
+    // An ambiguous end is reported, not guessed.
+    let reply = ok(&server, "trace", json!({"from": "start", "to": "go"}));
+    assert_eq!(reply["ambiguous"], "go");
+    assert!(reply["next"].as_str().unwrap().contains("to_file"));
+}
+
+#[test]
+fn trace_without_a_destination_lists_what_a_function_calls() {
+    let (server, _dir) = server(TWO_TYPES, ToolProfile::Default);
+    let reply = ok(&server, "trace", json!({"from": "start", "depth": 3}));
+    assert_eq!(
+        names(&reply["calls"]),
+        ["src/a.rs::go", "src/a.rs::make", "src/lib.rs::middle"]
+    );
+    let middle = &reply["calls"].as_array().unwrap()[0];
+    assert_eq!(middle["name"], "middle");
+    assert_eq!(middle["distance"], 1);
+}
+
+// ---------------------------------------------------------------------------
+// explore
+// ---------------------------------------------------------------------------
+
+#[test]
+fn explore_returns_a_definition_with_its_source_and_neighbours() {
+    let (server, _dir) = server(TWO_TYPES, ToolProfile::Default);
+    let reply = ok(&server, "explore", json!({"query": "middle"}));
+    assert_eq!(reply["definition"]["file"], "src/lib.rs");
+    assert_eq!(reply["definition"]["kind"], "function");
+    assert_eq!(reply["source"], "pub fn middle() {\n    a::make().go();\n}");
+    assert_eq!(
+        names(&reply["callers"]),
+        [
+            "src/lib.rs::setup",
+            "src/lib.rs::start",
+            "src/lib.rs::through_middle"
+        ]
+    );
+    assert_eq!(names(&reply["calls"]), ["src/a.rs::go", "src/a.rs::make"]);
+    assert_eq!(reply["counts"]["callers"], 3);
+}
+
+#[test]
+fn explore_lists_candidates_files_and_name_matches() {
+    let (server, _dir) = server(TWO_TYPES, ToolProfile::Default);
+
+    let reply = ok(&server, "explore", json!({"query": "make"}));
+    assert_eq!(reply["ambiguous"], "make");
+    assert_eq!(
+        names(&reply["candidates"]),
+        ["src/a.rs::make", "src/b.rs::make"]
+    );
+    let reply = ok(
+        &server,
+        "explore",
+        json!({"query": "make", "file": "src/b.rs"}),
+    );
+    assert_eq!(reply["definition"]["file"], "src/b.rs");
+
+    let reply = ok(&server, "explore", json!({"query": "src/a.rs"}));
+    assert_eq!(reply["file"], "src/a.rs");
+    let symbols: Vec<&str> = reply["symbols"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|s| s["name"].as_str().unwrap())
+        .collect();
+    assert!(
+        symbols.contains(&"go") && symbols.contains(&"make"),
+        "{symbols:?}"
+    );
+
+    let reply = ok(&server, "explore", json!({"query": "lone"}));
+    let matches: Vec<&str> = reply["matches"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|s| s["name"].as_str().unwrap())
+        .collect();
+    assert_eq!(matches, ["lonely"]);
+}
+
+#[test]
+fn explore_cuts_long_source_and_says_so() {
+    let body: String = (0..120)
+        .map(|i| format!("    let _v{i} = {i};\n"))
+        .collect();
+    let source = format!("pub fn long_one() {{\n{body}}}\n");
+    let (server, _dir) = server(&[("src/lib.rs", source.as_str())], ToolProfile::Default);
+    let reply = ok(&server, "explore", json!({"query": "long_one"}));
+    assert_eq!(reply["source"].as_str().unwrap().lines().count(), 80);
+    let note = reply["source_truncated"].as_str().unwrap();
+    assert!(note.contains("First 80 of 122 lines"), "{note}");
+}
+
+// ---------------------------------------------------------------------------
+// audit
+// ---------------------------------------------------------------------------
+
+#[test]
+fn audit_runs_one_named_check() {
+    let (server, _dir) = server(TWO_TYPES, ToolProfile::Default);
+    let health = ok(&server, "audit", json!({"check": "health"}));
+    assert_eq!(health["check"], "health");
+    assert!(health["result"]["grade"].as_str().is_some(), "{health}");
+
+    for check in ["dead_code", "cycles", "hotspots", "rules"] {
+        let reply = ok(&server, "audit", json!({"check": check}));
+        assert_eq!(reply["check"], check);
+        assert!(reply.get("result").is_some());
+    }
+
+    let (failed, message) = call(&server, "audit", json!({"check": "vibes"}));
+    assert!(failed);
+    assert!(message.as_str().unwrap().contains("dead_code"), "{message}");
+}
+
+#[test]
+fn audit_cuts_lists_to_the_limit_and_says_so() {
+    let functions: String = (0..12).map(|i| format!("fn unused_{i}() {{}}\n")).collect();
+    let (server, _dir) = server(&[("src/lib.rs", functions.as_str())], ToolProfile::Default);
+    let reply = ok(&server, "audit", json!({"check": "dead_code", "limit": 5}));
+    let note = reply["truncated"].as_str().expect("a truncation note");
+    assert!(note.contains("5 of 12"), "{note}");
+}

@@ -7,19 +7,64 @@ use std::path::Path;
 
 use super::discovery::DiscoveryResult;
 
-/// Detect integration test files (tests/test_*.rs) and mark all their
-/// functions as test symbols so dead code analysis seeds them.
+/// Mark test code by file convention.
+///
+/// `test` marks code that exists for tests (dead-code analysis seeds from
+/// it). `test_fn` marks the functions a test runner invokes, which is what
+/// "which tests should I run" has to list. Rust test functions are marked
+/// by their attributes in the parser; here:
+///
+/// - Rust: every symbol of an integration test file (`tests/test_*.rs`)
+///   is test code.
+/// - Python: a test module is `test_*.py`, `*_test.py`, `tests.py`,
+///   `conftest.py`, or anything under a `tests`/`test` directory. Its
+///   functions are test code; those named `test…` are test functions.
+/// - Go: `*_test.go` is test code; `Test…`, `Benchmark…`, `Fuzz…` and
+///   `Example…` are test functions.
 fn mark_test_file_symbols(path: &Path, result: &mut ParseResult) {
-    let is_test_file = path
-        .file_name()
-        .and_then(|f| f.to_str())
-        .is_some_and(|name| name.starts_with("test_") && name.ends_with(".rs"))
-        && path.to_string_lossy().contains("/tests/");
-    if is_test_file {
-        for sym in &mut result.symbols {
-            if !sym.decorators.contains(&"test".to_string()) {
-                sym.decorators.push("test".to_string());
-            }
+    let name = path.file_name().and_then(|f| f.to_str()).unwrap_or("");
+    let in_test_dir = path.parent().is_some_and(|dir| {
+        dir.components()
+            .any(|c| matches!(c.as_os_str().to_str(), Some("tests" | "test")))
+    });
+    let runs_as_test: fn(&str) -> bool = if name.ends_with(".rs") {
+        if !(name.starts_with("test_") && in_test_dir) {
+            return;
+        }
+        |_| false
+    } else if name.ends_with(".py") {
+        let test_module = name.starts_with("test_")
+            || name.ends_with("_test.py")
+            || name == "tests.py"
+            || name == "conftest.py"
+            || in_test_dir;
+        if !test_module {
+            return;
+        }
+        |symbol| symbol.starts_with("test")
+    } else if name.ends_with("_test.go") {
+        |symbol| {
+            ["Test", "Benchmark", "Fuzz", "Example"]
+                .iter()
+                .any(|prefix| {
+                    symbol
+                        .strip_prefix(prefix)
+                        .is_some_and(|rest| !rest.starts_with(|c: char| c.is_lowercase()))
+                })
+        }
+    } else {
+        return;
+    };
+    for sym in &mut result.symbols {
+        if !sym.decorators.iter().any(|d| d == "test") {
+            sym.decorators.push("test".to_string());
+        }
+        let callable = matches!(
+            sym.kind,
+            crate::parse::types::SymbolKind::Function | crate::parse::types::SymbolKind::Method
+        );
+        if callable && runs_as_test(&sym.name) && !sym.decorators.iter().any(|d| d == "test_fn") {
+            sym.decorators.push("test_fn".to_string());
         }
     }
 }
@@ -39,7 +84,17 @@ pub fn ingest_parse_result(
     let abs_path = path.to_string_lossy();
     let mut errors = Vec::new();
 
-    mark_test_file_symbols(path, result);
+    // Conventions are about where a file sits in the repository, not where
+    // the repository sits on disk.
+    let relative: Option<String> = db
+        .conn()
+        .query_row(
+            "SELECT path FROM files WHERE id = ?1",
+            rusqlite::params![file_id],
+            |row| row.get(0),
+        )
+        .ok();
+    mark_test_file_symbols(relative.as_deref().map(Path::new).unwrap_or(path), result);
 
     let symbol_ids = match write::insert_symbols_batch(db, file_id, &result.symbols) {
         Ok(ids) => ids,

@@ -23,10 +23,10 @@ impl AriadneService {
         }) {
             Ok(Ok(output)) => {
                 let json = serde_json::to_string_pretty(&output).unwrap_or_else(|_| "[]".into());
-                CallToolResult::success(vec![Content::text(json)])
+                CallToolResult::success(vec![ContentBlock::text(json)])
             }
-            Ok(Err(e)) => CallToolResult::error(vec![Content::text(format!("{e}"))]),
-            Err(e) => CallToolResult::error(vec![Content::text(format!("{e}"))]),
+            Ok(Err(e)) => CallToolResult::error(vec![ContentBlock::text(format!("{e}"))]),
+            Err(e) => CallToolResult::error(vec![ContentBlock::text(format!("{e}"))]),
         }
     }
 
@@ -48,12 +48,12 @@ impl AriadneService {
                     "count": pairs.len(),
                 });
                 let json = serde_json::to_string_pretty(&result).unwrap_or_else(|_| "{}".into());
-                CallToolResult::success(vec![Content::text(json)])
+                CallToolResult::success(vec![ContentBlock::text(json)])
             }
-            Ok(Err(e)) => {
-                CallToolResult::error(vec![Content::text(format!("Coupling query failed: {e}"))])
-            }
-            Err(e) => CallToolResult::error(vec![Content::text(format!("{e}"))]),
+            Ok(Err(e)) => CallToolResult::error(vec![ContentBlock::text(format!(
+                "Coupling query failed: {e}"
+            ))]),
+            Err(e) => CallToolResult::error(vec![ContentBlock::text(format!("{e}"))]),
         }
     }
 
@@ -78,12 +78,12 @@ impl AriadneService {
                     "count": communities.len(),
                 });
                 let json = serde_json::to_string_pretty(&result).unwrap_or_else(|_| "{}".into());
-                CallToolResult::success(vec![Content::text(json)])
+                CallToolResult::success(vec![ContentBlock::text(json)])
             }
-            Ok(Err(e)) => {
-                CallToolResult::error(vec![Content::text(format!("Community query failed: {e}"))])
-            }
-            Err(e) => CallToolResult::error(vec![Content::text(format!("{e}"))]),
+            Ok(Err(e)) => CallToolResult::error(vec![ContentBlock::text(format!(
+                "Community query failed: {e}"
+            ))]),
+            Err(e) => CallToolResult::error(vec![ContentBlock::text(format!("{e}"))]),
         }
     }
 
@@ -109,12 +109,12 @@ impl AriadneService {
                     "count": endpoints.len(),
                 });
                 let json = serde_json::to_string_pretty(&result).unwrap_or_else(|_| "{}".into());
-                CallToolResult::success(vec![Content::text(json)])
+                CallToolResult::success(vec![ContentBlock::text(json)])
             }
-            Ok(Err(e)) => CallToolResult::error(vec![Content::text(format!(
+            Ok(Err(e)) => CallToolResult::error(vec![ContentBlock::text(format!(
                 "API endpoints query failed: {e}"
             ))]),
-            Err(e) => CallToolResult::error(vec![Content::text(format!("{e}"))]),
+            Err(e) => CallToolResult::error(vec![ContentBlock::text(format!("{e}"))]),
         }
     }
 }

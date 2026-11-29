@@ -82,7 +82,7 @@ fn compute_risk(data: &query::FileRiskData) -> (f64, f64, String, Vec<&'static s
 
 impl AriadneService {
     /// Parse comma-separated changed_files parameter into a Vec of trimmed paths.
-    fn parse_changed_files(params: &CallToolRequestParam) -> Vec<String> {
+    fn parse_changed_files(params: &CallToolRequestParams) -> Vec<String> {
         get_string_param(params, "changed_files")
             .split(',')
             .map(|s| s.trim().to_string())
@@ -99,17 +99,17 @@ impl AriadneService {
         }
     }
 
-    pub(crate) fn tool_diff_impact(&self, params: &CallToolRequestParam) -> CallToolResult {
+    pub(crate) fn tool_diff_impact(&self, params: &CallToolRequestParams) -> CallToolResult {
         let paths = Self::parse_changed_files(params);
         if paths.is_empty() {
-            return CallToolResult::error(vec![Content::text(
+            return CallToolResult::error(vec![ContentBlock::text(
                 "changed_files parameter is required (comma-separated file paths)",
             )]);
         }
 
         let symbol_ids = match self.resolve_file_symbols(&paths) {
             Ok(ids) => ids,
-            Err(e) => return CallToolResult::error(vec![Content::text(e)]),
+            Err(e) => return CallToolResult::error(vec![ContentBlock::text(e)]),
         };
 
         // Compute blast radius and find affected tests using the cached graph
@@ -192,19 +192,19 @@ impl AriadneService {
         }) {
             Ok(mut result) => {
                 if let Err(e) = self.attach_parse_warnings(&mut result) {
-                    return CallToolResult::error(vec![Content::text(format!("{e}"))]);
+                    return CallToolResult::error(vec![ContentBlock::text(format!("{e}"))]);
                 }
                 let json = serde_json::to_string_pretty(&result).unwrap_or_else(|_| "{}".into());
-                CallToolResult::success(vec![Content::text(json)])
+                CallToolResult::success(vec![ContentBlock::text(json)])
             }
-            Err(e) => CallToolResult::error(vec![Content::text(format!("Diff impact failed: {e}"))]),
+            Err(e) => CallToolResult::error(vec![ContentBlock::text(format!("Diff impact failed: {e}"))]),
         }
     }
 
-    pub(crate) fn tool_compute_file_risk(&self, params: &CallToolRequestParam) -> CallToolResult {
+    pub(crate) fn tool_compute_file_risk(&self, params: &CallToolRequestParams) -> CallToolResult {
         let paths = Self::parse_changed_files(params);
         if paths.is_empty() {
-            return CallToolResult::error(vec![Content::text(
+            return CallToolResult::error(vec![ContentBlock::text(
                 "changed_files parameter is required (comma-separated file paths)",
             )]);
         }
@@ -258,11 +258,11 @@ impl AriadneService {
                     }));
                 }
                 Ok(Err(e)) => {
-                    return CallToolResult::error(vec![Content::text(format!(
+                    return CallToolResult::error(vec![ContentBlock::text(format!(
                         "Error analyzing {path}: {e}"
                     ))]);
                 }
-                Err(e) => return CallToolResult::error(vec![Content::text(format!("{e}"))]),
+                Err(e) => return CallToolResult::error(vec![ContentBlock::text(format!("{e}"))]),
             }
         }
 
@@ -286,20 +286,20 @@ impl AriadneService {
         });
 
         let json = serde_json::to_string_pretty(&result).unwrap_or_else(|_| "{}".into());
-        CallToolResult::success(vec![Content::text(json)])
+        CallToolResult::success(vec![ContentBlock::text(json)])
     }
 
-    pub(crate) fn tool_affected_tests(&self, params: &CallToolRequestParam) -> CallToolResult {
+    pub(crate) fn tool_affected_tests(&self, params: &CallToolRequestParams) -> CallToolResult {
         let paths = Self::parse_changed_files(params);
         if paths.is_empty() {
-            return CallToolResult::error(vec![Content::text(
+            return CallToolResult::error(vec![ContentBlock::text(
                 "changed_files parameter is required (comma-separated file paths)",
             )]);
         }
 
         let symbol_ids = match self.resolve_file_symbols(&paths) {
             Ok(ids) => ids,
-            Err(e) => return CallToolResult::error(vec![Content::text(e)]),
+            Err(e) => return CallToolResult::error(vec![ContentBlock::text(e)]),
         };
 
         match self.with_cached_graph(|graph| {
@@ -342,14 +342,14 @@ impl AriadneService {
         }) {
             Ok(mut result) => {
                 if let Err(e) = self.attach_parse_warnings(&mut result) {
-                    return CallToolResult::error(vec![Content::text(format!("{e}"))]);
+                    return CallToolResult::error(vec![ContentBlock::text(format!("{e}"))]);
                 }
                 let json = serde_json::to_string_pretty(&result).unwrap_or_else(|_| "{}".into());
-                CallToolResult::success(vec![Content::text(json)])
+                CallToolResult::success(vec![ContentBlock::text(json)])
             }
-            Err(e) => {
-                CallToolResult::error(vec![Content::text(format!("Affected tests failed: {e}"))])
-            }
+            Err(e) => CallToolResult::error(vec![ContentBlock::text(format!(
+                "Affected tests failed: {e}"
+            ))]),
         }
     }
 
@@ -358,10 +358,10 @@ impl AriadneService {
     /// putting depth-1 callers first — a valid topological order on DAGs and a
     /// stable BFS-depth fallback when a cycle is detected in the dependent
     /// cone.
-    pub(crate) fn tool_propose_edit_plan(&self, params: &CallToolRequestParam) -> CallToolResult {
+    pub(crate) fn tool_propose_edit_plan(&self, params: &CallToolRequestParams) -> CallToolResult {
         let symbol_name = get_string_param(params, "symbol");
         if symbol_name.is_empty() {
-            return CallToolResult::error(vec![Content::text("symbol parameter is required")]);
+            return CallToolResult::error(vec![ContentBlock::text("symbol parameter is required")]);
         }
 
         // Resolve the target symbol (structured summary on miss or ambiguity —
@@ -374,10 +374,10 @@ impl AriadneService {
                 // A miss on a dirty index deserves the warning most: the symbol
                 // may be unindexed precisely because its file failed to parse.
                 if let Err(e) = self.attach_parse_warnings(&mut result) {
-                    return CallToolResult::error(vec![Content::text(format!("{e}"))]);
+                    return CallToolResult::error(vec![ContentBlock::text(format!("{e}"))]);
                 }
                 let json = serde_json::to_string_pretty(&result).unwrap_or_else(|_| "{}".into());
-                return CallToolResult::success(vec![Content::text(json)]);
+                return CallToolResult::success(vec![ContentBlock::text(json)]);
             }
             Ok(Ok(query::SymbolResolution::Ambiguous(candidates))) => {
                 let mut result = empty_plan_json(format!(
@@ -391,13 +391,13 @@ impl AriadneService {
                     );
                 }
                 if let Err(e) = self.attach_parse_warnings(&mut result) {
-                    return CallToolResult::error(vec![Content::text(format!("{e}"))]);
+                    return CallToolResult::error(vec![ContentBlock::text(format!("{e}"))]);
                 }
                 let json = serde_json::to_string_pretty(&result).unwrap_or_else(|_| "{}".into());
-                return CallToolResult::success(vec![Content::text(json)]);
+                return CallToolResult::success(vec![ContentBlock::text(json)]);
             }
             Ok(Err(e)) | Err(e) => {
-                return CallToolResult::error(vec![Content::text(format!("{e}"))])
+                return CallToolResult::error(vec![ContentBlock::text(format!("{e}"))])
             }
         };
 
@@ -502,10 +502,10 @@ impl AriadneService {
         });
 
         if let Err(e) = self.attach_parse_warnings(&mut result) {
-            return CallToolResult::error(vec![Content::text(format!("{e}"))]);
+            return CallToolResult::error(vec![ContentBlock::text(format!("{e}"))]);
         }
         let json = serde_json::to_string_pretty(&result).unwrap_or_else(|_| "{}".into());
-        CallToolResult::success(vec![Content::text(json)])
+        CallToolResult::success(vec![ContentBlock::text(json)])
     }
 }
 

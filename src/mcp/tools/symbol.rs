@@ -6,10 +6,10 @@ use crate::search;
 use super::{get_string_param, AriadneService};
 
 impl AriadneService {
-    pub(crate) fn tool_search_symbol(&self, params: &CallToolRequestParam) -> CallToolResult {
+    pub(crate) fn tool_search_symbol(&self, params: &CallToolRequestParams) -> CallToolResult {
         let q = get_string_param(params, "query");
         if q.len() > 500 {
-            return CallToolResult::error(vec![Content::text(
+            return CallToolResult::error(vec![ContentBlock::text(
                 "Query too long: maximum 500 characters allowed",
             )]);
         }
@@ -23,14 +23,16 @@ impl AriadneService {
         }) {
             Ok(Ok(results)) => {
                 let json = serde_json::to_string_pretty(&results).unwrap_or_else(|_| "[]".into());
-                CallToolResult::success(vec![Content::text(json)])
+                CallToolResult::success(vec![ContentBlock::text(json)])
             }
-            Ok(Err(e)) => CallToolResult::error(vec![Content::text(format!("Search error: {e}"))]),
-            Err(e) => CallToolResult::error(vec![Content::text(format!("{e}"))]),
+            Ok(Err(e)) => {
+                CallToolResult::error(vec![ContentBlock::text(format!("Search error: {e}"))])
+            }
+            Err(e) => CallToolResult::error(vec![ContentBlock::text(format!("{e}"))]),
         }
     }
 
-    pub(crate) fn tool_get_context(&self, params: &CallToolRequestParam) -> CallToolResult {
+    pub(crate) fn tool_get_context(&self, params: &CallToolRequestParams) -> CallToolResult {
         let symbol_name = get_string_param(params, "symbol");
         let sym = match self.resolve_symbol_param(&symbol_name) {
             Ok(s) => s,
@@ -71,15 +73,15 @@ impl AriadneService {
             }
             Ok::<_, anyhow::Error>(context)
         }) {
-            Ok(Ok(context)) => CallToolResult::success(vec![Content::text(
+            Ok(Ok(context)) => CallToolResult::success(vec![ContentBlock::text(
                 serde_json::to_string_pretty(&context).unwrap_or_else(|_| "{}".into()),
             )]),
-            Ok(Err(e)) => CallToolResult::error(vec![Content::text(format!("{e}"))]),
-            Err(e) => CallToolResult::error(vec![Content::text(format!("{e}"))]),
+            Ok(Err(e)) => CallToolResult::error(vec![ContentBlock::text(format!("{e}"))]),
+            Err(e) => CallToolResult::error(vec![ContentBlock::text(format!("{e}"))]),
         }
     }
 
-    pub(crate) fn tool_get_dependents(&self, params: &CallToolRequestParam) -> CallToolResult {
+    pub(crate) fn tool_get_dependents(&self, params: &CallToolRequestParams) -> CallToolResult {
         let symbol_name = get_string_param(params, "symbol");
         let sym = match self.resolve_symbol_param(&symbol_name) {
             Ok(s) => s,
@@ -88,14 +90,14 @@ impl AriadneService {
         match self.with_db(|db| query::get_dependents(db, sym.id)) {
             Ok(Ok(deps)) => {
                 let json = serde_json::to_string_pretty(&deps).unwrap_or_else(|_| "[]".into());
-                CallToolResult::success(vec![Content::text(json)])
+                CallToolResult::success(vec![ContentBlock::text(json)])
             }
-            Ok(Err(e)) => CallToolResult::error(vec![Content::text(format!("{e}"))]),
-            Err(e) => CallToolResult::error(vec![Content::text(format!("{e}"))]),
+            Ok(Err(e)) => CallToolResult::error(vec![ContentBlock::text(format!("{e}"))]),
+            Err(e) => CallToolResult::error(vec![ContentBlock::text(format!("{e}"))]),
         }
     }
 
-    pub(crate) fn tool_get_dependencies(&self, params: &CallToolRequestParam) -> CallToolResult {
+    pub(crate) fn tool_get_dependencies(&self, params: &CallToolRequestParams) -> CallToolResult {
         let symbol_name = get_string_param(params, "symbol");
         let sym = match self.resolve_symbol_param(&symbol_name) {
             Ok(s) => s,
@@ -104,14 +106,14 @@ impl AriadneService {
         match self.with_db(|db| query::get_dependencies(db, sym.id)) {
             Ok(Ok(deps)) => {
                 let json = serde_json::to_string_pretty(&deps).unwrap_or_else(|_| "[]".into());
-                CallToolResult::success(vec![Content::text(json)])
+                CallToolResult::success(vec![ContentBlock::text(json)])
             }
-            Ok(Err(e)) => CallToolResult::error(vec![Content::text(format!("{e}"))]),
-            Err(e) => CallToolResult::error(vec![Content::text(format!("{e}"))]),
+            Ok(Err(e)) => CallToolResult::error(vec![ContentBlock::text(format!("{e}"))]),
+            Err(e) => CallToolResult::error(vec![ContentBlock::text(format!("{e}"))]),
         }
     }
 
-    pub(crate) fn tool_why_symbol(&self, params: &CallToolRequestParam) -> CallToolResult {
+    pub(crate) fn tool_why_symbol(&self, params: &CallToolRequestParams) -> CallToolResult {
         let symbol_name = get_string_param(params, "symbol");
         let sym = match self.resolve_symbol_param(&symbol_name) {
             Ok(s) => s,
@@ -129,7 +131,7 @@ impl AriadneService {
         }) {
             Ok(Ok(result)) => result,
             Ok(Err(e)) | Err(e) => {
-                return CallToolResult::error(vec![Content::text(format!("{e}"))])
+                return CallToolResult::error(vec![ContentBlock::text(format!("{e}"))])
             }
         };
 
@@ -171,13 +173,13 @@ impl AriadneService {
         });
 
         if let Err(e) = self.attach_parse_warnings(&mut result) {
-            return CallToolResult::error(vec![Content::text(format!("{e}"))]);
+            return CallToolResult::error(vec![ContentBlock::text(format!("{e}"))]);
         }
         let json = serde_json::to_string_pretty(&result).unwrap_or_else(|_| "{}".into());
-        CallToolResult::success(vec![Content::text(json)])
+        CallToolResult::success(vec![ContentBlock::text(json)])
     }
 
-    pub(crate) fn tool_get_heritage(&self, params: &CallToolRequestParam) -> CallToolResult {
+    pub(crate) fn tool_get_heritage(&self, params: &CallToolRequestParams) -> CallToolResult {
         let symbol_name = get_string_param(params, "symbol");
         let sym = match self.resolve_symbol_param(&symbol_name) {
             Ok(s) => s,
@@ -216,16 +218,16 @@ impl AriadneService {
                     "child_count": children.len(),
                 });
                 let json = serde_json::to_string_pretty(&result).unwrap_or_else(|_| "{}".into());
-                CallToolResult::success(vec![Content::text(json)])
+                CallToolResult::success(vec![ContentBlock::text(json)])
             }
-            Ok(Err(e)) => {
-                CallToolResult::error(vec![Content::text(format!("Heritage query failed: {e}"))])
-            }
-            Err(e) => CallToolResult::error(vec![Content::text(format!("{e}"))]),
+            Ok(Err(e)) => CallToolResult::error(vec![ContentBlock::text(format!(
+                "Heritage query failed: {e}"
+            ))]),
+            Err(e) => CallToolResult::error(vec![ContentBlock::text(format!("{e}"))]),
         }
     }
 
-    pub(crate) fn tool_get_symbol_history(&self, params: &CallToolRequestParam) -> CallToolResult {
+    pub(crate) fn tool_get_symbol_history(&self, params: &CallToolRequestParams) -> CallToolResult {
         let symbol_name = get_string_param(params, "symbol");
         let sym = match self.resolve_symbol_param(&symbol_name) {
             Ok(s) => s,
@@ -257,7 +259,7 @@ impl AriadneService {
                     },
                 });
                 let json = serde_json::to_string_pretty(&result).unwrap_or_else(|_| "{}".into());
-                CallToolResult::success(vec![Content::text(json)])
+                CallToolResult::success(vec![ContentBlock::text(json)])
             }
             Ok(Ok(None)) => {
                 let result = serde_json::json!({
@@ -271,16 +273,19 @@ impl AriadneService {
                     "note": "No git history available. Ensure the project has been indexed with a git repository present."
                 });
                 let json = serde_json::to_string_pretty(&result).unwrap_or_else(|_| "{}".into());
-                CallToolResult::success(vec![Content::text(json)])
+                CallToolResult::success(vec![ContentBlock::text(json)])
             }
-            Ok(Err(e)) => {
-                CallToolResult::error(vec![Content::text(format!("History query failed: {e}"))])
-            }
-            Err(e) => CallToolResult::error(vec![Content::text(format!("{e}"))]),
+            Ok(Err(e)) => CallToolResult::error(vec![ContentBlock::text(format!(
+                "History query failed: {e}"
+            ))]),
+            Err(e) => CallToolResult::error(vec![ContentBlock::text(format!("{e}"))]),
         }
     }
 
-    pub(crate) fn tool_get_execution_flows(&self, params: &CallToolRequestParam) -> CallToolResult {
+    pub(crate) fn tool_get_execution_flows(
+        &self,
+        params: &CallToolRequestParams,
+    ) -> CallToolResult {
         let symbol_name = get_string_param(params, "symbol");
         let sym = match self.resolve_symbol_param(&symbol_name) {
             Ok(s) => s,
@@ -311,16 +316,16 @@ impl AriadneService {
                     "total_steps": steps.len(),
                 });
                 let json = serde_json::to_string_pretty(&result).unwrap_or_else(|_| "{}".into());
-                CallToolResult::success(vec![Content::text(json)])
+                CallToolResult::success(vec![ContentBlock::text(json)])
             }
             Ok(Err(e)) => {
-                CallToolResult::error(vec![Content::text(format!("Flow query failed: {e}"))])
+                CallToolResult::error(vec![ContentBlock::text(format!("Flow query failed: {e}"))])
             }
-            Err(e) => CallToolResult::error(vec![Content::text(format!("{e}"))]),
+            Err(e) => CallToolResult::error(vec![ContentBlock::text(format!("{e}"))]),
         }
     }
 
-    pub(crate) fn tool_get_symbol_health(&self, params: &CallToolRequestParam) -> CallToolResult {
+    pub(crate) fn tool_get_symbol_health(&self, params: &CallToolRequestParams) -> CallToolResult {
         let symbol_name = get_string_param(params, "symbol");
         let sym = match self.resolve_symbol_param(&symbol_name) {
             Ok(s) => s,
@@ -400,12 +405,12 @@ impl AriadneService {
                     },
                 });
                 let json = serde_json::to_string_pretty(&result).unwrap_or_else(|_| "{}".into());
-                CallToolResult::success(vec![Content::text(json)])
+                CallToolResult::success(vec![ContentBlock::text(json)])
             }
-            Ok(Err(e)) => {
-                CallToolResult::error(vec![Content::text(format!("Health query failed: {e}"))])
-            }
-            Err(e) => CallToolResult::error(vec![Content::text(format!("{e}"))]),
+            Ok(Err(e)) => CallToolResult::error(vec![ContentBlock::text(format!(
+                "Health query failed: {e}"
+            ))]),
+            Err(e) => CallToolResult::error(vec![ContentBlock::text(format!("{e}"))]),
         }
     }
 
@@ -444,12 +449,12 @@ impl AriadneService {
                     "total_symbols": total_symbols,
                 });
                 let json = serde_json::to_string_pretty(&result).unwrap_or_else(|_| "{}".into());
-                CallToolResult::success(vec![Content::text(json)])
+                CallToolResult::success(vec![ContentBlock::text(json)])
             }
-            Ok(Err(e)) => {
-                CallToolResult::error(vec![Content::text(format!("Hotspot query failed: {e}"))])
-            }
-            Err(e) => CallToolResult::error(vec![Content::text(format!("{e}"))]),
+            Ok(Err(e)) => CallToolResult::error(vec![ContentBlock::text(format!(
+                "Hotspot query failed: {e}"
+            ))]),
+            Err(e) => CallToolResult::error(vec![ContentBlock::text(format!("{e}"))]),
         }
     }
 
@@ -507,12 +512,12 @@ impl AriadneService {
                     "count": smells.len(),
                 });
                 let json = serde_json::to_string_pretty(&result).unwrap_or_else(|_| "{}".into());
-                CallToolResult::success(vec![Content::text(json)])
+                CallToolResult::success(vec![ContentBlock::text(json)])
             }
-            Ok(Err(e)) => {
-                CallToolResult::error(vec![Content::text(format!("Code smell query failed: {e}"))])
-            }
-            Err(e) => CallToolResult::error(vec![Content::text(format!("{e}"))]),
+            Ok(Err(e)) => CallToolResult::error(vec![ContentBlock::text(format!(
+                "Code smell query failed: {e}"
+            ))]),
+            Err(e) => CallToolResult::error(vec![ContentBlock::text(format!("{e}"))]),
         }
     }
 }

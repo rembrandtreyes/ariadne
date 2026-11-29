@@ -8,8 +8,6 @@ mod symbol;
 use std::sync::{Arc, Mutex};
 
 use rmcp::model::*;
-use rmcp::service::{RequestContext, RoleServer};
-use rmcp::ServerHandler;
 
 use crate::db::query;
 use crate::db::Database;
@@ -64,8 +62,33 @@ fn files_param_tool(name: &'static str, desc: &'static str) -> Tool {
     )
 }
 
-/// Return the 32 Ariadne MCP tools.
-fn all_tools() -> Vec<Tool> {
+/// Server instructions for the legacy profile.
+pub(crate) const LEGACY_INSTRUCTIONS: &str =
+    "Ariadne — universal dependency graph for AI coding agents. \
+     32 tools total, grouped by intent.\n\n\
+     ONBOARDING (new codebase): call `get_entry_points` first, then \
+     `get_god_objects` and `get_codebase_health`.\n\n\
+     PR REVIEW: start with `diff_impact(changed_files)` — one call \
+     returns affected symbols, blast radius, affected tests, review \
+     focus. Add `compute_file_risk` to triage which file deserves \
+     the closest read.\n\n\
+     REFACTORING: `blast_radius(symbol)` shows WILL-BREAK direct and \
+     MAY-BREAK transitive dependents; pair with `affected_tests` and \
+     `get_execution_flows`. For the leaves-first edit sequence, \
+     call `propose_edit_plan(symbol)` — one composed call returns \
+     ordered callers + tests + flows + cycle status.\n\n\
+     EXPLAIN A SYMBOL: prefer `why_symbol` for human-readable \
+     narrative; use `get_context` for raw structured JSON. Add \
+     `get_symbol_history` for temporal context (churn, authors).\n\n\
+     DISAMBIGUATION: `get_context` vs `why_symbol` — same data, \
+     `why_symbol` reads better. `find_dead_code` is a subset of \
+     `get_code_smells`. `get_symbol_health` is symbol-level, \
+     `compute_file_risk` is file-level.\n\n\
+     See docs/AGENT-GUIDE.md in the Ariadne repository for the full \
+     decision tree and the 32-tool quick-reference matrix.";
+
+/// The 32 tools of the legacy profile (`ariadne serve --tools legacy`).
+pub(crate) fn legacy_tools() -> Vec<Tool> {
     vec![
         string_param_tool(
             "search_symbol",
@@ -301,7 +324,7 @@ fn all_tools() -> Vec<Tool> {
 }
 
 /// Extract a string parameter from the tool call arguments.
-pub(crate) fn get_string_param(params: &CallToolRequestParam, key: &str) -> String {
+pub(crate) fn get_string_param(params: &CallToolRequestParams, key: &str) -> String {
     params
         .arguments
         .as_ref()
@@ -312,7 +335,7 @@ pub(crate) fn get_string_param(params: &CallToolRequestParam, key: &str) -> Stri
 }
 
 /// Extract an optional integer parameter from the tool call arguments.
-pub(crate) fn get_int_param(params: &CallToolRequestParam, key: &str) -> Option<i64> {
+pub(crate) fn get_int_param(params: &CallToolRequestParams, key: &str) -> Option<i64> {
     params
         .arguments
         .as_ref()
@@ -354,7 +377,7 @@ fn ambiguous_symbol_reply(
         ),
         "candidates": symbol_candidates_json(candidates),
     });
-    CallToolResult::error(vec![Content::text(
+    CallToolResult::error(vec![ContentBlock::text(
         serde_json::to_string_pretty(&body).unwrap_or_else(|_| "{}".into()),
     )])
 }
@@ -390,6 +413,8 @@ pub(crate) fn parse_health_json(db: &Database) -> anyhow::Result<Option<serde_js
 
 pub struct AriadneService {
     db: Arc<Mutex<Database>>,
+    /// Root of the indexed repository, when the server knows it.
+    root: Option<Arc<std::path::PathBuf>>,
     /// Cached call graph — rebuilt when pipeline_generation changes.
     /// Eliminates the O(symbols+calls) SQLite scan on every MCP tool invocation.
     graph_cache: Arc<Mutex<Option<crate::graph::CallGraph>>>,
@@ -402,6 +427,7 @@ impl Clone for AriadneService {
     fn clone(&self) -> Self {
         Self {
             db: Arc::clone(&self.db),
+            root: self.root.clone(),
             graph_cache: Arc::clone(&self.graph_cache),
             cached_generation: Arc::clone(&self.cached_generation),
         }
@@ -423,9 +449,22 @@ impl AriadneService {
         Ok(())
     }
 
+    /// A service that also knows where the repository is, for the checks
+    /// that read its configuration.
+    pub fn with_root(db: Database, root: impl Into<std::path::PathBuf>) -> Self {
+        let mut service = Self::new(db);
+        service.root = Some(Arc::new(root.into()));
+        service
+    }
+
+    pub(crate) fn root(&self) -> Option<&std::path::Path> {
+        self.root.as_deref().map(std::path::PathBuf::as_path)
+    }
+
     pub fn new(db: Database) -> Self {
         Self {
             db: Arc::new(Mutex::new(db)),
+            root: None,
             graph_cache: Arc::new(Mutex::new(None)),
             cached_generation: Arc::new(Mutex::new(0)),
         }
@@ -440,14 +479,16 @@ impl AriadneService {
         match self.with_db(|db| query::resolve_symbol_by_name(db, symbol_name, None)) {
             Ok(Ok(query::SymbolResolution::Unique(sym))) => Ok(sym),
             Ok(Ok(query::SymbolResolution::NotFound)) => {
-                Err(CallToolResult::error(vec![Content::text(format!(
+                Err(CallToolResult::error(vec![ContentBlock::text(format!(
                     "Symbol not found: {symbol_name}"
                 ))]))
             }
             Ok(Ok(query::SymbolResolution::Ambiguous(candidates))) => {
                 Err(ambiguous_symbol_reply(symbol_name, &candidates))
             }
-            Ok(Err(e)) | Err(e) => Err(CallToolResult::error(vec![Content::text(format!("{e}"))])),
+            Ok(Err(e)) | Err(e) => Err(CallToolResult::error(vec![ContentBlock::text(format!(
+                "{e}"
+            ))])),
         }
     }
 
@@ -515,7 +556,30 @@ impl AriadneService {
         f(graph)
     }
 
-    fn dispatch(&self, name: &str, params: &CallToolRequestParam) -> CallToolResult {
+    /// The legacy profile's tool list.
+    pub fn list_legacy(&self) -> ListToolsResult {
+        ListToolsResult::with_all_items(legacy_tools())
+    }
+
+    /// What a legacy-profile server says about itself.
+    pub fn legacy_info(&self) -> ServerConfig {
+        let mut config = ServerConfig::new(ServerCapabilities::builder().enable_tools().build())
+            .with_instructions(LEGACY_INSTRUCTIONS);
+        config.server_info = Implementation::new("ariadne", env!("CARGO_PKG_VERSION"));
+        config
+    }
+
+    /// Call one of the 32 legacy tools.
+    pub fn call_legacy(&self, request: &CallToolRequestParams) -> CallToolResult {
+        self.dispatch_legacy(&request.name, request)
+    }
+
+    /// Run one of the 32 legacy tools.
+    pub(crate) fn dispatch_legacy(
+        &self,
+        name: &str,
+        params: &CallToolRequestParams,
+    ) -> CallToolResult {
         match name {
             // Symbol tools
             "search_symbol" => self.tool_search_symbol(params),
@@ -556,65 +620,7 @@ impl AriadneService {
             "get_api_endpoints" => self.tool_get_api_endpoints(),
             // Health tool
             "get_codebase_health" => self.tool_get_codebase_health(),
-            _ => CallToolResult::error(vec![Content::text(format!("Unknown tool: {}", name))]),
+            _ => CallToolResult::error(vec![ContentBlock::text(format!("Unknown tool: {}", name))]),
         }
-    }
-}
-
-impl ServerHandler for AriadneService {
-    fn get_info(&self) -> ServerInfo {
-        ServerInfo {
-            protocol_version: ProtocolVersion::V_2024_11_05,
-            capabilities: ServerCapabilities::builder().enable_tools().build(),
-            server_info: Implementation {
-                name: "ariadne".to_string(),
-                version: env!("CARGO_PKG_VERSION").to_string(),
-            },
-            instructions: Some(
-                "Ariadne — universal dependency graph for AI coding agents. \
-                 32 tools total, grouped by intent.\n\n\
-                 ONBOARDING (new codebase): call `get_entry_points` first, then \
-                 `get_god_objects` and `get_codebase_health`.\n\n\
-                 PR REVIEW: start with `diff_impact(changed_files)` — one call \
-                 returns affected symbols, blast radius, affected tests, review \
-                 focus. Add `compute_file_risk` to triage which file deserves \
-                 the closest read.\n\n\
-                 REFACTORING: `blast_radius(symbol)` shows WILL-BREAK direct and \
-                 MAY-BREAK transitive dependents; pair with `affected_tests` and \
-                 `get_execution_flows`. For the leaves-first edit sequence, \
-                 call `propose_edit_plan(symbol)` — one composed call returns \
-                 ordered callers + tests + flows + cycle status.\n\n\
-                 EXPLAIN A SYMBOL: prefer `why_symbol` for human-readable \
-                 narrative; use `get_context` for raw structured JSON. Add \
-                 `get_symbol_history` for temporal context (churn, authors).\n\n\
-                 DISAMBIGUATION: `get_context` vs `why_symbol` — same data, \
-                 `why_symbol` reads better. `find_dead_code` is a subset of \
-                 `get_code_smells`. `get_symbol_health` is symbol-level, \
-                 `compute_file_risk` is file-level.\n\n\
-                 See docs/AGENT-GUIDE.md in the Ariadne repository for the full \
-                 decision tree and the 32-tool quick-reference matrix."
-                    .to_string(),
-            ),
-        }
-    }
-
-    fn list_tools(
-        &self,
-        _request: PaginatedRequestParam,
-        _context: RequestContext<RoleServer>,
-    ) -> impl std::future::Future<Output = Result<ListToolsResult, rmcp::Error>> + Send + '_ {
-        std::future::ready(Ok(ListToolsResult {
-            tools: all_tools(),
-            next_cursor: None,
-        }))
-    }
-
-    fn call_tool(
-        &self,
-        request: CallToolRequestParam,
-        _context: RequestContext<RoleServer>,
-    ) -> impl std::future::Future<Output = Result<CallToolResult, rmcp::Error>> + Send + '_ {
-        let result = self.dispatch(&request.name, &request);
-        std::future::ready(Ok(result))
     }
 }
