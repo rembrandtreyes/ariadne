@@ -63,6 +63,7 @@ pub struct Sym {
     pub id: i64,
     pub file: FileIdx,
     pub name: String,
+    pub qualified_name: String,
     pub kind: Kind,
     pub line_start: u32,
     pub line_end: u32,
@@ -204,7 +205,7 @@ impl Model {
         {
             let mut stmt = conn.prepare(
                 "SELECT id, file_id, name, kind, line_start, line_end, parent_symbol_id,
-                        is_exported, facts, decorators
+                        is_exported, facts, decorators, qualified_name
                  FROM symbols ORDER BY id",
             )?;
             let rows = stmt.query_map([], |row| {
@@ -219,6 +220,7 @@ impl Model {
                     row.get::<_, Option<bool>>(7)?,
                     row.get::<_, Option<String>>(8)?,
                     row.get::<_, Option<String>>(9)?,
+                    row.get::<_, String>(10)?,
                 ))
             })?;
             for row in rows {
@@ -233,6 +235,7 @@ impl Model {
                     exported,
                     facts,
                     decorators,
+                    qualified_name,
                 ) = row?;
                 let Some(&file) = file_index.get(&file_id) else {
                     continue;
@@ -247,6 +250,7 @@ impl Model {
                     id,
                     file,
                     name,
+                    qualified_name,
                     kind: Kind::parse(&kind),
                     line_start,
                     line_end,

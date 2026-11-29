@@ -133,7 +133,7 @@ impl CSharpParser {
                         let is_exported = Self::is_exported_csharp(child, source);
                         result.symbols.push(ParsedSymbol {
                             name: name.clone(),
-                            qualified_name: qualified,
+                            qualified_name: qualified.clone(),
                             kind: SymbolKind::Method,
                             line_start: child.start_position().row as u32 + 1,
                             line_end: child.end_position().row as u32 + 1,
@@ -150,6 +150,9 @@ impl CSharpParser {
                             parent_index: None,
                             facts: Default::default(),
                         });
+                        // Walk the body: the calls written in it belong to
+                        // this definition.
+                        Self::extract_symbols(child, source, result, Some(&qualified));
                     }
                 }
                 "constructor_declaration" => {

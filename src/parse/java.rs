@@ -209,10 +209,20 @@ impl JavaParser {
                 }
                 "method_invocation" => {
                     if let Some(name_node) = child.child_by_field_name("name") {
-                        let callee = name_node
-                            .utf8_text(source.as_bytes())
-                            .unwrap_or_default()
-                            .to_string();
+                        let name = name_node.utf8_text(source.as_bytes()).unwrap_or_default();
+                        // Keep the receiver: `other.size()` is not a call to
+                        // this class's `size()`.
+                        let callee = match child.child_by_field_name("object") {
+                            Some(object) => {
+                                let receiver: String = object
+                                    .utf8_text(source.as_bytes())
+                                    .unwrap_or_default()
+                                    .split_whitespace()
+                                    .collect();
+                                format!("{receiver}.{name}")
+                            }
+                            None => name.to_string(),
+                        };
                         let caller = parent_name.unwrap_or("<class>").to_string();
                         result.calls.push(ParsedCall {
                             caller_name: caller,

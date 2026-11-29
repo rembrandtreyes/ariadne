@@ -702,13 +702,13 @@ impl<'m> GenericResolver<'m> {
         // `this.f()`, `self.f()`: the enclosing class.
         if matches!(
             qualifier,
-            "this" | "self" | "cls" | "$this" | "base" | "super"
+            "this" | "self" | "cls" | "$this" | "base" | "super" | "static" | "parent"
         ) {
             let Some(class) = self.enclosing_class(call) else {
                 return Decision::unlinked(Label::Unknown, "no enclosing class");
             };
             let class_name = &self.m.symbols[class].name;
-            if matches!(qualifier, "base" | "super") {
+            if matches!(qualifier, "base" | "super" | "parent") {
                 return Decision::unlinked(
                     Label::Unknown,
                     format!("`{name}` belongs to a parent of `{class_name}`"),
@@ -734,6 +734,13 @@ impl<'m> GenericResolver<'m> {
                         ),
                     )
                 });
+        }
+
+        // Go: `t.method()` inside `func (t *T) …` is a method of `T`.
+        if simple && language == Some(Language::Go) {
+            if let Some(decision) = self.go_receiver_call(call, head, name) {
+                return decision;
+            }
         }
 
         if simple {
@@ -859,6 +866,49 @@ impl<'m> GenericResolver<'m> {
         decision
     }
 
+    /// A call on the receiver variable of the enclosing Go method.
+    fn go_receiver_call(&self, call: &CallRow, variable: &str, name: &str) -> Option<Decision> {
+        let caller = call.caller?;
+        let (receiver, receiver_type) = go_receiver(&self.m.symbols[caller].qualified_name)?;
+        if receiver != variable {
+            return None;
+        }
+        let dir = Path::new(&self.m.files[call.file].path)
+            .parent()
+            .map(|p| p.to_string_lossy().to_string())
+            .unwrap_or_default();
+        let mut candidates = Vec::new();
+        for &file in self
+            .files_by_dir
+            .get(&dir)
+            .map(Vec::as_slice)
+            .unwrap_or_default()
+        {
+            for &sym in &self.m.files[file].symbols {
+                let s = &self.m.symbols[sym];
+                if s.kind == Kind::Method
+                    && s.name == name
+                    && go_receiver(&s.qualified_name).is_some_and(|(_, ty)| ty == receiver_type)
+                {
+                    candidates.push(sym);
+                }
+            }
+        }
+        Some(
+            self.pick(
+                candidates,
+                Label::ReceiverType,
+                format!("method `{name}` of `{receiver_type}`, the receiver's type"),
+            )
+            .unwrap_or_else(|| {
+                Decision::unlinked(
+                    Label::Unknown,
+                    format!("`{receiver_type}` declares no method `{name}` in this package; it may be promoted from an embedded type"),
+                )
+            }),
+        )
+    }
+
     fn same_named_methods(&self, name: &str, language: Option<Language>) -> Vec<SymId> {
         let mut out: Vec<SymId> = self
             .m
@@ -902,4 +952,15 @@ fn split_callee(text: &str) -> (Option<&str>, &str) {
         }
         _ => (None, text),
     }
+}
+
+/// Receiver variable and type of a Go method from its qualified name:
+/// `(t *T).Run` → (`t`, `T`).
+fn go_receiver(qualified_name: &str) -> Option<(&str, &str)> {
+    let inner = qualified_name.strip_prefix('(')?;
+    let (receiver, _) = inner.split_once(')')?;
+    let (variable, ty) = receiver.trim().split_once(' ')?;
+    let ty = ty.trim().trim_start_matches('*');
+    let ty = ty.split('[').next().unwrap_or(ty);
+    Some((variable.trim(), ty))
 }

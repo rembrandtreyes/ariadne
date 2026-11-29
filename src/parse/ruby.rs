@@ -42,7 +42,7 @@ impl RubyParser {
                         };
                         result.symbols.push(ParsedSymbol {
                             name: name.clone(),
-                            qualified_name: qualified,
+                            qualified_name: qualified.clone(),
                             kind,
                             line_start: child.start_position().row as u32 + 1,
                             line_end: child.end_position().row as u32 + 1,
@@ -59,6 +59,9 @@ impl RubyParser {
                             parent_index: None,
                             facts: Default::default(),
                         });
+                        // Walk the body: the calls written in it belong to
+                        // this definition.
+                        Self::extract_symbols(child, source, result, Some(&qualified));
                     }
                 }
                 "singleton_method" => {
@@ -73,7 +76,7 @@ impl RubyParser {
                         };
                         result.symbols.push(ParsedSymbol {
                             name: name.clone(),
-                            qualified_name: qualified,
+                            qualified_name: qualified.clone(),
                             kind: SymbolKind::Method,
                             line_start: child.start_position().row as u32 + 1,
                             line_end: child.end_position().row as u32 + 1,
@@ -84,6 +87,9 @@ impl RubyParser {
                             parent_index: None,
                             facts: Default::default(),
                         });
+                        // Walk the body: the calls written in it belong to
+                        // this definition.
+                        Self::extract_symbols(child, source, result, Some(&qualified));
                     }
                 }
                 "class" => {
@@ -203,6 +209,19 @@ impl RubyParser {
                             }
                         } else {
                             let caller = parent_name.unwrap_or("<main>").to_string();
+                            // Keep the receiver: `other.size` is not a call
+                            // to this class's `size`.
+                            let callee = match child.child_by_field_name("receiver") {
+                                Some(receiver) => {
+                                    let receiver: String = receiver
+                                        .utf8_text(source.as_bytes())
+                                        .unwrap_or_default()
+                                        .split_whitespace()
+                                        .collect();
+                                    format!("{receiver}.{callee}")
+                                }
+                                None => callee,
+                            };
                             result.calls.push(ParsedCall {
                                 caller_name: caller,
                                 callee_name: callee,

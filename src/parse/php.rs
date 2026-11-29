@@ -42,7 +42,7 @@ impl PhpParser {
                         };
                         result.symbols.push(ParsedSymbol {
                             name: name.clone(),
-                            qualified_name: qualified,
+                            qualified_name: qualified.clone(),
                             kind,
                             line_start: child.start_position().row as u32 + 1,
                             line_end: child.end_position().row as u32 + 1,
@@ -59,6 +59,9 @@ impl PhpParser {
                             parent_index: None,
                             facts: Default::default(),
                         });
+                        // Walk the body: the calls written in it belong to
+                        // this definition.
+                        Self::extract_symbols(child, source, result, Some(&qualified));
                     }
                 }
                 "method_declaration" => {
@@ -73,7 +76,7 @@ impl PhpParser {
                         };
                         result.symbols.push(ParsedSymbol {
                             name: name.clone(),
-                            qualified_name: qualified,
+                            qualified_name: qualified.clone(),
                             kind: SymbolKind::Method,
                             line_start: child.start_position().row as u32 + 1,
                             line_end: child.end_position().row as u32 + 1,
@@ -90,6 +93,9 @@ impl PhpParser {
                             parent_index: None,
                             facts: Default::default(),
                         });
+                        // Walk the body: the calls written in it belong to
+                        // this definition.
+                        Self::extract_symbols(child, source, result, Some(&qualified));
                     }
                 }
                 "class_declaration" => {
@@ -222,10 +228,25 @@ impl PhpParser {
                         .child_by_field_name("function")
                         .or_else(|| child.child_by_field_name("name"))
                     {
-                        let callee = func_node
-                            .utf8_text(source.as_bytes())
-                            .unwrap_or_default()
-                            .to_string();
+                        let name = func_node.utf8_text(source.as_bytes()).unwrap_or_default();
+                        // Keep the receiver or scope: `$other->size()` and
+                        // `Other::size()` are not calls to a function `size`.
+                        let compact = |node: tree_sitter::Node| -> String {
+                            node.utf8_text(source.as_bytes())
+                                .unwrap_or_default()
+                                .split_whitespace()
+                                .collect()
+                        };
+                        let callee = match child.kind() {
+                            "member_call_expression" => child
+                                .child_by_field_name("object")
+                                .map(|object| format!("{}->{}", compact(object), name)),
+                            "scoped_call_expression" => child
+                                .child_by_field_name("scope")
+                                .map(|scope| format!("{}::{}", compact(scope), name)),
+                            _ => None,
+                        }
+                        .unwrap_or_else(|| name.to_string());
                         let caller = parent_name.unwrap_or("<global>").to_string();
                         result.calls.push(ParsedCall {
                             caller_name: caller,
