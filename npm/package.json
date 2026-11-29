@@ -1,0 +1,43 @@
+{
+  "name": "ariadne-graph",
+  "version": "0.1.0",
+  "description": "Ariadne: a call graph of your repository for coding agents, as one local binary",
+  "license": "MIT OR Apache-2.0",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/rembrandtreyes/ariadne.git",
+    "directory": "npm"
+  },
+  "homepage": "https://github.com/rembrandtreyes/ariadne",
+  "bin": {
+    "ariadne": "bin/ariadne.js"
+  },
+  "scripts": {
+    "postinstall": "node install.js",
+    "test": "node test.js"
+  },
+  "files": [
+    "bin/ariadne.js",
+    "install.js",
+    "platform.js",
+    "README.md"
+  ],
+  "engines": {
+    "node": ">=18"
+  },
+  "os": [
+    "darwin",
+    "linux",
+    "win32"
+  ],
+  "cpu": [
+    "x64",
+    "arm64"
+  ],
+  "keywords": [
+    "mcp",
+    "call-graph",
+    "code-intelligence",
+    "static-analysis"
+  ]
+}

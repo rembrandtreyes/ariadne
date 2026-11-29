@@ -1,5 +1,8 @@
 [package]
-name = "ariadne"
+# The crate is published as `ariadne-graph`: `ariadne` on crates.io is an
+# unrelated diagnostics library. The library and the binary keep the name
+# `ariadne`.
+name = "ariadne-graph"
 version = "0.1.0"
 edition = "2021"
 description = "The thread through the labyrinth — universal dependency graph for AI agents"
@@ -7,6 +10,10 @@ license = "MIT OR Apache-2.0"
 repository = "https://github.com/rembrandtreyes/ariadne"
 categories = ["development-tools", "command-line-utilities"]
 keywords = ["dependency-graph", "mcp", "static-analysis", "code-intelligence"]
+
+[lib]
+name = "ariadne"
+path = "src/lib.rs"
 
 [[bin]]
 name = "ariadne"

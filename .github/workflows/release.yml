@@ -1,9 +1,23 @@
 name: Release
 
+# A tag `v*` builds the five binaries, writes checksums.txt and publishes a
+# release. A push that changes how releases are built or installed, on any
+# branch, does everything but publish: the binaries are built, and each
+# installer is run against them from a local directory.
 on:
   push:
     tags:
       - 'v*'
+    branches:
+      - '**'
+    paths:
+      - '.github/workflows/release.yml'
+      - 'install.sh'
+      - 'install.ps1'
+      - 'npm/**'
+      - 'homebrew/**'
+      - 'scripts/release/**'
+  workflow_dispatch:
 
 permissions:
   contents: write
@@ -11,6 +25,7 @@ permissions:
 jobs:
   build:
     strategy:
+      fail-fast: false
       matrix:
         include:
           - target: x86_64-unknown-linux-gnu
@@ -36,7 +51,7 @@ jobs:
         if: matrix.target == 'aarch64-unknown-linux-gnu'
         run: |
           sudo apt-get update
-          sudo apt-get install -y gcc-aarch64-linux-gnu
+          sudo apt-get install -y gcc-aarch64-linux-gnu g++-aarch64-linux-gnu
           echo "CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_LINKER=aarch64-linux-gnu-gcc" >> $GITHUB_ENV
 
       - name: Build
@@ -62,16 +77,104 @@ jobs:
           name: ariadne-${{ matrix.target }}
           path: ariadne-${{ matrix.target }}.*
 
-  release:
+  checksums:
     needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          pattern: ariadne-*
+          merge-multiple: true
+      - name: Write checksums.txt
+        run: |
+          cd dist
+          sha256sum ariadne-* > checksums.txt
+          cat checksums.txt
+      - name: The Homebrew formula can be filled from these checksums
+        run: |
+          python3 scripts/release/update_formula.py 0.0.0 dist/checksums.txt --output /tmp/ariadne.rb
+          ruby -c /tmp/ariadne.rb
+          ! grep -q '0000000000000000' /tmp/ariadne.rb
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-files
+          path: dist/*
+
+  try-installers:
+    name: installers (${{ matrix.os }})
+    needs: checksums
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: release-files
+          path: dist
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - name: install.sh from the built files
+        if: runner.os != 'Windows'
+        run: |
+          ARIADNE_DOWNLOAD_BASE="$PWD/dist" INSTALL_DIR="$PWD/out" bash install.sh
+          ./out/ariadne --version
+
+      - name: install.sh refuses a file that does not match its checksum
+        if: runner.os != 'Windows'
+        run: |
+          cp -r dist tampered
+          for f in tampered/ariadne-*.tar.gz; do echo x >> "$f"; done
+          if ARIADNE_DOWNLOAD_BASE="$PWD/tampered" INSTALL_DIR="$PWD/bad" bash install.sh; then
+            echo "a tampered archive was installed"; exit 1
+          fi
+          test ! -e bad/ariadne
+
+      - name: install.ps1 from the built files
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $env:ARIADNE_DOWNLOAD_BASE = "$PWD\dist"
+          $env:ARIADNE_INSTALL_DIR = "$PWD\out"
+          ./install.ps1
+          & "$PWD\out\ariadne.exe" --version
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+
+      - name: The npm package from the built files
+        shell: bash
+        run: |
+          (cd npm && node test.js && npm pack)
+          mkdir try-npm && cd try-npm
+          npm init -y > /dev/null
+          ARIADNE_DOWNLOAD_BASE="$GITHUB_WORKSPACE/dist" npm install ../npm/ariadne-graph-*.tgz
+          npx ariadne --version
+
+      - name: One command with the installed binary
+        shell: bash
+        run: |
+          mkdir try-repo && cd try-repo
+          printf 'def target():\n    return 1\n\n\ndef caller():\n    return target()\n' > app.py
+          HOME="$PWD/../try-home" USERPROFILE="$PWD/../try-home" npx --prefix ../try-npm ariadne install --agent claude
+          test -f .mcp.json && test -f CLAUDE.md && test -f .ariadne.db
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [checksums, try-installers]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/download-artifact@v4
         with:
-          merge-multiple: true
+          name: release-files
+          path: dist
 
       - name: Create Release
         uses: softprops/action-gh-release@v2
         with:
-          files: ariadne-*
+          files: dist/*
           generate_release_notes: true
