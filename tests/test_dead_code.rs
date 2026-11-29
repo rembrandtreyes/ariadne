@@ -238,3 +238,79 @@ fn test_module_symbol_is_entry_point_not_dead() {
         "<module> symbols must all be entry points (is_entry_point=1) and not dead (is_dead=0)"
     );
 }
+
+/// The phase's rules, pinned on a hand-built graph: methods of a class in
+/// the index are entry points (matched by qualified-name prefix, ASCII
+/// case-insensitively), reachability follows linked calls transitively, and
+/// only unreachable functions and methods are marked dead.
+#[test]
+fn test_dead_code_rules_on_a_hand_built_graph() {
+    let db = Database::open_in_memory().unwrap();
+    let conn = db.conn();
+    conn.execute_batch(
+        "INSERT INTO services (id, name, repo_path) VALUES (1, 'svc', '/r');
+         INSERT INTO files (id, service_id, path, absolute_path, language, last_modified, last_indexed)
+         VALUES (1, 1, 'a.py', '/r/a.py', 'python', 0, 0);",
+    )
+    .unwrap();
+    // (id, name, qualified_name, kind, is_exported, is_test)
+    let symbols: &[(i64, &str, &str, &str, bool, bool)] = &[
+        (1, "Shape", "Shape", "class", false, false),
+        (2, "area", "Shape.area", "method", false, false),
+        (3, "Inner", "Shape.Inner", "class", false, false),
+        (4, "go", "Shape.Inner.go", "method", false, false),
+        (5, "scale", "shape.scale", "method", false, false),
+        (6, "orphan", "Ghost.orphan", "method", false, false),
+        (7, "main", "main", "function", false, false),
+        (8, "used", "used", "function", false, false),
+        (9, "deeper", "deeper", "function", false, false),
+        (10, "unused", "unused", "function", false, false),
+        (11, "public_api", "public_api", "function", true, false),
+        (12, "test_it", "test_it", "function", false, true),
+        (
+            13,
+            "only_from_dead",
+            "only_from_dead",
+            "function",
+            false,
+            false,
+        ),
+        (14, "Config", "Config", "struct", false, false),
+    ];
+    for (id, name, qualified, kind, exported, test) in symbols {
+        conn.execute(
+            "INSERT INTO symbols (id, file_id, name, qualified_name, kind, line_start, line_end,
+                                  is_exported, is_test)
+             VALUES (?1, 1, ?2, ?3, ?4, ?1, ?1, ?5, ?6)",
+            rusqlite::params![id, name, qualified, kind, exported, test],
+        )
+        .unwrap();
+    }
+    // main -> used -> deeper; unused -> only_from_dead; an unlinked call.
+    for (caller, callee) in [(7, Some(8)), (8, Some(9)), (10, Some(13)), (7, None)] {
+        conn.execute(
+            "INSERT INTO calls (caller_symbol_id, callee_symbol_id, callee_name, file_id, line)
+             VALUES (?1, ?2, 'x', 1, 1)",
+            rusqlite::params![caller, callee],
+        )
+        .unwrap();
+    }
+
+    detect_dead_code(&db, &RepoConfig::default()).unwrap();
+
+    let flag = |column: &str| -> Vec<i64> {
+        let mut stmt = conn
+            .prepare(&format!(
+                "SELECT id FROM symbols WHERE {column} = 1 ORDER BY id"
+            ))
+            .unwrap();
+        let ids = stmt.query_map([], |row| row.get(0)).unwrap();
+        ids.map(Result::unwrap).collect()
+    };
+    // Methods under a known class, at any nesting and in any letter case,
+    // plus `main`. `Ghost.orphan` has no class in the index.
+    assert_eq!(flag("is_entry_point"), vec![2, 4, 5, 7]);
+    // `orphan`, `unused`, and what only `unused` reaches. A struct is never
+    // marked, whatever calls it.
+    assert_eq!(flag("is_dead"), vec![6, 10, 13]);
+}

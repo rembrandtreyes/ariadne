@@ -2,7 +2,7 @@ use crate::config::RepoConfig;
 use crate::db::Database;
 use anyhow::Context;
 use rusqlite::params;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 /// Phase 7: Multi-pass reachability analysis to detect dead code.
 ///
@@ -50,15 +50,33 @@ pub fn detect_dead_code(db: &Database, config: &RepoConfig) -> anyhow::Result<()
 
     // Mark class methods as entry points — they're called via instance
     // references (obj.method()) which static analysis can't trace without
-    // type inference. Uses qualified_name prefix matching against known classes.
-    conn.execute_batch(
-        "UPDATE symbols SET is_entry_point = 1
-         WHERE kind = 'method' AND EXISTS (
-             SELECT 1 FROM symbols c
-             WHERE c.kind = 'class'
-               AND symbols.qualified_name LIKE c.name || '.%'
-         )",
-    )?;
+    // type inference. A method belongs to a class when its qualified name
+    // starts with that class's name and a dot, compared without regard to
+    // ASCII case. Done in memory: as a correlated `LIKE` subquery this was
+    // quadratic and took most of the index time on a few thousand files.
+    let class_names: HashSet<String> = conn
+        .prepare("SELECT DISTINCT lower(name) FROM symbols WHERE kind = 'class'")?
+        .query_map([], |row| row.get(0))?
+        .collect::<Result<_, _>>()?;
+    if !class_names.is_empty() {
+        let methods: Vec<(i64, String)> = conn
+            .prepare(
+                "SELECT id, qualified_name FROM symbols
+                 WHERE kind = 'method' AND is_entry_point = 0",
+            )?
+            .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?
+            .collect::<Result<_, _>>()?;
+        let mut mark = conn.prepare("UPDATE symbols SET is_entry_point = 1 WHERE id = ?1")?;
+        for (id, qualified_name) in methods {
+            let lowered = qualified_name.to_ascii_lowercase();
+            let in_class = lowered
+                .match_indices('.')
+                .any(|(dot, _)| class_names.contains(&lowered[..dot]));
+            if in_class {
+                mark.execute(params![id])?;
+            }
+        }
+    }
 
     // Mark user-configured entry points from ariadne.toml
     if let Some(entry_points) = &config.entry_points {
@@ -86,25 +104,27 @@ pub fn detect_dead_code(db: &Database, config: &RepoConfig) -> anyhow::Result<()
         .query_map([], |row| row.get(0))?
         .collect::<Result<Vec<_>, _>>()?;
 
+    // Linked call edges, loaded once.
+    let mut callees_of: HashMap<i64, Vec<i64>> = HashMap::new();
+    {
+        let mut edge_stmt = conn.prepare(
+            "SELECT DISTINCT caller_symbol_id, callee_symbol_id FROM calls
+             WHERE callee_symbol_id IS NOT NULL",
+        )?;
+        let edges = edge_stmt.query_map([], |row| Ok((row.get::<_, i64>(0)?, row.get(1)?)))?;
+        for edge in edges {
+            let (caller, callee) = edge?;
+            callees_of.entry(caller).or_default().push(callee);
+        }
+    }
+
     let mut queue: Vec<i64> = seeds;
     while let Some(sym_id) = queue.pop() {
-        if reachable.contains(&sym_id) {
+        if !reachable.insert(sym_id) {
             continue;
         }
-        reachable.insert(sym_id);
-
-        // Find all symbols called by this symbol
-        let mut callee_stmt = conn.prepare(
-            "SELECT DISTINCT callee_symbol_id FROM calls WHERE caller_symbol_id = ?1 AND callee_symbol_id IS NOT NULL",
-        )?;
-        let callees: Vec<i64> = callee_stmt
-            .query_map(params![sym_id], |row| row.get(0))?
-            .collect::<Result<Vec<_>, _>>()?;
-
-        for callee_id in callees {
-            if !reachable.contains(&callee_id) {
-                queue.push(callee_id);
-            }
+        if let Some(callees) = callees_of.get(&sym_id) {
+            queue.extend(callees.iter().filter(|c| !reachable.contains(c)));
         }
     }
 
@@ -115,12 +135,10 @@ pub fn detect_dead_code(db: &Database, config: &RepoConfig) -> anyhow::Result<()
         .query_map([], |row| row.get(0))?
         .collect::<Result<Vec<_>, _>>()?;
 
+    let mut mark_dead = conn.prepare("UPDATE symbols SET is_dead = 1 WHERE id = ?1")?;
     for func_id in all_funcs {
         if !reachable.contains(&func_id) {
-            conn.execute(
-                "UPDATE symbols SET is_dead = 1 WHERE id = ?1",
-                params![func_id],
-            )?;
+            mark_dead.execute(params![func_id])?;
         }
     }
 
