@@ -1,0 +1,1181 @@
+//! `ariadne check`: one verdict for a change.
+//!
+//! A change is the working tree against a base revision. The repository is
+//! indexed twice, once as it was at the base and once as it is now, and the
+//! two indexes are compared. What is reported is what the change did: a
+//! caller left calling a function that is gone, a call cycle or a rule
+//! breach that was not there before, a signature changed under callers
+//! that were not touched. Around that the report says what the change
+//! reaches and which tests to run.
+
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
+use std::path::{Path, PathBuf};
+
+use anyhow::Context;
+use serde::Serialize;
+use serde_json::{json, Value};
+
+use crate::config::{ArchRule, RuleSeverity};
+use crate::db::Database;
+
+/// Entries listed under one finding, and tests listed in a report.
+const MAX_RELATED: usize = 25;
+const MAX_TESTS: usize = 200;
+/// A changed file is high risk when this many functions outside the change
+/// call into what it touches and no test reaches it.
+const MANY_CALLERS: usize = 10;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize)]
+#[serde(rename_all = "UPPERCASE")]
+pub enum Verdict {
+    Pass,
+    Warn,
+    Block,
+}
+
+impl Verdict {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Verdict::Pass => "PASS",
+            Verdict::Warn => "WARN",
+            Verdict::Block => "BLOCK",
+        }
+    }
+}
+
+/// A function named in a finding.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize)]
+pub struct Place {
+    pub file: String,
+    pub line: u32,
+    pub name: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct Finding {
+    pub level: Verdict,
+    /// One of the ids in `RULES`.
+    pub rule: &'static str,
+    pub message: String,
+    pub file: Option<String>,
+    pub line: Option<u32>,
+    /// The functions the message is about, nearest the cause first.
+    pub related: Vec<Place>,
+    /// How many more there are than `related` lists.
+    pub related_omitted: usize,
+}
+
+/// A function whose lines the change touches.
+#[derive(Debug, Clone, Serialize)]
+pub struct Touched {
+    pub file: String,
+    pub name: String,
+    pub line: u32,
+    /// Functions that call it.
+    pub callers: usize,
+    /// Of those, the ones whose call the change did not touch.
+    pub callers_outside_change: usize,
+    /// Functions that reach it through any chain of calls.
+    pub reach: usize,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct TestRef {
+    pub file: String,
+    pub name: String,
+    /// Calls between the test and the nearest touched function; 0 when the
+    /// test itself was changed.
+    pub distance: u32,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct FileRisk {
+    pub file: String,
+    pub level: &'static str,
+    pub reasons: Vec<String>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct Report {
+    pub verdict: Verdict,
+    /// The base revision the working tree is compared with.
+    pub base: String,
+    pub changed_files: usize,
+    pub touched: Vec<Touched>,
+    /// Tests to run, nearest first.
+    pub affected_tests: Vec<TestRef>,
+    pub affected_tests_omitted: usize,
+    pub risks: Vec<FileRisk>,
+    pub findings: Vec<Finding>,
+}
+
+/// The ids a finding can carry, with what each means.
+pub const RULES: &[(&str, &str)] = &[
+    (
+        "broken-callers",
+        "A function this change removes or renames is still called.",
+    ),
+    (
+        "new-cycle",
+        "The change closes a cycle of calls across files that was not there before.",
+    ),
+    (
+        "rule-violation",
+        "The change breaks an architecture rule of ariadne.toml that held before.",
+    ),
+    (
+        "signature-changed",
+        "A function's signature changed and callers of it were left as they were.",
+    ),
+    (
+        "file-risk",
+        "A changed file is called from many places and no test reaches what changed.",
+    ),
+    (
+        "parse-errors",
+        "A changed file has syntax errors, so the index may miss part of it.",
+    ),
+];
+
+// ---------------------------------------------------------------------------
+// The change
+// ---------------------------------------------------------------------------
+
+/// One file of the change.
+#[derive(Debug, Clone)]
+pub struct Change {
+    /// Path now, relative to the repository root, with forward slashes.
+    pub path: String,
+    /// Path at the base, when the file was renamed.
+    pub old_path: Option<String>,
+    pub deleted: bool,
+    /// Changed line ranges in the file as it is now, inclusive. A new file
+    /// is one range over all of it.
+    pub lines: Vec<(u32, u32)>,
+}
+
+struct Changes {
+    by_path: HashMap<String, Change>,
+    /// Base path of a renamed file to its path now.
+    renamed: HashMap<String, String>,
+}
+
+impl Changes {
+    fn new(changes: &[Change]) -> Self {
+        let mut by_path = HashMap::new();
+        let mut renamed = HashMap::new();
+        for change in changes {
+            if let Some(old) = &change.old_path {
+                renamed.insert(old.clone(), change.path.clone());
+            }
+            by_path.insert(change.path.clone(), change.clone());
+        }
+        Self { by_path, renamed }
+    }
+
+    /// Where a base file is now.
+    fn now(&self, base_path: &str) -> String {
+        self.renamed
+            .get(base_path)
+            .cloned()
+            .unwrap_or_else(|| base_path.to_string())
+    }
+
+    /// Is this line of this file part of the change?
+    fn covers(&self, file: &str, line: u32) -> bool {
+        self.by_path.get(file).is_some_and(|change| {
+            change
+                .lines
+                .iter()
+                .any(|&(from, to)| from <= line && line <= to)
+        })
+    }
+
+    fn touches(&self, file: &str, start: u32, end: u32) -> bool {
+        self.by_path.get(file).is_some_and(|change| {
+            change
+                .lines
+                .iter()
+                .any(|&(from, to)| from <= end && start <= to)
+        })
+    }
+}
+
+// ---------------------------------------------------------------------------
+// An index, as the comparison needs it
+// ---------------------------------------------------------------------------
+
+#[derive(Debug, Clone)]
+struct Func {
+    id: i64,
+    file: String,
+    name: String,
+    qualified: String,
+    start: u32,
+    end: u32,
+    test: bool,
+    signature: String,
+}
+
+impl Func {
+    fn place(&self) -> Place {
+        Place {
+            file: self.file.clone(),
+            line: self.start,
+            name: self.name.clone(),
+        }
+    }
+}
+
+struct Snapshot {
+    funcs: HashMap<i64, Func>,
+    /// (file, qualified name) to id.
+    by_key: HashMap<(String, String), i64>,
+    /// Callee to (caller, line of the call).
+    callers: HashMap<i64, Vec<(i64, u32)>>,
+    /// Caller to callees.
+    callees: HashMap<i64, Vec<i64>>,
+    /// Caller to the calls it makes that reach no definition: (name, line).
+    unlinked: HashMap<i64, Vec<(String, u32)>>,
+}
+
+/// The last segment of a call as written: `a.b.c` and `a::b::c` call `c`.
+fn called_name(written: &str) -> &str {
+    written.rsplit(['.', ':']).next().unwrap_or(written)
+}
+
+fn spaceless(text: &str) -> String {
+    text.split_whitespace().collect()
+}
+
+impl Snapshot {
+    fn load(db: &Database) -> anyhow::Result<Self> {
+        let conn = db.conn();
+        let mut stmt = conn.prepare(
+            "SELECT s.id, f.path, s.name, s.qualified_name, s.line_start, s.line_end,
+                    COALESCE(s.decorators, ''), COALESCE(s.signature, '')
+             FROM symbols s JOIN files f ON f.id = s.file_id
+             WHERE s.kind IN ('function', 'method') AND s.name NOT LIKE '<%'
+             ORDER BY f.path, s.line_start, s.id",
+        )?;
+        let rows = stmt.query_map([], |row| {
+            let decorators: String = row.get(6)?;
+            Ok(Func {
+                id: row.get(0)?,
+                file: row.get(1)?,
+                name: row.get(2)?,
+                qualified: row.get(3)?,
+                start: row.get(4)?,
+                end: row.get(5)?,
+                test: decorators.contains("\"test_fn\""),
+                signature: row.get(7)?,
+            })
+        })?;
+        let mut funcs = HashMap::new();
+        let mut by_key = HashMap::new();
+        for func in rows {
+            let func = func?;
+            by_key
+                .entry((func.file.clone(), func.qualified.clone()))
+                .or_insert(func.id);
+            funcs.insert(func.id, func);
+        }
+
+        let mut callers: HashMap<i64, Vec<(i64, u32)>> = HashMap::new();
+        let mut callees: HashMap<i64, Vec<i64>> = HashMap::new();
+        let mut unlinked: HashMap<i64, Vec<(String, u32)>> = HashMap::new();
+        let mut stmt = conn.prepare(
+            "SELECT caller_symbol_id, callee_symbol_id, callee_name, line, resolution
+             FROM calls ORDER BY file_id, line, id",
+        )?;
+        let mut rows = stmt.query([])?;
+        while let Some(row) = rows.next()? {
+            let caller: i64 = row.get(0)?;
+            let callee: Option<i64> = row.get(1)?;
+            if !funcs.contains_key(&caller) {
+                continue;
+            }
+            match callee {
+                Some(callee) if funcs.contains_key(&callee) => {
+                    callers
+                        .entry(callee)
+                        .or_default()
+                        .push((caller, row.get(3)?));
+                    callees.entry(caller).or_default().push(callee);
+                }
+                Some(_) => {}
+                None => {
+                    let resolution: String = row.get(4)?;
+                    // Calls the resolver placed outside the repository's
+                    // functions for a reason of their own are not candidates.
+                    if matches!(
+                        resolution.as_str(),
+                        "builtin" | "macro" | "constructor" | "local"
+                    ) {
+                        continue;
+                    }
+                    let written: String = row.get(2)?;
+                    unlinked
+                        .entry(caller)
+                        .or_default()
+                        .push((called_name(&written).to_string(), row.get(3)?));
+                }
+            }
+        }
+        Ok(Self {
+            funcs,
+            by_key,
+            callers,
+            callees,
+            unlinked,
+        })
+    }
+
+    fn func(&self, id: i64) -> &Func {
+        &self.funcs[&id]
+    }
+
+    /// Every function that reaches one of `from`, with its distance.
+    fn upstream(&self, from: &[i64]) -> HashMap<i64, u32> {
+        let mut distance: HashMap<i64, u32> = from.iter().map(|&id| (id, 0)).collect();
+        let mut queue: VecDeque<i64> = from.iter().copied().collect();
+        while let Some(id) = queue.pop_front() {
+            let next = distance[&id] + 1;
+            for &(caller, _) in self.callers.get(&id).map(Vec::as_slice).unwrap_or(&[]) {
+                if let std::collections::hash_map::Entry::Vacant(slot) = distance.entry(caller) {
+                    slot.insert(next);
+                    queue.push_back(caller);
+                }
+            }
+        }
+        distance
+    }
+
+    /// Groups of functions that call each other in a cycle, each as the
+    /// sorted keys of its members.
+    fn cycles(&self) -> BTreeSet<Vec<(String, String)>> {
+        // Tarjan's strongly connected components, without recursion.
+        let mut ids: Vec<i64> = self.funcs.keys().copied().collect();
+        ids.sort_unstable();
+        let mut index_of: HashMap<i64, usize> = HashMap::new();
+        let mut low: HashMap<i64, usize> = HashMap::new();
+        let mut on_stack: HashSet<i64> = HashSet::new();
+        let mut stack: Vec<i64> = Vec::new();
+        let mut next_index = 0usize;
+        let mut found = BTreeSet::new();
+        let no_callees: Vec<i64> = Vec::new();
+
+        for &root in &ids {
+            if index_of.contains_key(&root) {
+                continue;
+            }
+            let mut work: Vec<(i64, usize)> = vec![(root, 0)];
+            while let Some(&mut (node, ref mut at)) = work.last_mut() {
+                if *at == 0 {
+                    index_of.insert(node, next_index);
+                    low.insert(node, next_index);
+                    next_index += 1;
+                    stack.push(node);
+                    on_stack.insert(node);
+                }
+                let callees = self.callees.get(&node).unwrap_or(&no_callees);
+                if let Some(&callee) = callees.get(*at) {
+                    *at += 1;
+                    if !index_of.contains_key(&callee) {
+                        work.push((callee, 0));
+                    } else if on_stack.contains(&callee) {
+                        let reached = index_of[&callee].min(low[&node]);
+                        low.insert(node, reached);
+                    }
+                    continue;
+                }
+                work.pop();
+                if let Some(&(parent, _)) = work.last() {
+                    let reached = low[&node].min(low[&parent]);
+                    low.insert(parent, reached);
+                }
+                if low[&node] == index_of[&node] {
+                    let mut members = Vec::new();
+                    while let Some(member) = stack.pop() {
+                        on_stack.remove(&member);
+                        members.push(member);
+                        if member == node {
+                            break;
+                        }
+                    }
+                    let recursive = members.len() == 1
+                        && self.callees.get(&node).is_some_and(|c| c.contains(&node));
+                    if members.len() > 1 || recursive {
+                        let mut keys: Vec<(String, String)> = members
+                            .iter()
+                            .map(|id| {
+                                let f = self.func(*id);
+                                (f.file.clone(), f.qualified.clone())
+                            })
+                            .collect();
+                        keys.sort();
+                        found.insert(keys);
+                    }
+                }
+            }
+        }
+        found
+    }
+}
+
+// ---------------------------------------------------------------------------
+// The comparison
+// ---------------------------------------------------------------------------
+
+fn finding(
+    level: Verdict,
+    rule: &'static str,
+    message: String,
+    at: Option<&Place>,
+    mut related: Vec<Place>,
+) -> Finding {
+    related.sort();
+    related.dedup();
+    let omitted = related.len().saturating_sub(MAX_RELATED);
+    related.truncate(MAX_RELATED);
+    Finding {
+        level,
+        rule,
+        message,
+        file: at.map(|p| p.file.clone()),
+        line: at.map(|p| p.line),
+        related,
+        related_omitted: omitted,
+    }
+}
+
+fn plural(n: usize, one: &str, many: &str) -> String {
+    format!("{n} {}", if n == 1 { one } else { many })
+}
+
+/// Compare the index of the base with the index of the working tree.
+///
+/// `base` and `head` are indexes of the same repository at the two ends of
+/// the change; `changes` says which files and lines differ; `rules` are
+/// the architecture rules as they are now.
+pub fn check(
+    base: &Database,
+    head: &Database,
+    changes: &[Change],
+    rules: &[ArchRule],
+    base_name: &str,
+) -> anyhow::Result<Report> {
+    let diff = Changes::new(changes);
+    let old = Snapshot::load(base)?;
+    let new = Snapshot::load(head)?;
+    let mut findings = Vec::new();
+
+    // --- Functions that are gone, and who still calls them ---------------
+    let mut removed: Vec<&Func> = old
+        .funcs
+        .values()
+        .filter(|f| {
+            !new.by_key
+                .contains_key(&(diff.now(&f.file), f.qualified.clone()))
+        })
+        .collect();
+    removed.sort_by(|a, b| (&a.file, a.start).cmp(&(&b.file, b.start)));
+    for gone in removed {
+        let mut still_calling = Vec::new();
+        for &(caller, _) in old.callers.get(&gone.id).map(Vec::as_slice).unwrap_or(&[]) {
+            let was = old.func(caller);
+            let key = (diff.now(&was.file), was.qualified.clone());
+            let Some(&now) = new.by_key.get(&key) else {
+                continue;
+            };
+            let dangling = new
+                .unlinked
+                .get(&now)
+                .is_some_and(|calls| calls.iter().any(|(name, _)| *name == gone.name));
+            if dangling {
+                still_calling.push(new.func(now).place());
+            }
+        }
+        if !still_calling.is_empty() {
+            still_calling.sort();
+            still_calling.dedup();
+            let at = still_calling[0].clone();
+            findings.push(finding(
+                Verdict::Block,
+                "broken-callers",
+                format!(
+                    "`{}` ({}) is removed or renamed by this change, but {} still {} it.",
+                    gone.name,
+                    gone.file,
+                    plural(still_calling.len(), "function", "functions"),
+                    if still_calling.len() == 1 {
+                        "calls"
+                    } else {
+                        "call"
+                    },
+                ),
+                Some(&at),
+                still_calling,
+            ));
+        }
+    }
+
+    // --- Signatures changed under callers that were not touched ----------
+    let mut kept: Vec<(&Func, &Func)> =
+        new.funcs
+            .values()
+            .filter_map(|now| {
+                let was = old.funcs.values().find(|was| {
+                    diff.now(&was.file) == now.file && was.qualified == now.qualified
+                })?;
+                Some((was, now))
+            })
+            .filter(|(was, now)| spaceless(&was.signature) != spaceless(&now.signature))
+            .collect();
+    kept.sort_by(|a, b| (&a.1.file, a.1.start).cmp(&(&b.1.file, b.1.start)));
+    for (_, now) in kept {
+        let untouched: Vec<Place> = new
+            .callers
+            .get(&now.id)
+            .map(Vec::as_slice)
+            .unwrap_or(&[])
+            .iter()
+            .filter(|&&(caller, line)| !diff.covers(&new.func(caller).file, line))
+            .map(|&(caller, _)| new.func(caller).place())
+            .collect();
+        if !untouched.is_empty() {
+            let mut distinct = untouched.clone();
+            distinct.sort();
+            distinct.dedup();
+            findings.push(finding(
+                Verdict::Warn,
+                "signature-changed",
+                format!(
+                    "The signature of `{}` changed, and {} it {} not touched by this change.",
+                    now.name,
+                    plural(distinct.len(), "function that calls", "functions that call"),
+                    if distinct.len() == 1 { "was" } else { "were" },
+                ),
+                Some(&now.place()),
+                untouched,
+            ));
+        }
+    }
+
+    // --- Call cycles that were not there before ---------------------------
+    let before: BTreeSet<Vec<(String, String)>> = old
+        .cycles()
+        .into_iter()
+        .map(|cycle| {
+            let mut moved: Vec<(String, String)> = cycle
+                .into_iter()
+                .map(|(file, name)| (diff.now(&file), name))
+                .collect();
+            moved.sort();
+            moved
+        })
+        .collect();
+    for cycle in new.cycles() {
+        let in_change = cycle
+            .iter()
+            .any(|(file, _)| diff.by_path.contains_key(file));
+        // Functions of one file calling each other, or one calling itself,
+        // is how recursion is written. A cycle is reported when it runs
+        // through more than one file.
+        let files: BTreeSet<&String> = cycle.iter().map(|(file, _)| file).collect();
+        if before.contains(&cycle) || !in_change || files.len() < 2 {
+            continue;
+        }
+        let members: Vec<Place> = cycle
+            .iter()
+            .filter_map(|key| new.by_key.get(key))
+            .map(|id| new.func(*id).place())
+            .collect();
+        let names: Vec<String> = members.iter().map(|m| format!("`{}`", m.name)).collect();
+        let at = members.first().cloned();
+        findings.push(finding(
+            Verdict::Warn,
+            "new-cycle",
+            format!(
+                "This change closes a cycle of calls among {} in {}: {}.",
+                plural(members.len(), "function", "functions"),
+                plural(files.len(), "file", "files"),
+                names.iter().take(6).cloned().collect::<Vec<_>>().join(", ")
+            ),
+            at.as_ref(),
+            members,
+        ));
+    }
+
+    // --- Architecture rules that held before ------------------------------
+    if !rules.is_empty() {
+        let key = |v: &super::arch_rules::RuleViolation, from: String| {
+            (
+                v.rule_name.clone(),
+                from,
+                v.to_file.clone(),
+                v.to_symbol.clone().unwrap_or_default(),
+            )
+        };
+        let held_before: HashSet<_> = super::arch_rules::check_rules(base, rules)?
+            .violations
+            .iter()
+            .map(|v| key(v, diff.now(&v.from_file)))
+            .collect();
+        let severity: HashMap<&str, &RuleSeverity> = rules
+            .iter()
+            .map(|rule| (rule.name.as_str(), &rule.severity))
+            .collect();
+        let mut seen = HashSet::new();
+        for violation in super::arch_rules::check_rules(head, rules)?.violations {
+            let this = key(&violation, violation.from_file.clone());
+            if held_before.contains(&this) || !seen.insert(this) {
+                continue;
+            }
+            let level = match severity.get(violation.rule_name.as_str()) {
+                Some(RuleSeverity::Warning) => Verdict::Warn,
+                _ => Verdict::Block,
+            };
+            let at = Place {
+                file: violation.from_file.clone(),
+                line: violation.line.unwrap_or(1),
+                name: violation.to_symbol.clone().unwrap_or_default(),
+            };
+            findings.push(finding(
+                level,
+                "rule-violation",
+                format!(
+                    "Rule `{}`: {} now depends on {}{}.",
+                    violation.rule_name,
+                    violation.from_file,
+                    violation.to_file,
+                    violation
+                        .to_symbol
+                        .as_deref()
+                        .map(|s| format!(" (`{s}`)"))
+                        .unwrap_or_default(),
+                ),
+                Some(&at),
+                Vec::new(),
+            ));
+        }
+    }
+
+    // --- What the change touches and reaches -------------------------------
+    let mut touched_funcs: Vec<&Func> = new
+        .funcs
+        .values()
+        .filter(|f| diff.touches(&f.file, f.start, f.end))
+        .collect();
+    touched_funcs.sort_by(|a, b| (&a.file, a.start).cmp(&(&b.file, b.start)));
+    let touched: Vec<Touched> = touched_funcs
+        .iter()
+        .map(|f| {
+            let calls = new.callers.get(&f.id).map(Vec::as_slice).unwrap_or(&[]);
+            let callers: HashSet<i64> = calls.iter().map(|&(c, _)| c).collect();
+            let outside: HashSet<i64> = calls
+                .iter()
+                .filter(|&&(c, line)| !diff.covers(&new.func(c).file, line))
+                .map(|&(c, _)| c)
+                .collect();
+            Touched {
+                file: f.file.clone(),
+                name: f.name.clone(),
+                line: f.start,
+                callers: callers.len(),
+                callers_outside_change: outside.len(),
+                reach: new.upstream(&[f.id]).len() - 1,
+            }
+        })
+        .collect();
+
+    let touched_ids: Vec<i64> = touched_funcs.iter().map(|f| f.id).collect();
+    let reached = new.upstream(&touched_ids);
+    let mut tests: Vec<TestRef> = reached
+        .iter()
+        .map(|(id, distance)| (new.func(*id), *distance))
+        .filter(|(f, _)| f.test)
+        .map(|(f, distance)| TestRef {
+            file: f.file.clone(),
+            name: f.name.clone(),
+            distance,
+        })
+        .collect();
+    tests.sort_by(|a, b| (a.distance, &a.file, &a.name).cmp(&(b.distance, &b.file, &b.name)));
+    let tests_omitted = tests.len().saturating_sub(MAX_TESTS);
+    tests.truncate(MAX_TESTS);
+
+    // --- Risk of each changed file ------------------------------------------
+    let parse_errors: HashMap<String, u32> = {
+        let mut stmt = head
+            .conn()
+            .prepare("SELECT path, parse_error_count FROM files WHERE parse_error_count > 0")?;
+        let rows = stmt.query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?;
+        rows.collect::<Result<_, _>>()?
+    };
+    let mut by_file: BTreeMap<&str, Vec<&Func>> = BTreeMap::new();
+    for f in &touched_funcs {
+        by_file.entry(f.file.as_str()).or_default().push(f);
+    }
+    let mut risks = Vec::new();
+    let mut paths: Vec<&String> = diff
+        .by_path
+        .iter()
+        .filter(|(_, change)| !change.deleted)
+        .map(|(path, _)| path)
+        .collect();
+    paths.sort();
+    for path in paths {
+        let funcs = by_file.get(path.as_str()).cloned().unwrap_or_default();
+        let ids: Vec<i64> = funcs.iter().map(|f| f.id).collect();
+        let mut outside: HashSet<i64> = HashSet::new();
+        for f in &funcs {
+            for &(caller, line) in new.callers.get(&f.id).map(Vec::as_slice).unwrap_or(&[]) {
+                if !diff.covers(&new.func(caller).file, line) {
+                    outside.insert(caller);
+                }
+            }
+        }
+        let reaching_tests = new
+            .upstream(&ids)
+            .keys()
+            .filter(|id| new.func(**id).test)
+            .count();
+        let mut reasons = Vec::new();
+        if !outside.is_empty() {
+            reasons.push(format!(
+                "{} outside the change {} what it touches",
+                plural(outside.len(), "function", "functions"),
+                if outside.len() == 1 { "calls" } else { "call" }
+            ));
+        }
+        if !funcs.is_empty() && reaching_tests == 0 {
+            reasons.push("no test reaches what changed".to_string());
+        }
+        if let Some(errors) = parse_errors.get(path.as_str()) {
+            reasons.push(format!(
+                "{} in the file",
+                plural(*errors as usize, "syntax error", "syntax errors")
+            ));
+            findings.push(finding(
+                Verdict::Warn,
+                "parse-errors",
+                format!(
+                    "{path} has {}: the index may miss functions or calls in it.",
+                    plural(*errors as usize, "syntax error", "syntax errors")
+                ),
+                Some(&Place {
+                    file: path.clone(),
+                    line: 1,
+                    name: String::new(),
+                }),
+                Vec::new(),
+            ));
+        }
+        let untested = !funcs.is_empty() && reaching_tests == 0;
+        let level = if outside.len() >= MANY_CALLERS && untested {
+            "high"
+        } else if outside.len() >= MANY_CALLERS || (!outside.is_empty() && untested) {
+            "medium"
+        } else {
+            "low"
+        };
+        if level == "high" {
+            findings.push(finding(
+                Verdict::Warn,
+                "file-risk",
+                format!(
+                    "{path}: {} outside the change call what it touches, and no test reaches it.",
+                    plural(outside.len(), "function", "functions")
+                ),
+                Some(&Place {
+                    file: path.clone(),
+                    line: funcs.first().map(|f| f.start).unwrap_or(1),
+                    name: String::new(),
+                }),
+                outside.iter().map(|id| new.func(*id).place()).collect(),
+            ));
+        }
+        risks.push(FileRisk {
+            file: path.clone(),
+            level,
+            reasons,
+        });
+    }
+
+    findings.sort_by(|a, b| {
+        (std::cmp::Reverse(a.level), a.rule, &a.file, a.line).cmp(&(
+            std::cmp::Reverse(b.level),
+            b.rule,
+            &b.file,
+            b.line,
+        ))
+    });
+    let verdict = findings
+        .iter()
+        .map(|f| f.level)
+        .max()
+        .unwrap_or(Verdict::Pass);
+    Ok(Report {
+        verdict,
+        base: base_name.to_string(),
+        changed_files: changes.len(),
+        touched,
+        affected_tests: tests,
+        affected_tests_omitted: tests_omitted,
+        risks,
+        findings,
+    })
+}
+
+// ---------------------------------------------------------------------------
+// From a repository
+// ---------------------------------------------------------------------------
+
+/// A directory that is removed when it goes out of scope.
+struct Scratch(PathBuf);
+
+impl Scratch {
+    fn new() -> anyhow::Result<Self> {
+        let unique = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0);
+        let path =
+            std::env::temp_dir().join(format!("ariadne-check-{}-{unique}", std::process::id()));
+        std::fs::create_dir_all(&path)?;
+        Ok(Self(path))
+    }
+}
+
+impl Drop for Scratch {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+/// The base of a range. The other end is always the working tree, which is
+/// what the index describes.
+fn base_of(range: &str) -> anyhow::Result<&str> {
+    match range.split_once("..") {
+        None => Ok(range),
+        Some((base, "HEAD" | "")) => Ok(base.trim_end_matches('.')),
+        Some((_, head)) => anyhow::bail!(
+            "`ariadne check` compares a base with the working tree, which is what the index \
+             describes; `{head}` is not it. Check `{head}` out and give the base alone."
+        ),
+    }
+}
+
+fn slashed(path: &Path) -> String {
+    path.to_string_lossy().replace('\\', "/")
+}
+
+/// The files of the working tree that differ from `base`, with the changed
+/// lines of each, for the part of the repository under `prefix`.
+fn changes_since(
+    repo: &git2::Repository,
+    base: &git2::Tree<'_>,
+    prefix: &Path,
+) -> anyhow::Result<Vec<Change>> {
+    let mut options = git2::DiffOptions::new();
+    options
+        .include_untracked(true)
+        .recurse_untracked_dirs(true)
+        .context_lines(0);
+    let mut diff = repo.diff_tree_to_workdir_with_index(Some(base), Some(&mut options))?;
+    let mut find = git2::DiffFindOptions::new();
+    find.renames(true);
+    diff.find_similar(Some(&mut find))?;
+
+    let under = |path: Option<&Path>| -> Option<String> {
+        let path = path?;
+        let inside = path.strip_prefix(prefix).ok()?;
+        Some(slashed(inside))
+    };
+    let mut changes: BTreeMap<String, Change> = BTreeMap::new();
+    for (at, delta) in diff.deltas().enumerate() {
+        let new_path = under(delta.new_file().path());
+        let old_path = under(delta.old_file().path());
+        let deleted = delta.status() == git2::Delta::Deleted;
+        let Some(path) = (if deleted { old_path.clone() } else { new_path }) else {
+            continue;
+        };
+        if path.starts_with(".ariadne.db") {
+            continue;
+        }
+        let mut lines = Vec::new();
+        if !deleted {
+            match git2::Patch::from_diff(&diff, at)? {
+                Some(patch) => {
+                    for hunk in 0..patch.num_hunks() {
+                        let (header, _) = patch.hunk(hunk)?;
+                        let start = header.new_start().max(1);
+                        // A hunk that only deletes has no lines of its own:
+                        // it sits at the line the deletion happened on.
+                        let count = header.new_lines().max(1);
+                        lines.push((start, start + count - 1));
+                    }
+                }
+                // No text patch (a new untracked file, a binary): all of it.
+                None => lines.push((1, u32::MAX)),
+            }
+            if lines.is_empty() {
+                lines.push((1, u32::MAX));
+            }
+        }
+        let renamed = delta.status() == git2::Delta::Renamed && old_path.as_deref() != Some(&path);
+        changes.insert(
+            path.clone(),
+            Change {
+                path,
+                old_path: if renamed { old_path } else { None },
+                deleted,
+                lines,
+            },
+        );
+    }
+    Ok(changes.into_values().collect())
+}
+
+/// Write the files of `tree` under `prefix` into `into`.
+fn export(
+    repo: &git2::Repository,
+    tree: &git2::Tree<'_>,
+    prefix: &Path,
+    into: &Path,
+) -> anyhow::Result<()> {
+    let mut failure = None;
+    tree.walk(git2::TreeWalkMode::PreOrder, |dir, entry| {
+        if entry.kind() != Some(git2::ObjectType::Blob) {
+            return git2::TreeWalkResult::Ok;
+        }
+        let Some(name) = entry.name() else {
+            return git2::TreeWalkResult::Ok;
+        };
+        let path = Path::new(dir).join(name);
+        let Ok(inside) = path.strip_prefix(prefix) else {
+            return git2::TreeWalkResult::Ok;
+        };
+        let written = (|| -> anyhow::Result<()> {
+            let blob = repo.find_blob(entry.id())?;
+            let target = into.join(inside);
+            if let Some(parent) = target.parent() {
+                std::fs::create_dir_all(parent)?;
+            }
+            std::fs::write(target, blob.content())?;
+            Ok(())
+        })();
+        match written {
+            Ok(()) => git2::TreeWalkResult::Ok,
+            Err(e) => {
+                failure = Some(e);
+                git2::TreeWalkResult::Abort
+            }
+        }
+    })?;
+    match failure {
+        Some(e) => Err(e),
+        None => Ok(()),
+    }
+}
+
+/// The verdict of the working tree of the repository at `root` against the
+/// base of `range` (`HEAD`, `origin/main`, `origin/main..HEAD`).
+///
+/// The index in `.ariadne.db` is built when missing and caught up with the
+/// working tree first. The base revision is exported to a scratch
+/// directory and indexed in memory; the repository itself is not touched.
+pub fn check_repository(root: &Path, range: &str) -> anyhow::Result<Report> {
+    let root = std::fs::canonicalize(root)
+        .with_context(|| format!("no such directory: {}", root.display()))?;
+    let base_name = base_of(range)?;
+    let repo = git2::Repository::discover(&root)
+        .with_context(|| format!("{} is not in a git repository", root.display()))?;
+    let workdir = repo
+        .workdir()
+        .context("the repository has no working tree")?;
+    let workdir = std::fs::canonicalize(workdir)?;
+    let prefix = root
+        .strip_prefix(&workdir)
+        .unwrap_or(Path::new(""))
+        .to_path_buf();
+    let base_tree = repo
+        .revparse_single(base_name)
+        .with_context(|| format!("unknown revision `{base_name}`"))?
+        .peel_to_tree()?;
+
+    let changes = changes_since(&repo, &base_tree, &prefix)?;
+
+    // The working tree's index: built when missing, caught up otherwise.
+    let db_path = root.join(crate::commands::DB_FILENAME);
+    let existed = db_path.exists();
+    let head = Database::open(&db_path)?;
+    let config = crate::config::repo::load(&root)?;
+    if existed {
+        crate::mcp::freshness::reconcile(&head, &root, &config)?;
+    } else {
+        crate::commands::index::build_index(&head, &root)?;
+    }
+
+    // The base, indexed from a copy of its files.
+    let scratch = Scratch::new()?;
+    export(&repo, &base_tree, &prefix, &scratch.0)?;
+    let base = Database::open_in_memory()?;
+    crate::commands::index::build_index(&base, &scratch.0)?;
+
+    check(&base, &head, &changes, &config.rules, base_name)
+}
+
+// ---------------------------------------------------------------------------
+// Output
+// ---------------------------------------------------------------------------
+
+/// The report as Markdown, for a pull request comment or a terminal.
+pub fn to_markdown(report: &Report) -> String {
+    let mut out = String::new();
+    out.push_str(&format!(
+        "## Ariadne check: {}\n\n",
+        report.verdict.as_str()
+    ));
+    out.push_str(&format!(
+        "{} against `{}`. {} touched, {} to run.\n",
+        plural(report.changed_files, "file changed", "files changed"),
+        report.base,
+        plural(report.touched.len(), "function", "functions"),
+        plural(
+            report.affected_tests.len() + report.affected_tests_omitted,
+            "test",
+            "tests"
+        ),
+    ));
+    if !report.findings.is_empty() {
+        out.push_str("\n### Findings\n\n");
+        for f in &report.findings {
+            let at = match (&f.file, f.line) {
+                (Some(file), Some(line)) => format!(" ({file}:{line})"),
+                _ => String::new(),
+            };
+            out.push_str(&format!(
+                "- **{}** `{}`: {}{at}\n",
+                f.level.as_str(),
+                f.rule,
+                f.message
+            ));
+            for place in &f.related {
+                out.push_str(&format!(
+                    "  - `{}` at {}:{}\n",
+                    place.name, place.file, place.line
+                ));
+            }
+            if f.related_omitted > 0 {
+                out.push_str(&format!("  - and {} more\n", f.related_omitted));
+            }
+        }
+    }
+    if !report.touched.is_empty() {
+        out.push_str("\n### What the change touches\n\n");
+        out.push_str("| Function | File | Callers | Not in this change | Reached by |\n|---|---|---|---|---|\n");
+        for t in report.touched.iter().take(30) {
+            out.push_str(&format!(
+                "| `{}` | {}:{} | {} | {} | {} |\n",
+                t.name, t.file, t.line, t.callers, t.callers_outside_change, t.reach
+            ));
+        }
+        if report.touched.len() > 30 {
+            out.push_str(&format!(
+                "\nand {} more functions.\n",
+                report.touched.len() - 30
+            ));
+        }
+    }
+    if !report.affected_tests.is_empty() {
+        out.push_str("\n### Tests to run, nearest first\n\n");
+        for t in report.affected_tests.iter().take(20) {
+            out.push_str(&format!(
+                "- `{}` in {} ({})\n",
+                t.name,
+                t.file,
+                match t.distance {
+                    0 => "changed itself".to_string(),
+                    1 => "calls a changed function".to_string(),
+                    n => format!("{n} calls away"),
+                }
+            ));
+        }
+        let more = report.affected_tests.len().saturating_sub(20) + report.affected_tests_omitted;
+        if more > 0 {
+            out.push_str(&format!("- and {more} more\n"));
+        }
+    }
+    let risky: Vec<&FileRisk> = report.risks.iter().filter(|r| r.level != "low").collect();
+    if !risky.is_empty() {
+        out.push_str("\n### Files at risk\n\n");
+        for risk in risky {
+            out.push_str(&format!(
+                "- {} ({}): {}\n",
+                risk.file,
+                risk.level,
+                risk.reasons.join("; ")
+            ));
+        }
+    }
+    out
+}
+
+/// The report as SARIF 2.1.0, for code-scanning tools.
+pub fn to_sarif(report: &Report) -> Value {
+    let location = |file: &str, line: u32| {
+        json!({
+            "physicalLocation": {
+                "artifactLocation": {"uri": file},
+                "region": {"startLine": line.max(1)},
+            }
+        })
+    };
+    let results: Vec<Value> = report
+        .findings
+        .iter()
+        .map(|f| {
+            let mut result = json!({
+                "ruleId": f.rule,
+                "level": if f.level == Verdict::Block { "error" } else { "warning" },
+                "message": {"text": f.message},
+            });
+            if let (Some(file), Some(line)) = (&f.file, f.line) {
+                result["locations"] = json!([location(file, line)]);
+            }
+            if !f.related.is_empty() {
+                result["relatedLocations"] = f
+                    .related
+                    .iter()
+                    .enumerate()
+                    .map(|(id, place)| {
+                        let mut entry = location(&place.file, place.line);
+                        entry["id"] = json!(id);
+                        entry["message"] = json!({"text": place.name});
+                        entry
+                    })
+                    .collect();
+            }
+            result
+        })
+        .collect();
+    json!({
+        "$schema": "https://json.schemastore.org/sarif-2.1.0.json",
+        "version": "2.1.0",
+        "runs": [{
+            "tool": {"driver": {
+                "name": "ariadne",
+                "informationUri": env!("CARGO_PKG_REPOSITORY"),
+                "version": env!("CARGO_PKG_VERSION"),
+                "rules": RULES.iter().map(|(id, text)| json!({
+                    "id": id,
+                    "shortDescription": {"text": text},
+                })).collect::<Vec<_>>(),
+            }},
+            "results": results,
+            "properties": {"verdict": report.verdict.as_str()},
+        }],
+    })
+}

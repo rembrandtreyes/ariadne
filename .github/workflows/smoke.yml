@@ -27,3 +27,24 @@ jobs:
         run: cargo test --test test_e2e one_command_from_nothing_to_an_answer -- --nocapture
       - name: Installer and server, end to end
         run: cargo test --test test_e2e --test test_install
+
+  check:
+    name: ariadne check against main
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          # The base revision has to be in the checkout.
+          fetch-depth: 0
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Build
+        run: cargo build
+      - name: The verdict of this branch against main
+        uses: ./
+        with:
+          binary: target/debug/ariadne
+          base: origin/main

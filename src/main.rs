@@ -83,6 +83,32 @@ enum Commands {
         json: bool,
     },
 
+    /// One verdict for a change: PASS, WARN or BLOCK
+    ///
+    /// Compares the working tree with a base revision: callers left calling
+    /// a function the change removes, call cycles and architecture-rule
+    /// breaches that were not there before, signatures changed under
+    /// callers that were not touched; and what the change reaches and which
+    /// tests to run. Exits non-zero on BLOCK.
+    Check {
+        /// Base revision: `HEAD` (uncommitted changes), `origin/main`, or
+        /// `origin/main..HEAD`. The other end is always the working tree.
+        #[arg(long, default_value = "HEAD")]
+        diff: String,
+
+        /// How to write the report
+        #[arg(long, value_enum, default_value = "markdown")]
+        format: commands::check::Format,
+
+        /// The lowest verdict that makes the command exit non-zero
+        #[arg(long, value_enum, default_value = "block")]
+        fail_on: commands::check::FailOn,
+
+        /// Repository to check
+        #[arg(long)]
+        path: Option<PathBuf>,
+    },
+
     /// Register Ariadne with the coding agents on this machine
     ///
     /// Writes the MCP server entry each agent reads and a marked section in
@@ -299,6 +325,17 @@ async fn main() -> anyhow::Result<()> {
         Commands::Topology { json } => commands::serve::cmd_topology(json),
         Commands::Why { symbol, json } => commands::graph::cmd_why(&symbol, json),
         Commands::Dash { port } => commands::serve::cmd_dash(port).await,
+        Commands::Check {
+            diff,
+            format,
+            fail_on,
+            path,
+        } => {
+            if commands::check::cmd_check(path.as_deref(), &diff, format, fail_on)? {
+                std::process::exit(1);
+            }
+            Ok(())
+        }
         Commands::Install {
             agent,
             dry_run,

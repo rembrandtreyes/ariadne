@@ -1,0 +1,120 @@
+name: Ariadne check
+description: >-
+  One verdict for a pull request: PASS, WARN or BLOCK. Says which callers a
+  change leaves broken, which rules and cycles it introduces, what it
+  reaches and which tests to run.
+branding:
+  icon: git-pull-request
+  color: purple
+
+inputs:
+  base:
+    description: >-
+      Revision to compare the checked-out tree with. Defaults to the pull
+      request's base branch, or the repository's default branch on a push.
+    required: false
+    default: ''
+  fail-on:
+    description: The lowest verdict that fails the job, `block` or `warn`.
+    required: false
+    default: block
+  comment:
+    description: Post the verdict as a comment on the pull request, updating it on later pushes.
+    required: false
+    default: 'true'
+  binary:
+    description: Path to an `ariadne` binary to use. Without it the action installs one.
+    required: false
+    default: ''
+  version:
+    description: Release of Ariadne to install, without the `v`. Defaults to the latest.
+    required: false
+    default: ''
+
+outputs:
+  verdict:
+    description: PASS, WARN or BLOCK.
+    value: ${{ steps.check.outputs.verdict }}
+  report:
+    description: Path of the Markdown report.
+    value: ${{ steps.check.outputs.report }}
+
+runs:
+  using: composite
+  steps:
+    - name: Install Ariadne
+      if: inputs.binary == ''
+      shell: bash
+      env:
+        ARIADNE_VERSION: ${{ inputs.version }}
+      run: |
+        mkdir -p "$RUNNER_TEMP/ariadne-bin"
+        INSTALL_DIR="$RUNNER_TEMP/ariadne-bin" bash "$GITHUB_ACTION_PATH/install.sh"
+        echo "$RUNNER_TEMP/ariadne-bin" >> "$GITHUB_PATH"
+
+    - name: Check the change
+      id: check
+      shell: bash
+      env:
+        ARIADNE_BINARY: ${{ inputs.binary }}
+        ARIADNE_BASE: ${{ inputs.base }}
+        ARIADNE_FAIL_ON: ${{ inputs.fail-on }}
+        BASE_REF: ${{ github.base_ref }}
+        DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+      run: |
+        ariadne="${ARIADNE_BINARY:-$RUNNER_TEMP/ariadne-bin/ariadne}"
+        base="$ARIADNE_BASE"
+        if [ -z "$base" ]; then
+          base="origin/${BASE_REF:-${DEFAULT_BRANCH:-main}}"
+        fi
+        if ! git rev-parse --verify --quiet "$base^{commit}" > /dev/null; then
+          echo "::error::Ariadne check: \`$base\` is not in this checkout. Check out with \`fetch-depth: 0\`."
+          exit 2
+        fi
+        report="$RUNNER_TEMP/ariadne-check.md"
+        set +e
+        "$ariadne" check --diff "$base" --fail-on "$ARIADNE_FAIL_ON" --format markdown > "$report"
+        code=$?
+        set -e
+        if [ "$code" -gt 1 ] || [ ! -s "$report" ]; then
+          echo "::error::Ariadne check could not run (exit $code)."
+          exit "$code"
+        fi
+        cat "$report" >> "$GITHUB_STEP_SUMMARY"
+        verdict=$(sed -n 's/^## Ariadne check: //p' "$report" | head -1)
+        echo "verdict=$verdict" >> "$GITHUB_OUTPUT"
+        echo "report=$report" >> "$GITHUB_OUTPUT"
+        echo "code=$code" >> "$GITHUB_OUTPUT"
+        echo "Ariadne check: $verdict"
+
+    - name: Comment on the pull request
+      if: inputs.comment == 'true' && github.event_name == 'pull_request'
+      shell: bash
+      env:
+        GH_TOKEN: ${{ github.token }}
+        PR: ${{ github.event.pull_request.number }}
+        REPORT: ${{ steps.check.outputs.report }}
+      run: |
+        # One comment per pull request, rewritten on each push. A token
+        # that may not write comments (a fork) does not fail the check.
+        { echo '<!-- ariadne-check -->'; cat "$REPORT"; } > "$RUNNER_TEMP/ariadne-comment.md"
+        existing=$(gh api "repos/$GITHUB_REPOSITORY/issues/$PR/comments" --paginate \
+          --jq '[.[] | select(.body | startswith("<!-- ariadne-check -->"))][0].id' 2>/dev/null || true)
+        if [ -n "$existing" ] && [ "$existing" != "null" ]; then
+          gh api -X PATCH "repos/$GITHUB_REPOSITORY/issues/comments/$existing" \
+            -F body=@"$RUNNER_TEMP/ariadne-comment.md" > /dev/null || echo "::warning::could not update the comment"
+        else
+          gh pr comment "$PR" --repo "$GITHUB_REPOSITORY" --body-file "$RUNNER_TEMP/ariadne-comment.md" \
+            || echo "::warning::could not post the comment"
+        fi
+
+    - name: Verdict
+      shell: bash
+      env:
+        CODE: ${{ steps.check.outputs.code }}
+        VERDICT: ${{ steps.check.outputs.verdict }}
+      run: |
+        if [ "$CODE" != "0" ]; then
+          echo "::error::Ariadne check: $VERDICT"
+          exit 1
+        fi

@@ -158,6 +158,33 @@ committed command reproduces:
 
 ### Added
 
+**`ariadne check`: one verdict for a change** — `ariadne check --diff
+origin/main` compares the working tree with a base revision and prints
+PASS, WARN or BLOCK. It indexes the base from a copy of its files, never
+touching the repository, and reports what the change did:
+
+- BLOCK: a function the change removes or renames is still called
+  (`broken-callers`); an architecture rule of `ariadne.toml` that held
+  before, a ring of imports under a `no-circular` rule included
+  (`rule-violation`)
+- WARN: a cycle of calls across files that was not there before
+  (`new-cycle`; recursion within one file is not reported); a signature
+  changed under callers the change did not touch (`signature-changed`); a
+  changed file called from ten or more functions outside the change with
+  no test reaching it (`file-risk`); syntax errors in a changed file
+  (`parse-errors`)
+- Around that: the functions whose lines changed, with their callers
+  inside and outside the change and how many functions reach them, and the
+  tests to run, nearest first
+- `--format markdown` (default), `json` or `sarif`; the exit code is 1 on
+  BLOCK, and on WARN with `--fail-on warn`
+
+**A GitHub Action for it** — `uses: rembrandtreyes/ariadne@<ref>` runs
+`ariadne check` on a pull request, writes the report to the job summary,
+posts it as one comment that is rewritten on each push, and fails the job
+on BLOCK. This repository's own workflow runs it against `main` on every
+push.
+
 **`ariadne install`: one command from a repository to an agent that can
 ask** — it writes the MCP server entry each coding agent reads, adds a
 marked section to the project's instruction file saying when to use the
@@ -206,6 +233,12 @@ README section "With a coding agent" summarises them; `bench/agent/README.md`
 has the method, the limits, and the check that was not met.
 
 ### Fixed
+
+**`type = "no-circular"` rules flagged every import** — the rule type was
+never read, so the README's own example, `from = "src/**"`, `to =
+"src/**"`, `type = "no-circular"`, reported each import inside `src/` as a
+violation. Such a rule now reports only the imports that close a ring
+among the files it covers.
 
 **Rust: methods a macro generates are no longer written off as external** —
 a call to a method that an `impl` gets from a macro invoked among its items

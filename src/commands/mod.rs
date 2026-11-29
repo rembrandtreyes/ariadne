@@ -1,4 +1,5 @@
 pub mod analysis;
+pub mod check;
 pub mod graph;
 pub mod hook;
 pub mod index;

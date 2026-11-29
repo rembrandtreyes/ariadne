@@ -731,6 +731,110 @@ fn the_session_start_hook_says_what_the_session_has() {
     assert_eq!(hook(&["hook", "some-future-event"]), "");
 }
 
+/// Commit everything in `dir` as the first commit of a new repository.
+fn commit_all(dir: &Path) {
+    let repo = git2::Repository::init(dir).expect("git init");
+    let mut index = repo.index().expect("index");
+    index
+        .add_all(["*"], git2::IndexAddOption::DEFAULT, None)
+        .expect("add");
+    index.write().expect("write index");
+    let tree = repo
+        .find_tree(index.write_tree().expect("tree"))
+        .expect("find tree");
+    let who = git2::Signature::now("Test", "test@example.invalid").expect("signature");
+    repo.commit(Some("HEAD"), &who, &who, "base", &tree, &[])
+        .expect("commit");
+}
+
+/// `ariadne check --diff`: exit 0 and PASS for a harmless change, exit 1
+/// and BLOCK for one that leaves a caller calling a function that is gone,
+/// in each output format. Nothing is indexed beforehand.
+#[test]
+fn check_diff_gives_a_verdict_and_an_exit_code() {
+    let repo = repo(&[
+        ("lib.py", "def helper():\n    return 1\n"),
+        (
+            "app.py",
+            "from lib import helper\n\n\ndef run():\n    return helper()\n",
+        ),
+    ]);
+    commit_all(repo.path());
+
+    // A change inside the function: PASS.
+    fs::write(repo.path().join("lib.py"), "def helper():\n    return 2\n").expect("write");
+    let out = run(
+        repo.path(),
+        &["check", "--diff", "HEAD", "--format", "json"],
+    );
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let report: Value = serde_json::from_slice(&out.stdout).expect("JSON report");
+    assert_eq!(report["verdict"], "PASS");
+    assert_eq!(report["touched"][0]["name"], "helper");
+    assert_eq!(report["touched"][0]["callers_outside_change"], 1);
+
+    // The function is removed and `app.py` still calls it: BLOCK.
+    fs::write(repo.path().join("lib.py"), "def other():\n    return 2\n").expect("write");
+    let out = run(
+        repo.path(),
+        &["check", "--diff", "HEAD", "--format", "json"],
+    );
+    assert_eq!(out.status.code(), Some(1), "BLOCK exits non-zero");
+    let report: Value = serde_json::from_slice(&out.stdout).expect("JSON report");
+    assert_eq!(report["verdict"], "BLOCK");
+    assert_eq!(report["findings"][0]["rule"], "broken-callers");
+    assert_eq!(report["findings"][0]["related"][0]["name"], "run");
+
+    let out = run(repo.path(), &["check", "--format", "markdown"]);
+    assert_eq!(out.status.code(), Some(1));
+    let text = String::from_utf8_lossy(&out.stdout);
+    assert!(text.contains("Ariadne check: BLOCK"), "{text}");
+    assert!(text.contains("`helper`"), "{text}");
+
+    let out = run(
+        repo.path(),
+        &["check", "--diff", "HEAD..HEAD", "--format", "sarif"],
+    );
+    assert_eq!(out.status.code(), Some(1));
+    let sarif: Value = serde_json::from_slice(&out.stdout).expect("SARIF is JSON");
+    assert_eq!(sarif["version"], "2.1.0");
+    assert_eq!(sarif["runs"][0]["results"][0]["level"], "error");
+}
+
+/// WARN does not fail the command unless asked to.
+#[test]
+fn check_fails_on_warn_only_when_asked() {
+    let repo = repo(&[
+        ("lib.py", "def helper():\n    return 1\n"),
+        (
+            "app.py",
+            "from lib import helper\n\n\ndef run():\n    return helper()\n",
+        ),
+    ]);
+    commit_all(repo.path());
+    fs::write(
+        repo.path().join("lib.py"),
+        "def helper(scale=1):\n    return scale\n",
+    )
+    .expect("write");
+
+    let out = run(repo.path(), &["check", "--format", "json"]);
+    let report: Value = serde_json::from_slice(&out.stdout).expect("JSON report");
+    assert_eq!(report["verdict"], "WARN", "{report}");
+    assert_eq!(out.status.code(), Some(0));
+
+    let out = run(
+        repo.path(),
+        &["check", "--fail-on", "warn", "--format", "json"],
+    );
+    assert_eq!(out.status.code(), Some(1));
+}
+
 #[cfg(unix)]
 #[test]
 fn baseline_script_reports_edge_counts_for_the_built_binary() {
