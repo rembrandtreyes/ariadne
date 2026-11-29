@@ -83,7 +83,7 @@ pub fn follow(
 
             for event in &events {
                 for path in &event.paths {
-                    if filter.indexable_language(path).is_none() {
+                    if !filter.is_indexable(path) {
                         continue;
                     }
 

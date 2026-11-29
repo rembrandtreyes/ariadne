@@ -158,6 +158,25 @@ committed command reproduces:
 
 ### Added
 
+**Parser plugins are used when indexing** — until now a plugin could be
+built and installed but nothing ever called it. With the `plugins`
+feature, `ariadne index`, the server's catch-up and the watcher load the
+plugins of `.ariadne/plugins` (the repository's, then the user's), hand
+each the files whose extension it claims and no built-in parser reads,
+and ingest the symbols, imports and calls it returns as they do their
+own. A plugin runs with no imports at all, an instruction budget and at
+most 512 MB of memory; one that fails to load or fails on a file is
+logged and skipped.
+
+A plugin is now a plain `cargo build --target wasm32-unknown-unknown`:
+Ariadne wraps the module into the component it loads, so `cargo
+component` is no longer needed. `examples/ariadne-lua` replaces the
+Kotlin example (Kotlin is being read natively, and that example's copy of
+the interface no longer matched the host's); `ariadne plugin init` writes
+a scaffold that builds and loads as it is. `cargo test --features plugins
+--test test_plugins` builds both and indexes with them. A build without
+the feature says so when it finds plugins installed, and indexes the rest.
+
 **The README leads with change safety, and every figure in it is
 measured** — what `ariadne check` reports and how far a BLOCK can be
 relied on (`bench/agent/leftbehind.py`: 44 of 48 references left behind

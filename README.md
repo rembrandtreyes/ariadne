@@ -284,13 +284,15 @@ never a 5xx.
 The rest of the MCP surface is MCP-only by design — see "When to use REST vs
 MCP" in [`docs/AGENT-GUIDE.md`](docs/AGENT-GUIDE.md).
 
-### Plugin System (experimental)
-A WASM plugin runtime (WIT interface below, behind the non-default `plugins` feature) ships with install/scaffold tooling via `ariadne plugin`. Parser plugins are **not yet invoked by the indexing pipeline** — the wiring from plugin runtime to language dispatch is still in progress, so today plugins can be built and validated but not used during `ariadne index`.
+### Plugin System
+A parser plugin teaches Ariadne a language it has no parser for. It is a WebAssembly module with two functions:
 
 ```wit
 get-info: func() -> language-info;
 parse-file: func(source: string, file-path: string) -> parse-result;
 ```
+
+With a build that has the plugin runtime (`--features plugins`, not in the default build), `ariadne index` loads the plugins in a repository's `.ariadne/plugins` and in `~/.ariadne/plugins`, gives each the files whose extension it claims and no built-in parser reads, and stores what it returns like the output of its own parsers. A plugin gets a file's text and nothing else: no filesystem, no network, a budget of instructions and of memory. [`examples/ariadne-lua`](examples/ariadne-lua) is a complete one, `ariadne plugin init` scaffolds another, and [`docs/PLUGINS.md`](docs/PLUGINS.md) has the rest.
 
 ### File Watcher
 `ariadne serve` keeps the index current by itself. It builds the index when there is none, catches up with files changed since the last run, and then follows file changes: one transaction per save batch, honoring the same exclude rules as full indexing. Each batch re-resolves imports, calls, heritage, entry points, dead code, and execution flows; the heavier analytical layers (coupling, git history, communities) refresh on the next full `ariadne index`. `--no-watch` turns the following off; `ariadne watch` follows changes without serving.

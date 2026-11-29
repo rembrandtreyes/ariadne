@@ -143,9 +143,15 @@ pub fn drift(db: &Database, config: &RepoConfig) -> anyhow::Result<Drift> {
         }
         let own = crate::config::repo::load(&root);
         let config = own.as_ref().unwrap_or(config);
-        for file in crate::pipeline::discovery::discover(&root, config)?.files {
-            if !known.contains(file.path.to_string_lossy().as_ref()) {
-                added.insert(file.path, root.clone());
+        let found = crate::pipeline::discovery::discover(&root, config)?;
+        let paths = found
+            .files
+            .into_iter()
+            .map(|file| file.path)
+            .chain(found.plugin_files.into_iter().map(|file| file.path));
+        for path in paths {
+            if !known.contains(path.to_string_lossy().as_ref()) {
+                added.insert(path, root.clone());
             }
         }
     }

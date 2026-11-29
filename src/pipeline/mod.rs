@@ -45,7 +45,7 @@ pub fn run_full_pipeline(
     crate::db::write::clear_all_data(db)?;
 
     let discovered = discovery::discover(root, config)?;
-    let file_count = discovered.files.len();
+    let file_count = discovered.files.len() + discovered.plugin_files.len();
 
     // Wrap all pipeline phases in a single transaction for performance and atomicity
     db.conn().execute_batch("BEGIN")?;
@@ -104,7 +104,7 @@ fn run_pipeline_phases(
         "structure",
         structure::create_structure(db, discovered, root)
     )?;
-    timed!("parsing", parsing::parse_all(db, discovered))?;
+    timed!("parsing", parsing::parse_all(db, discovered, root))?;
     timed!("import_resolution", import_resolution::resolve_imports(db))?;
     timed!("call_resolution", call_resolution::resolve_calls(db))?;
     timed!("heritage", heritage::build_heritage(db))?;

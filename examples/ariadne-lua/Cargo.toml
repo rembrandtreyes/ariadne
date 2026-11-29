@@ -1,0 +1,20 @@
+[package]
+name = "ariadne-lua"
+version = "0.1.0"
+edition = "2021"
+description = "Example Ariadne plugin: Lua, read line by line"
+publish = false
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+wit-bindgen = { version = "0.36", default-features = false, features = ["macros", "realloc"] }
+
+[profile.release]
+opt-level = "s"
+lto = true
+strip = true
+
+# Built on its own, not as part of the Ariadne package.
+[workspace]

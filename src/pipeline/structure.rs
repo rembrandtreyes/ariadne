@@ -31,11 +31,19 @@ pub fn create_structure(
         &primary_lang,
     )?;
 
-    for file in &discovery.files {
-        let abs = file.path.to_string_lossy().to_string();
-        let rel = super::relative_path(root, &file.path);
+    let built_in = discovery
+        .files
+        .iter()
+        .map(|file| (&file.path, file.language.display_name()));
+    let by_plugin = discovery
+        .plugin_files
+        .iter()
+        .map(|file| (&file.path, file.language.as_str()));
+    for (path, language) in built_in.chain(by_plugin) {
+        let abs = path.to_string_lossy().to_string();
+        let rel = super::relative_path(root, path);
 
-        let last_modified = std::fs::metadata(&file.path)
+        let last_modified = std::fs::metadata(path)
             .and_then(|m| m.modified())
             .map(|t| {
                 t.duration_since(std::time::UNIX_EPOCH)
@@ -44,14 +52,7 @@ pub fn create_structure(
             })
             .unwrap_or(0.0);
 
-        write::insert_file(
-            db,
-            service_id,
-            &rel,
-            &abs,
-            file.language.display_name(),
-            last_modified,
-        )?;
+        write::insert_file(db, service_id, &rel, &abs, language, last_modified)?;
     }
 
     Ok(())

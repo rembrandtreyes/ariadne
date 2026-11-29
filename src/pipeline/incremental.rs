@@ -8,11 +8,7 @@ use crate::db::Database;
 
 pub fn reindex_files(db: &Database, root: &Path, changed_files: &[&Path]) -> anyhow::Result<()> {
     for file in changed_files {
-        if let Some(ext) = file.extension().and_then(|e| e.to_str()) {
-            if crate::parse::types::Language::from_extension(ext).is_some() {
-                reindex_single_file(db, root, file)?;
-            }
-        }
+        reindex_single_file(db, root, file)?;
     }
     Ok(())
 }
@@ -130,22 +126,39 @@ fn resolve_service_id(db: &Database, abs_path: &str, previous: Option<i64>) -> a
 }
 
 fn reindex_single_file(db: &Database, root: &Path, path: &Path) -> anyhow::Result<()> {
-    let source = std::fs::read_to_string(path)?;
     let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("");
 
-    let Some(lang) = crate::parse::types::Language::from_extension(ext) else {
-        return Ok(());
+    // Who reads this file: a built-in parser, a plugin, or nothing.
+    let built_in = crate::parse::types::Language::from_extension(ext);
+    let plugins = match built_in {
+        Some(_) => None,
+        None => Some(crate::plugins::for_root(root)),
     };
+    let plugin_language = plugins
+        .as_ref()
+        .and_then(|plugins| plugins.language_for(path))
+        .map(str::to_string);
+    if built_in.is_none() && plugin_language.is_none() {
+        return Ok(());
+    }
+    let source = std::fs::read_to_string(path)?;
+
     // A header is C++ where the index already holds C++ sources.
-    let lang = if ext == "h" {
-        let has_cpp: bool = db.conn().query_row(
-            "SELECT EXISTS(SELECT 1 FROM files WHERE language = 'cpp')",
-            [],
-            |row| row.get(0),
-        )?;
-        lang.header(ext, has_cpp)
-    } else {
-        lang
+    let built_in = match built_in {
+        Some(lang) if ext == "h" => {
+            let has_cpp: bool = db.conn().query_row(
+                "SELECT EXISTS(SELECT 1 FROM files WHERE language = 'cpp')",
+                [],
+                |row| row.get(0),
+            )?;
+            Some(lang.header(ext, has_cpp))
+        }
+        other => other,
+    };
+    let language = match (&built_in, &plugin_language) {
+        (Some(lang), _) => lang.to_string(),
+        (None, Some(name)) => name.clone(),
+        (None, None) => return Ok(()),
     };
 
     let abs_path = path.to_string_lossy().to_string();
@@ -175,20 +188,23 @@ fn reindex_single_file(db: &Database, root: &Path, path: &Path) -> anyhow::Resul
         .unwrap_or_default()
         .as_secs_f64();
 
-    let new_file_id = crate::db::write::insert_file(
-        db,
-        service_id,
-        &rel_path,
-        &abs_path,
-        &lang.to_string(),
-        modified,
-    )?;
+    let new_file_id =
+        crate::db::write::insert_file(db, service_id, &rel_path, &abs_path, &language, modified)?;
 
     // Parse and ingest through the same path as the full pipeline, so
     // watch-mode files get identical treatment (test marking, caller
     // mapping, FTS upkeep via insert_symbol).
-    let parser = crate::parse::get_parser(lang);
-    let mut result = crate::parse::on_walk_stack(|| parser.parse_file(&source, &abs_path))??;
+    let mut result = match (built_in, &plugins) {
+        (Some(lang), _) => {
+            let parser = crate::parse::get_parser(lang);
+            crate::parse::on_walk_stack(|| parser.parse_file(&source, &abs_path))??
+        }
+        (None, Some(plugins)) => match plugins.parse(path, &source) {
+            Some(parsed) => parsed?,
+            None => return Ok(()),
+        },
+        (None, None) => return Ok(()),
+    };
     for err in crate::pipeline::parsing::ingest_parse_result(db, new_file_id, path, &mut result)? {
         tracing::warn!(error = %err, "Incremental ingest error");
     }

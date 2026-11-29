@@ -96,6 +96,10 @@ tower-lsp = { version = "0.20", optional = true }
 
 # WASM plugin runtime
 wasmtime = { version = "42", optional = true, features = ["component-model"] }
+# Turns a plugin built as a plain WebAssembly module into the component the
+# runtime loads, so a plugin author needs no tool beyond `cargo`.
+wit-component = { version = "0.244", optional = true }
+wasmparser = { version = "0.244", optional = true }
 
 # Utilities
 rayon = "1.10"
@@ -116,7 +120,7 @@ ignore = "0.4"
 default = ["watch", "lsp"]
 watch = ["dep:notify"]
 lsp = ["dep:tower-lsp"]
-plugins = ["dep:wasmtime"]
+plugins = ["dep:wasmtime", "dep:wit-component", "dep:wasmparser"]
 full = ["watch", "lsp"]
 
 [dev-dependencies]

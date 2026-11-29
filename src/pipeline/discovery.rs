@@ -10,9 +10,19 @@ pub struct DiscoveredFile {
     pub language: Language,
 }
 
+/// A file read by a parser plugin, in a language Ariadne has no parser for.
+#[derive(Debug)]
+pub struct PluginFile {
+    pub path: PathBuf,
+    /// The language as the plugin names it.
+    pub language: String,
+}
+
 #[derive(Debug)]
 pub struct DiscoveryResult {
     pub files: Vec<DiscoveredFile>,
+    /// Files a parser plugin reads; empty where no plugin is installed.
+    pub plugin_files: Vec<PluginFile>,
     pub languages: Vec<Language>,
     pub frameworks: Vec<String>,
 }
@@ -59,6 +69,8 @@ pub struct PathFilter {
     /// (base dir, matcher) pairs, deepest base first so the most specific
     /// .gitignore is consulted first — the first definitive verdict wins.
     gitignores: Vec<(PathBuf, ignore::gitignore::Gitignore)>,
+    /// Parser plugins installed for this repository.
+    plugins: std::sync::Arc<crate::plugins::PluginParsers>,
 }
 
 /// Collect every .gitignore in the tree (pruning built-in excluded dirs) and
@@ -135,6 +147,7 @@ impl PathFilter {
             extra_names: patterns,
             globs,
             gitignores: collect_gitignores(root),
+            plugins: crate::plugins::for_root(root),
         }
     }
 
@@ -171,23 +184,38 @@ impl PathFilter {
     pub fn indexable_language(&self, path: &Path) -> Option<Language> {
         let ext = path.extension().and_then(|e| e.to_str())?;
         let lang = Language::from_extension(ext)?;
+        self.accepts(path).then_some(lang)
+    }
 
+    /// The language a parser plugin reads this file as, when one does and
+    /// the file is not excluded.
+    pub fn plugin_language(&self, path: &Path) -> Option<String> {
+        let language = self.plugins.language_for(path)?;
+        self.accepts(path).then(|| language.to_string())
+    }
+
+    /// Is this a file the index holds: read by a built-in parser or by a
+    /// plugin, and not excluded?
+    pub fn is_indexable(&self, path: &Path) -> bool {
+        self.indexable_language(path).is_some() || self.plugin_language(path).is_some()
+    }
+
+    /// Is the path free of every exclusion: directory names, configured
+    /// globs, `.gitignore`?
+    fn accepts(&self, path: &Path) -> bool {
         let relative = path.strip_prefix(&self.root).unwrap_or(path);
         for component in relative.components() {
             let name = component.as_os_str().to_string_lossy();
             if self.is_excluded_component(&name) {
-                return None;
+                return false;
             }
         }
         if let Some(globs) = &self.globs {
             if globs.is_match(relative) {
-                return None;
+                return false;
             }
         }
-        if self.is_gitignored(path, false) {
-            return None;
-        }
-        Some(lang)
+        !self.is_gitignored(path, false)
     }
 }
 
@@ -210,6 +238,7 @@ pub fn detect_frameworks(root: &Path) -> Vec<String> {
 /// additional exclude patterns specified in the RepoConfig.
 pub fn discover(root: &Path, config: &RepoConfig) -> anyhow::Result<DiscoveryResult> {
     let mut files = Vec::new();
+    let mut plugin_files = Vec::new();
     let mut languages = HashSet::new();
 
     let filter = PathFilter::new(root, config);
@@ -232,6 +261,11 @@ pub fn discover(root: &Path, config: &RepoConfig) -> anyhow::Result<DiscoveryRes
                 files.push(DiscoveredFile {
                     path: entry.path().to_path_buf(),
                     language: lang,
+                });
+            } else if let Some(language) = filter.plugin_language(entry.path()) {
+                plugin_files.push(PluginFile {
+                    path: entry.path().to_path_buf(),
+                    language,
                 });
             }
         }
@@ -264,6 +298,7 @@ pub fn discover(root: &Path, config: &RepoConfig) -> anyhow::Result<DiscoveryRes
 
     Ok(DiscoveryResult {
         files,
+        plugin_files,
         languages: ordered,
         frameworks: detect_frameworks(root),
     })

@@ -39,7 +39,7 @@ src/
   plugins/         — WASM plugin runtime (optional)
 tests/             — integration tests (test_*.rs pattern)
 public/            — dashboard static assets
-examples/          — example projects (Kotlin plugin)
+examples/          — example projects (a parser plugin for Lua)
 ```
 
 ## Key Patterns

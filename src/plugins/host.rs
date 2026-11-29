@@ -57,6 +57,9 @@ pub struct PluginSymbol {
     pub line_start: u32,
     pub line_end: u32,
     pub is_exported: bool,
+    pub signature: String,
+    pub decorators: Vec<String>,
+    pub parent_name: Option<String>,
 }
 
 /// An import/dependency reference found in the source file.
@@ -65,6 +68,7 @@ pub struct PluginImport {
     pub imported_name: String,
     pub module_path: String,
     pub line: u32,
+    pub is_external: bool,
 }
 
 /// A call-site linking a caller symbol to a callee symbol.
@@ -139,6 +143,8 @@ impl WasmPluginHost {
             wasm_bytes.len()
         );
 
+        let wasm_bytes = as_component(wasm_bytes)
+            .with_context(|| format!("Not a plugin component: {}", path.display()))?;
         let component = wasmtime::component::Component::new(&self.engine, &wasm_bytes)
             .map_err(anyhow::Error::from)
             .with_context(|| format!("Failed to compile WASM component: {}", path.display()))?;
@@ -161,6 +167,23 @@ impl WasmPluginHost {
             plugin_name,
         })
     }
+}
+
+/// A plugin's bytes as a component.
+///
+/// `cargo build --target wasm32-unknown-unknown` writes a plain module in
+/// which the bindings have recorded the interface it exports. Such a
+/// module is wrapped into a component here; a file that already is one is
+/// returned as it is.
+fn as_component(bytes: Vec<u8>) -> Result<Vec<u8>> {
+    if !wasmparser::Parser::is_core_wasm(&bytes) {
+        return Ok(bytes);
+    }
+    wit_component::ComponentEncoder::default()
+        .validate(true)
+        .module(&bytes)
+        .and_then(|mut encoder| encoder.encode())
+        .map_err(|error| anyhow::anyhow!("{error:#}"))
 }
 
 // ---------------------------------------------------------------------------
@@ -214,14 +237,15 @@ impl LoadedPlugin {
     ///
     /// Returns symbols, imports, and call-sites extracted from the source.
     pub fn parse_file(&self, source: &str, path: &str) -> Result<PluginParseResult> {
-        let mut store = wasmtime::Store::new(&self.engine, ());
+        let mut store = wasmtime::Store::new(&self.engine, limits());
+        store.limiter(|limits| limits);
         // ISC-C8: Parsing gets more fuel than metadata queries.
         store
             .set_fuel(10_000_000_000)
             .map_err(anyhow::Error::from)
             .context("Failed to set fuel on store")?;
 
-        let linker = wasmtime::component::Linker::<()>::new(&self.engine);
+        let linker = wasmtime::component::Linker::<wasmtime::StoreLimits>::new(&self.engine);
         let bindings = AriadnePlugin::instantiate(&mut store, &self.component, &linker)
             .map_err(anyhow::Error::from)
             .context("Failed to instantiate plugin for parse_file")?;
@@ -252,6 +276,9 @@ impl LoadedPlugin {
                     line_start: s.line_start,
                     line_end: s.line_end,
                     is_exported: s.is_exported,
+                    signature: s.signature,
+                    decorators: s.decorators,
+                    parent_name: s.parent_name,
                 })
                 .collect(),
             imports: result
@@ -261,6 +288,7 @@ impl LoadedPlugin {
                     imported_name: i.imported_name,
                     module_path: i.module_path,
                     line: i.line,
+                    is_external: i.is_external,
                 })
                 .collect(),
             calls: result
@@ -279,6 +307,16 @@ impl LoadedPlugin {
     pub fn name(&self) -> &str {
         &self.plugin_name
     }
+}
+
+/// What one call into a plugin may allocate. A plugin gets a file's text
+/// and returns what it found in it; it has no use for more than this.
+const MAX_PLUGIN_MEMORY: usize = 512 * 1024 * 1024;
+
+fn limits() -> wasmtime::StoreLimits {
+    wasmtime::StoreLimitsBuilder::new()
+        .memory_size(MAX_PLUGIN_MEMORY)
+        .build()
 }
 
 /// Map a WIT `symbol-kind` enum variant to a stable string representation.

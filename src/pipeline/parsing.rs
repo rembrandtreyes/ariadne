@@ -251,18 +251,32 @@ fn insert_calls(
     errors
 }
 
+/// Parse one file with the plugin that reads its extension; `None` when no
+/// plugin does. A file that is not UTF-8 text is an error, like any other
+/// the plugin reports.
+pub fn parse_with_plugin(
+    plugins: &crate::plugins::PluginParsers,
+    path: &Path,
+) -> anyhow::Result<Option<ParseResult>> {
+    if plugins.language_for(path).is_none() {
+        return Ok(None);
+    }
+    let source = std::fs::read_to_string(path)?;
+    plugins.parse(path, &source).transpose()
+}
+
 /// Phase 2: Parse all discovered files in parallel using rayon.
 ///
 /// Reads each file, runs the appropriate language parser, and stores
 /// the extracted symbols, imports, and calls in the database.
-pub fn parse_all(db: &Database, discovery: &DiscoveryResult) -> anyhow::Result<()> {
+pub fn parse_all(db: &Database, discovery: &DiscoveryResult, root: &Path) -> anyhow::Result<()> {
     // Collect parse results in parallel, on threads whose stack fits the
     // deepest tree the parsers accept.
     let pool = rayon::ThreadPoolBuilder::new()
         .stack_size(parse::WALK_STACK_BYTES)
         .thread_name(|i| format!("ariadne-parse-{i}"))
         .build()?;
-    let results: Vec<_> = pool.install(|| {
+    let mut results: Vec<_> = pool.install(|| {
         discovery
         .files
         .par_iter()
@@ -292,6 +306,20 @@ pub fn parse_all(db: &Database, discovery: &DiscoveryResult) -> anyhow::Result<(
         })
         .collect()
     });
+
+    // Files a plugin reads. One at a time: each call starts the plugin anew.
+    if !discovery.plugin_files.is_empty() {
+        let plugins = crate::plugins::for_root(root);
+        for file in &discovery.plugin_files {
+            match parse_with_plugin(&plugins, &file.path) {
+                Ok(Some(result)) => results.push((file.path.clone(), result)),
+                Ok(None) => {}
+                Err(e) => {
+                    tracing::warn!(path = %file.path.display(), error = %format!("{e:#}"), "Plugin failed; file skipped");
+                }
+            }
+        }
+    }
 
     // Insert results sequentially (SQLite is single-writer)
     let mut errors = Vec::<String>::new();
