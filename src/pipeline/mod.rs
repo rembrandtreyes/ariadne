@@ -22,6 +22,18 @@ use std::path::Path;
 use std::time::Instant;
 
 /// Run the full 15-phase indexing pipeline (preceded by untimed discovery).
+/// A file's path as the index stores it: relative to its repository root,
+/// with forward slashes on every platform, so that an answer names a file
+/// the same way wherever the index was built.
+pub fn relative_path(root: &Path, path: &Path) -> String {
+    let relative = path.strip_prefix(root).unwrap_or(path).to_string_lossy();
+    if std::path::MAIN_SEPARATOR == '/' {
+        relative.to_string()
+    } else {
+        relative.replace(std::path::MAIN_SEPARATOR, "/")
+    }
+}
+
 pub fn run_full_pipeline(
     db: &Database,
     root: &Path,

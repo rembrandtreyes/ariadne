@@ -33,12 +33,7 @@ pub fn create_structure(
 
     for file in &discovery.files {
         let abs = file.path.to_string_lossy().to_string();
-        let rel = file
-            .path
-            .strip_prefix(root)
-            .unwrap_or(&file.path)
-            .to_string_lossy()
-            .to_string();
+        let rel = super::relative_path(root, &file.path);
 
         let last_modified = std::fs::metadata(&file.path)
             .and_then(|m| m.modified())

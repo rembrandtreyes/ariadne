@@ -1,0 +1,29 @@
+name: Smoke
+
+# One command from a repository that was never indexed to an agent-style
+# client getting an answer, on each operating system. Runs on every branch.
+on:
+  push:
+  pull_request:
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  install:
+    name: one-command install (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Build
+        run: cargo build
+      - name: "`ariadne install`, then a client starts the server from the written config and asks"
+        run: cargo test --test test_e2e one_command_from_nothing_to_an_answer -- --nocapture
+      - name: Installer and server, end to end
+        run: cargo test --test test_e2e --test test_install

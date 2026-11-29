@@ -57,11 +57,7 @@ pub struct TreeFile {
 impl TreeFile {
     /// The path as the index stores it: relative to the service root.
     fn relative(&self) -> String {
-        self.absolute
-            .strip_prefix(&self.root)
-            .unwrap_or(&self.absolute)
-            .to_string_lossy()
-            .to_string()
+        crate::pipeline::relative_path(&self.root, &self.absolute)
     }
 }
 

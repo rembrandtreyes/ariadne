@@ -154,7 +154,7 @@ fn reindex_single_file(db: &Database, root: &Path, path: &Path) -> anyhow::Resul
     }
 
     // Re-insert file record
-    let rel_path = path.strip_prefix(root).unwrap_or(path);
+    let rel_path = super::relative_path(root, path);
     let service_id = resolve_service_id(db, &abs_path, existing.map(|(_, sid)| sid))?;
 
     let modified = path
@@ -167,7 +167,7 @@ fn reindex_single_file(db: &Database, root: &Path, path: &Path) -> anyhow::Resul
     let new_file_id = crate::db::write::insert_file(
         db,
         service_id,
-        &rel_path.to_string_lossy(),
+        &rel_path,
         &abs_path,
         &lang.to_string(),
         modified,
@@ -182,7 +182,7 @@ fn reindex_single_file(db: &Database, root: &Path, path: &Path) -> anyhow::Resul
         tracing::warn!(error = %err, "Incremental ingest error");
     }
 
-    tracing::info!(path = %rel_path.display(), "Re-indexed file");
+    tracing::info!(path = %rel_path, "Re-indexed file");
 
     Ok(())
 }

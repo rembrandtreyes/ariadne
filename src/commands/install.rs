@@ -117,6 +117,17 @@ fn find_on_path(command: &str) -> Option<PathBuf> {
         .find(|candidate| candidate.is_file())
 }
 
+/// A path as a person would write it. On Windows a canonical path comes
+/// back in the verbatim form, prefixed with `\\?\`, which other programs
+/// need not accept in a configuration file.
+fn plain(path: &Path) -> String {
+    let text = path.to_string_lossy();
+    match text.strip_prefix(r"\\?\") {
+        Some(rest) if !rest.starts_with("UNC\\") => rest.to_string(),
+        _ => text.to_string(),
+    }
+}
+
 /// How an agent should start the server: `ariadne` when that is this
 /// program on `PATH`, else the full path of this program.
 fn server_command() -> String {
@@ -126,7 +137,7 @@ fn server_command() -> String {
     let on_path = find_on_path(SERVER).and_then(|p| p.canonicalize().ok());
     match (this, on_path) {
         (Some(this), Some(found)) if this == found => SERVER.to_string(),
-        (Some(this), _) => this.to_string_lossy().to_string(),
+        (Some(this), _) => plain(&this),
         (None, _) => SERVER.to_string(),
     }
 }
@@ -424,11 +435,11 @@ pub fn describe(changes: &[Change]) -> String {
     }
     let mut out = String::new();
     for change in changes {
-        out.push_str(&format!("{:<7} {}\n", change.verb(), change.path.display()));
+        out.push_str(&format!("{:<7} {}\n", change.verb(), plain(&change.path)));
     }
     for change in changes {
         if let Some(after) = &change.after {
-            out.push_str(&format!("\n--- {} ---\n{after}", change.path.display()));
+            out.push_str(&format!("\n--- {} ---\n{after}", plain(&change.path)));
             if !after.ends_with('\n') {
                 out.push('\n');
             }
