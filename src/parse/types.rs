@@ -85,6 +85,11 @@ pub struct SymbolFacts {
     /// Declared parameter types, in order, without the receiver.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub params: Vec<TypeExpr>,
+    /// Argument labels of the parameters, in order, where a call writes
+    /// them (Swift): the label, or `_` for none. A trailing `=` marks a
+    /// parameter with a default value, a trailing `...` a variadic one.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub labels: Vec<String>,
 }
 
 /// How a call is written at the call site.
