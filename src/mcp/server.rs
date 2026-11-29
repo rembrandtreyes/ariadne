@@ -62,6 +62,11 @@ impl AriadneServer {
         }
     }
 
+    /// Bring the index up to the working tree; see `freshness::reconcile`.
+    pub fn reconcile(&self) -> anyhow::Result<super::freshness::Reconciled> {
+        self.service.reconcile()
+    }
+
     fn instructions(&self) -> &'static str {
         match self.profile {
             ToolProfile::Default => surface::INSTRUCTIONS,

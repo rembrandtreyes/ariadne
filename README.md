@@ -211,64 +211,22 @@ Run `ariadne index .` once in your project root first. The MCP server reads from
 
 ### Available MCP Tools
 
-Ariadne ships 32 MCP tools grouped by intent. See [`docs/AGENT-GUIDE.md`](docs/AGENT-GUIDE.md) for decision-tree guidance on which tool to pick for which task.
+Ariadne lists four tools. Each answers a whole question in one call, names the file and line of every function it mentions, and says what it left out. [`docs/AGENT-GUIDE.md`](docs/AGENT-GUIDE.md) has the arguments and answer shapes.
 
-**Onboarding & triage** — "what am I looking at?"
+| Tool | Ask it | It returns |
+|---|---|---|
+| `impact` | "Who calls this? What breaks if I change it? Which tests should I run?" | Callers by distance from the target, the test functions among them, and, listed apart, the calls the index could not link |
+| `trace` | "How does this function reach that one? What does it call?" | The shortest chain of calls between two functions, or a function's callees level by level |
+| `explore` | "Where is this defined? What is in this file?" | A definition with its source, callers and calls; a file's symbols; or name matches |
+| `audit` | "What is unhealthy here?" | One check per call: `health`, `dead_code`, `cycles`, `hotspots` or `rules` |
 
-| Tool | What it answers |
-|---|---|
-| `get_entry_points` | "Where does execution start — `main`, HTTP handlers, framework callbacks?" |
-| `get_god_objects` | "Which symbols are most depended on? Handle these carefully." |
-| `get_codebase_health` | "Letter grade A–F with dead code ratio, cycles, coupling, modularity." |
-| `compute_file_risk` | "Per-file 0–1 risk score combining churn, coupling, fan-in, dead-proximity." |
-| `get_complexity_hotspots` | "Top 50 symbols by combined fan-in × fan-out × churn × volatility." |
+Calls are resolved by type, so a method is not confused with a method of the same name on another type. When a name fits several definitions, the answer lists them as `candidates` and takes a `file` (and `line`) to pick one.
 
-**Change impact** — "what breaks if I do X?"
+The server compares the index with the working tree when it starts, and re-indexes the files that changed, appeared or disappeared since the last `ariadne index`. Until that is done, and whenever an answer mentions a file edited since it was indexed, the answer carries a `stale` block naming those files.
 
-| Tool | What it answers |
-|---|---|
-| `blast_radius` | "What breaks if I change this — categorized by certainty (WILL / MAY)." |
-| `diff_impact` | "Given changed files: affected symbols + blast radius + affected tests in one call." |
-| `affected_tests` | "Minimum test set that transitively covers changed files." |
-| `propose_edit_plan` | "Ordered edit sequence for callers when refactoring a symbol — leaves-first, with cycle detection." |
-| `get_dependency_path` | "Shortest directed call path from symbol A to symbol B." |
+`explore` on a file path also returns `parse_error_count`. Above zero, the parser hit syntax errors in that file and some of its symbols and calls may be missing from every answer.
 
-**Deep-dive on a specific symbol** — "explain this code"
-
-| Tool | What it answers |
-|---|---|
-| `why_symbol` | "One narrative: role, callers, callees, blast radius, coupled files." |
-| `get_symbol_history` | "Creation date, last modification, author count, volatility — git temporal." |
-| `get_symbol_health` | "0–1 score fusing stability, connectivity, dead-code status." |
-| `get_heritage` | "Inheritance hierarchy: parent classes/interfaces + child subclasses." |
-| `get_execution_flows` | "Ordered call paths from entry points that pass through this symbol." |
-
-**Navigation** — "find the thing"
-
-| Tool | What it answers |
-|---|---|
-| `search_symbol` | "Find anything named X across the whole codebase (FTS + fuzzy)." |
-| `get_context` | "Callers, callees, file, signature, dead status, coupled files." |
-| `get_imports` | "All imports for a file with resolution status." |
-| `get_file_summary` | "Every symbol and import in a file, plus its `parse_error_count` parse-trust signal." |
-| `get_dependents` | "Upstream callers of a symbol." |
-| `get_dependencies` | "Downstream callees of a symbol." |
-| `get_file_dependencies` | "Files this file depends on (with connecting symbol pairs + transitive depth)." |
-| `get_file_dependents` | "Files that depend on this file (with connecting symbol pairs + transitive depth)." |
-
-**Structural exploration** — "what's the shape?"
-
-| Tool | What it answers |
-|---|---|
-| `get_call_chain` | "Full call tree from a symbol, rendered as Mermaid flowchart." |
-| `detect_cycles` | "Circular dependencies via Kosaraju SCC — returns cycles with symbols + length." |
-| `get_boundaries` | "Module boundaries: internal vs cross-boundary call details + modularity scores." |
-| `get_coupling` | "Top coupled file pairs by git co-change strength (implicit dependencies)." |
-| `get_communities` | "Detected module communities with symbol counts + modularity scores." |
-| `get_api_endpoints` | "All detected HTTP/RPC endpoints with method, path, handler, file." |
-| `get_code_smells` | "Volatility spikes, bottlenecks, shotgun-surgery risks, dead code." |
-| `find_dead_code` | "Unreachable functions and methods (never called from any entry point)." |
-| `get_complexity` | "Codebase-wide counts: files, symbols, calls, dead, resolution rate, languages." |
+All four are read-only. The 32 single-purpose tools of earlier releases are still there for one more release: start the server with `ariadne serve --tools legacy`. They are listed in the agent guide.
 
 ### Before and After
 
@@ -283,9 +241,11 @@ Ariadne ships 32 MCP tools grouped by intent. See [`docs/AGENT-GUIDE.md`](docs/A
 
 **With Ariadne** — same question, one tool call (illustrative output):
 ```
-blast_radius("generatePost")
-→ WILL BREAK (direct): [PostEditor, usePostDraft, ScheduleModal]
-→ MAY BREAK (indirect): [PublishQueue, analytics/track]
+impact(symbol: "generatePost", depth: 2)
+→ callers:  PostEditor (distance 1), usePostDraft (1), ScheduleModal (1),
+            PublishQueue (2, via usePostDraft)
+→ tests:    PostEditor.test "saves a draft" (distance 2)
+→ possible_callers: plugins/run — a call by this name on a value of unknown type
 ```
 
 ### Keep your index fresh
@@ -305,29 +265,22 @@ For CI or one-shot use, `ariadne serve` starts the server against a static index
 Claude Code and other MCP-compatible agents will pick up Ariadne's tools automatically. Adding a `CLAUDE.md` (or equivalent project instruction file) makes their tool preference consistent:
 
 ```markdown
-# Code Search — Use Ariadne MCP Tools
+# Code structure — ask Ariadne first
 
-Ariadne is indexed for this codebase. Prefer Ariadne MCP tools over
-built-in Grep/Glob/Read for code navigation: they return resolved
-structure (callers, callees, imports) in one call.
+Ariadne is indexed for this codebase. For questions about structure, call
+its MCP tools before searching text: they resolve calls by type and answer
+in one call.
 
-## Tool Substitution Table
+| Question                                  | Tool      |
+|-------------------------------------------|-----------|
+| Who calls X? What breaks if X changes?    | `impact`  |
+| Which tests reach X?                      | `impact`  |
+| How does A reach B? What does A call?     | `trace`   |
+| Where is X defined? What is in this file? | `explore` |
+| Dead code, cycles, hotspots, rules        | `audit`   |
 
-| Instead of this              | Use this Ariadne tool   |
-|------------------------------|-------------------------|
-| Grep for a function/class    | `search_symbol`         |
-| Read a file for its shape    | `get_file_summary`      |
-| Multiple Reads to trace callers | `get_context`        |
-| Grep to find who uses symbol | `get_dependents`        |
-| Grep to assess change impact | `blast_radius`          |
-| Glob/stats on the codebase   | `get_complexity`        |
-
-## When to use built-in tools
-
-- Reading a file to understand *implementation* (not structure)
-- Writing or editing files — Ariadne is read-only
-- Searching for string literals, comments, or patterns (not symbols)
-- Before `ariadne index .` has been run
+Use the built-in tools for string literals and comments, for reading an
+implementation in full, and for editing: Ariadne is read-only.
 ```
 
 ### Setup checklist
@@ -344,7 +297,7 @@ ariadne watch --serve
 
 # 4. Verify Claude Code sees the tools — in a Claude Code session:
 #    "List the available Ariadne MCP tools"
-#    Should return: search_symbol, get_context, blast_radius, ...
+#    Should return: impact, trace, explore, audit
 ```
 
 Add `ariadne watch --serve` to your project's dev startup script (Makefile, `package.json` scripts, Procfile) so it runs alongside your dev server.

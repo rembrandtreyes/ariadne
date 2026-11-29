@@ -30,7 +30,9 @@ pub(crate) const INSTRUCTIONS: &str =
      - where something is defined, with its source: `explore`\n\
      - dead code, call cycles, hotspots, architecture rules: `audit`\n\
      Answers name the file and line of every function. `possible_callers` lists calls the index \
-     could not link; check those against the source. Use text search for strings and comments.";
+     could not link; check those against the source. An answer with a `stale` block mentions \
+     files that changed after they were indexed: read those files directly. Use text search for \
+     strings and comments.";
 
 /// What a tool hands back before it becomes a protocol result.
 pub(crate) enum Reply {
@@ -62,8 +64,11 @@ fn object(value: Value) -> Arc<JsonObject> {
 }
 
 fn tool(name: &'static str, description: &'static str, input: Value, output: &[&str]) -> Tool {
+    // Any answer can carry `stale`: the files it mentions that changed
+    // after they were indexed.
     let properties: serde_json::Map<String, Value> = output
         .iter()
+        .chain(&["stale"])
         .map(|key| ((*key).to_string(), json!({})))
         .collect();
     let mut tool = Tool::new(name, description, object(input))
@@ -133,7 +138,17 @@ pub(crate) fn tools() -> Vec<Tool> {
                 },
                 "required": ["query"],
             }),
-            &["definition", "source", "callers", "calls", "file", "symbols", "matches", "candidates"],
+            &[
+                "definition",
+                "source",
+                "callers",
+                "calls",
+                "file",
+                "symbols",
+                "parse_error_count",
+                "matches",
+                "candidates",
+            ],
         ),
         tool(
             "audit",
@@ -170,7 +185,8 @@ pub(crate) fn call(service: &AriadneService, request: &CallToolRequestParams) ->
         }
     };
     match reply {
-        Reply::Json(value) => {
+        Reply::Json(mut value) => {
+            service.flag_stale(&mut value);
             let text = serde_json::to_string(&value).unwrap_or_else(|_| "{}".to_string());
             let mut result = CallToolResult::success(vec![ContentBlock::text(text)]);
             result.structured_content = Some(value);

@@ -9,6 +9,40 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+**Four MCP tools in place of 32** — `ariadne serve` now lists `impact`,
+`trace`, `explore` and `audit`. Each answers a whole question in one call:
+
+- `impact`: callers of a function by distance, the test functions among
+  them, and, listed apart, the calls the index could not link
+- `trace`: the shortest chain of calls between two functions, or what a
+  function calls
+- `explore`: a definition with its source, callers and calls; a file's
+  symbols; or name matches
+- `audit`: one of `health`, `dead_code`, `cycles`, `hotspots`, `rules`
+- Their definitions are 3,534 bytes as sent, against 9,796 for the earlier
+  tools. All four are annotated read-only, declare an output schema and
+  return structured content. A name that fits several definitions returns
+  them as `candidates`; a list that was cut says so
+- The earlier surface (32 tools) stays for one more release behind
+  `ariadne serve --tools legacy`. A server started without the flag does not
+  answer to the old names
+- The MCP SDK (`rmcp`) goes from 0.1.5 to 3.12, stdio transport only. The
+  server speaks whichever protocol revision the client asks for
+- **Freshness.** `ariadne serve` compares the index with the working tree
+  as it starts and re-indexes, in the background, the files edited, added
+  or deleted since the last `ariadne index`. An answer that mentions a file
+  changed after it was indexed, or that was computed while files wait,
+  carries a `stale` block naming them. `ariadne watch --serve` does the
+  same catch-up before it starts following changes
+- `explore` on a file path returns `parse_error_count`, the number of
+  syntax errors the parser hit in that file
+- `impact` lists callers nearest first, then by file and line, so the order
+  no longer depends on the ids of an index run
+- Symbols carry a `test_fn` marker when a test runner invokes them: by
+  attribute in Rust (`#[test]`, `#[tokio::test]`, `#[rstest]`, …), by naming
+  convention in Python and Go. Python and Go tests were not marked as tests
+  at all before, so they could be reported as dead code
+
 **Call edges are linked on evidence only** — the resolver no longer matches
 calls to definitions by bare name. A call is linked when the scope it is
 written in, an import, a qualifier path or the receiver's type singles out

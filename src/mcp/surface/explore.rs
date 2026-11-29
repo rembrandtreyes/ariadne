@@ -101,20 +101,21 @@ fn definition(db: &Database, def: &Def) -> anyhow::Result<Value> {
 fn file(db: &Database, query: &str) -> anyhow::Result<Option<Value>> {
     let query = query.trim_start_matches("./");
     let mut stmt = db.conn().prepare_cached(
-        "SELECT id, path, language FROM files WHERE path = ?1 OR path LIKE '%/' || ?1 ORDER BY path",
+        "SELECT id, path, language, parse_error_count FROM files
+         WHERE path = ?1 OR path LIKE '%/' || ?1 ORDER BY path",
     )?;
-    let found: Vec<(i64, String, String)> = stmt
+    let found: Vec<(i64, String, String, u32)> = stmt
         .query_map(params![query], |row| {
-            Ok((row.get(0)?, row.get(1)?, row.get(2)?))
+            Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?))
         })?
         .collect::<Result<_, _>>()?;
-    let (id, path, language) = match found.as_slice() {
+    let (id, path, language, parse_errors) = match found.as_slice() {
         [] => return Ok(None),
         [one] => one.clone(),
         many => {
             return Ok(Some(json!({
                 "ambiguous": query,
-                "files": many.iter().take(20).map(|(_, p, _)| p).collect::<Vec<_>>(),
+                "files": many.iter().take(20).map(|(_, p, _, _)| p).collect::<Vec<_>>(),
                 "next": "Call again with the full path.",
             })))
         }
@@ -138,7 +139,14 @@ fn file(db: &Database, query: &str) -> anyhow::Result<Option<Value>> {
         "language": language,
         "symbols": listed.into_iter().take(MAX_FILE_SYMBOLS).collect::<Vec<_>>(),
         "counts": {"symbols": total},
+        "parse_error_count": parse_errors,
     });
+    if parse_errors > 0 {
+        reply["parse_error_note"] = json!(
+            "The parser hit syntax errors in this file, so some of its symbols and calls \
+             may be missing here and from other answers. Read the file itself."
+        );
+    }
     if total > MAX_FILE_SYMBOLS {
         reply["truncated"] = json!(format!(
             "{MAX_FILE_SYMBOLS} of {total} symbols listed, in file order."

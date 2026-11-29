@@ -45,7 +45,8 @@ running the CLI with its defaults.
 | Arm | Tools |
 |---|---|
 | `grep` | Read, Grep, Glob, ToolSearch |
-| `ariadne-32` | The same, plus `ariadne serve` with its 32 tools |
+| `ariadne-32` | The same, plus Ariadne's earlier 32 tools (`ariadne serve --tools legacy`) |
+| `ariadne` | The same, plus Ariadne's default four tools (added for the surface gate) |
 | `codegraph` | The same, plus CodeGraph 1.6.5 (`codegraph serve --mcp`) |
 | `codebase-memory-mcp` | The same, plus codebase-memory-mcp 0.12.1 |
 
@@ -149,6 +150,33 @@ definition a call reaches depends on types.
 Reports give the two tracks separately and together. Structural accuracy,
 wherever a single figure is quoted, is over all structural tasks of both
 tracks.
+
+## The surface gate
+
+Ariadne's default tool surface changed after the two runs above: four
+tools in place of 32. The arm `ariadne` runs the new surface; `ariadne-32`
+is the old one, now behind `ariadne serve --tools legacy`. Fixed before the
+new arm's first run:
+
+```bash
+python3 bench/agent/harness.py run --run-id run-3 --arms ariadne
+python3 bench/agent/harness.py gate --arm ariadne --run run-3 --baseline run-1 run-2
+```
+
+The gate passes when all of these hold, and exits non-zero otherwise:
+
+1. **Accuracy.** Over the structural tasks, paired by task and tier, the
+   arm's mean score is above grep-only's and the two-sided sign-flip
+   permutation test gives p < 0.05. Grep-only's score for a pair is the
+   mean of its scores in the baseline runs.
+2. **Cost.** On the medium repository, and on the large one, the arm's
+   median billed tokens per structural run are no higher than grep-only's
+   over the baseline runs.
+3. **Surface.** The arm's server lists at most 5 tools, and their
+   definitions are at most 4,096 bytes as sent.
+
+At most two iterations of the surface are measured this way; each is a run
+of its own and both are reported.
 
 ## What is recorded
 

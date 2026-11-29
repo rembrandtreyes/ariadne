@@ -412,6 +412,36 @@ fn explore_lists_candidates_files_and_name_matches() {
 }
 
 #[test]
+fn explore_says_when_a_file_did_not_parse_cleanly() {
+    let (server, _dir) = server(
+        &[
+            ("src/clean.py", "def fine():\n    return 1\n"),
+            (
+                "src/broken.py",
+                "def before():\n    return 1\n\ndef broken(:\n    return (\n\ndef after():\n    return 2\n",
+            ),
+        ],
+        ToolProfile::Default,
+    );
+
+    // The count is the per-file trust signal: symbols and calls of a file
+    // with syntax errors may be missing from every other answer.
+    let reply = ok(&server, "explore", json!({"query": "src/broken.py"}));
+    assert!(
+        reply["parse_error_count"].as_u64().unwrap_or(0) > 0,
+        "a file with syntax errors must say so: {reply}"
+    );
+    assert!(
+        reply["parse_error_note"].as_str().is_some(),
+        "and say what that means: {reply}"
+    );
+
+    let reply = ok(&server, "explore", json!({"query": "src/clean.py"}));
+    assert_eq!(reply["parse_error_count"], 0, "{reply}");
+    assert!(reply.get("parse_error_note").is_none(), "{reply}");
+}
+
+#[test]
 fn explore_cuts_long_source_and_says_so() {
     let body: String = (0..120)
         .map(|i| format!("    let _v{i} = {i};\n"))

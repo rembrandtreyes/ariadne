@@ -1,5 +1,7 @@
 pub mod debounce;
-pub mod incremental;
+/// Re-indexing single files lives with the pipeline; the name here is kept
+/// for code that reaches it through the watcher.
+pub use crate::pipeline::incremental;
 
 use notify::{Event, EventKind, RecursiveMode, Watcher};
 use std::path::Path;
@@ -50,8 +52,25 @@ pub fn watch_and_reindex(
     debounce_ms: u64,
     config: &crate::config::RepoConfig,
 ) -> anyhow::Result<()> {
+    watch_and_reindex_from(root, db_path, debounce_ms, config, None)
+}
+
+/// As `watch_and_reindex`, first bringing the index up to a tree that
+/// changed while nothing watched. `freshness` is a running server's record
+/// of the files still waiting.
+pub fn watch_and_reindex_from(
+    root: &Path,
+    db_path: &Path,
+    debounce_ms: u64,
+    config: &crate::config::RepoConfig,
+    freshness: Option<&crate::mcp::freshness::Freshness>,
+) -> anyhow::Result<()> {
     let db = crate::db::Database::open(db_path)?;
+    // The watcher starts first: a save during the catch-up is not lost.
     let watcher = FileWatcher::new(root)?;
+    if let Some(freshness) = freshness {
+        freshness.reconcile_once(&db, root, config);
+    }
     let debounce = Duration::from_millis(debounce_ms);
     // Same acceptance filter as full discovery — without it, saves inside
     // target/, node_modules/, or user-excluded globs get indexed and pollute
@@ -87,12 +106,8 @@ pub fn watch_and_reindex(
                 continue;
             }
 
-            // One transaction per debounced batch: a branch switch touching
-            // hundreds of files becomes one WAL commit instead of thousands
-            // of autocommits, and readers (MCP, dashboard) never observe a
-            // half-applied batch. BEGIN IMMEDIATE takes the write lock up
-            // front so the transaction cannot deadlock on lock upgrade.
-            let batch = || -> anyhow::Result<()> {
+            // One transaction per debounced batch.
+            let batch = incremental::in_transaction(&db, || {
                 if !deleted_paths.is_empty() {
                     tracing::info!(count = deleted_paths.len(), "Cleaning up deleted files");
                     incremental::handle_deleted_files(&db, &deleted_paths)?;
@@ -103,25 +118,19 @@ pub fn watch_and_reindex(
                 }
                 // Re-run resolution phases and bump generation so MCP cache refreshes
                 incremental::run_post_reindex_resolution(&db, root, config)?;
-                incremental::bump_generation(&db)?;
-                Ok(())
-            };
-
-            db.conn().execute_batch("BEGIN IMMEDIATE")?;
-            match batch() {
+                incremental::bump_generation(&db)
+            });
+            match batch {
                 Ok(()) => {
-                    db.conn().execute_batch("COMMIT")?;
                     let rate = crate::db::query::resolution_rate(&db).unwrap_or(0.0);
                     tracing::info!(
                         resolution_rate = format!("{:.0}%", rate * 100.0),
                         "Incremental reindex complete"
                     );
                 }
+                // The next save retries from scratch.
                 Err(e) => {
-                    // Roll back so the index stays at the last consistent
-                    // state; the next save retries from scratch.
-                    let _ = db.conn().execute_batch("ROLLBACK");
-                    tracing::error!(error = %e, "Incremental reindex failed; batch rolled back");
+                    tracing::error!(error = %e, "Incremental reindex failed; batch rolled back")
                 }
             }
         }
@@ -137,13 +146,21 @@ pub async fn watch_and_serve(
 ) -> anyhow::Result<()> {
     tracing::info!("Starting watch mode with MCP server");
 
-    // Spawn the file watcher in a background thread
+    let service = crate::mcp::open_service(&root)?;
+    // The watcher thread is the one writer: it catches the index up with
+    // the tree, then follows changes.
+    let freshness = service.freshness();
+    freshness.begin_scan();
     std::thread::spawn(move || {
-        if let Err(e) = watch_and_reindex(&root, &db_path, debounce_ms, &config) {
+        let watched =
+            watch_and_reindex_from(&root, &db_path, debounce_ms, &config, Some(&freshness));
+        // Never leave tool calls waiting on a scan that will not finish.
+        freshness.scan_done(Vec::new());
+        if let Err(e) = watched {
             tracing::error!(error = %e, "Watch error");
         }
     });
 
     // Run MCP server on the tokio runtime
-    crate::mcp::serve_stdio(crate::mcp::ToolProfile::default()).await
+    crate::mcp::serve_service(service, crate::mcp::ToolProfile::default()).await
 }

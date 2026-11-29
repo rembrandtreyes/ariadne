@@ -9,6 +9,7 @@ pub mod framework_entry_points;
 pub mod git_history;
 pub mod heritage;
 pub mod import_resolution;
+pub mod incremental;
 pub mod parsing;
 pub mod schema_resolution;
 pub mod search_index;

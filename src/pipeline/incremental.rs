@@ -1,3 +1,6 @@
+//! Re-indexing single files of an existing index: the watcher's batches and
+//! the catch-up a server does when it starts.
+
 use std::path::Path;
 use std::time::SystemTime;
 
@@ -58,6 +61,30 @@ pub fn run_post_reindex_resolution(
     crate::pipeline::dead_code::detect_dead_code(db, config)?;
     crate::pipeline::flow::trace_flows(db)?;
     Ok(())
+}
+
+/// Run `work` as one write transaction, rolled back when it fails.
+///
+/// A batch that touches hundreds of files becomes one WAL commit instead of
+/// thousands of autocommits, and readers (MCP, dashboard) never observe a
+/// half-applied batch. `BEGIN IMMEDIATE` takes the write lock up front so
+/// the transaction cannot deadlock on lock upgrade.
+pub fn in_transaction(
+    db: &Database,
+    work: impl FnOnce() -> anyhow::Result<()>,
+) -> anyhow::Result<()> {
+    db.conn().execute_batch("BEGIN IMMEDIATE")?;
+    match work() {
+        Ok(()) => {
+            db.conn().execute_batch("COMMIT")?;
+            Ok(())
+        }
+        Err(e) => {
+            // The index stays at the last consistent state.
+            let _ = db.conn().execute_batch("ROLLBACK");
+            Err(e)
+        }
+    }
 }
 
 /// Bump the pipeline generation counter so MCP cache knows to rebuild.

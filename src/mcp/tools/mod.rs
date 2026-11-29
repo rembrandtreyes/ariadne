@@ -421,6 +421,8 @@ pub struct AriadneService {
     /// The pipeline generation when the cache was last built.
     /// Compared against the DB's `pipeline_generation` metadata to detect staleness.
     cached_generation: Arc<Mutex<u64>>,
+    /// Files waiting for re-index, as the reconciler or watcher reports them.
+    freshness: Arc<crate::mcp::freshness::Freshness>,
 }
 
 impl Clone for AriadneService {
@@ -430,6 +432,7 @@ impl Clone for AriadneService {
             root: self.root.clone(),
             graph_cache: Arc::clone(&self.graph_cache),
             cached_generation: Arc::clone(&self.cached_generation),
+            freshness: Arc::clone(&self.freshness),
         }
     }
 }
@@ -467,7 +470,35 @@ impl AriadneService {
             root: None,
             graph_cache: Arc::new(Mutex::new(None)),
             cached_generation: Arc::new(Mutex::new(0)),
+            freshness: Arc::default(),
         }
+    }
+
+    /// This server's record of the files waiting for re-index.
+    pub fn freshness(&self) -> Arc<crate::mcp::freshness::Freshness> {
+        Arc::clone(&self.freshness)
+    }
+
+    /// Bring the index up to the working tree, on this service's own
+    /// connection. Needs a service that knows where the repository is.
+    pub fn reconcile(&self) -> anyhow::Result<crate::mcp::freshness::Reconciled> {
+        let root = self
+            .root()
+            .ok_or_else(|| anyhow::anyhow!("this server does not know where the repository is"))?
+            .to_path_buf();
+        let config = crate::config::repo::load(&root)?;
+        self.with_db(|db| crate::mcp::freshness::reconcile(db, &root, &config))?
+    }
+
+    /// Say in `answer` which of the files it mentions changed after they
+    /// were indexed. A service that does not know where the repository is
+    /// has no working tree to compare with.
+    pub(crate) fn flag_stale(&self, answer: &mut serde_json::Value) {
+        if self.root.is_none() {
+            return;
+        }
+        crate::mcp::freshness::settle(&self.freshness);
+        let _ = self.with_db(|db| crate::mcp::freshness::annotate(&self.freshness, db, answer));
     }
 
     /// Resolve a `symbol` tool parameter to a unique symbol row, or produce

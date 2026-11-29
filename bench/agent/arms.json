@@ -6,33 +6,92 @@
     },
     {
       "name": "ariadne-32",
-      "description": "Ariadne with its 32-tool MCP surface",
-      "index": [["{root}/target/release/ariadne", "index", "--full", "."]],
+      "description": "Ariadne with the 32-tool surface of earlier releases (`--tools legacy`)",
+      "index": [
+        [
+          "{root}/target/release/ariadne",
+          "index",
+          "--full",
+          "."
+        ]
+      ],
       "artifact": "{checkout}/.ariadne.db",
       "mcp": {
-        "ariadne": {"command": "{root}/target/release/ariadne", "args": ["serve"]}
+        "ariadne": {
+          "command": "{root}/target/release/ariadne",
+          "args": [
+            "serve",
+            "--tools",
+            "legacy"
+          ]
+        }
+      }
+    },
+    {
+      "name": "ariadne",
+      "description": "Ariadne with its default surface: impact, trace, explore, audit",
+      "index": [
+        [
+          "{root}/target/release/ariadne",
+          "index",
+          "--full",
+          "."
+        ]
+      ],
+      "artifact": "{checkout}/.ariadne.db",
+      "mcp": {
+        "ariadne": {
+          "command": "{root}/target/release/ariadne",
+          "args": [
+            "serve"
+          ]
+        }
       }
     },
     {
       "name": "codegraph",
       "description": "CodeGraph 1.6.5",
-      "npm": ["@colbymchenry/codegraph@1.6.5"],
-      "index_env": {"HOME": "{home}", "CODEGRAPH_TELEMETRY": "off", "DO_NOT_TRACK": "1"},
-      "index": [["{tools}/node_modules/.bin/codegraph", "init", "--yes", "."]],
+      "npm": [
+        "@colbymchenry/codegraph@1.6.5"
+      ],
+      "index_env": {
+        "HOME": "{home}",
+        "CODEGRAPH_TELEMETRY": "off",
+        "DO_NOT_TRACK": "1"
+      },
+      "index": [
+        [
+          "{tools}/node_modules/.bin/codegraph",
+          "init",
+          "--yes",
+          "."
+        ]
+      ],
       "artifact": "{checkout}/.codegraph",
       "mcp": {
         "codegraph": {
           "command": "{tools}/node_modules/.bin/codegraph",
-          "args": ["serve", "--mcp"],
-          "env": {"HOME": "{home}", "CODEGRAPH_TELEMETRY": "off", "DO_NOT_TRACK": "1"}
+          "args": [
+            "serve",
+            "--mcp"
+          ],
+          "env": {
+            "HOME": "{home}",
+            "CODEGRAPH_TELEMETRY": "off",
+            "DO_NOT_TRACK": "1"
+          }
         }
       }
     },
     {
       "name": "codebase-memory-mcp",
       "description": "codebase-memory-mcp 0.12.1",
-      "npm": ["codebase-memory-mcp@0.12.1"],
-      "index_env": {"HOME": "{home}"},
+      "npm": [
+        "codebase-memory-mcp@0.12.1"
+      ],
+      "index_env": {
+        "HOME": "{home}"
+      },
       "index": [
         [
           "{tools}/node_modules/.bin/codebase-memory-mcp",
@@ -45,7 +104,9 @@
         "codebase-memory-mcp": {
           "command": "{tools}/node_modules/.bin/codebase-memory-mcp",
           "args": [],
-          "env": {"HOME": "{home}"}
+          "env": {
+            "HOME": "{home}"
+          }
         }
       }
     }

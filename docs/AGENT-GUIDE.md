@@ -1,13 +1,137 @@
 # Ariadne MCP — Agent Usage Guide
 
 This guide is for AI coding agents (Claude Code, Cursor, Continue, and any
-other MCP-compatible client) driving Ariadne's 32-tool MCP surface. It
-answers the question agents ask most often: **"which tool should I call?"**
+other MCP-compatible client) using Ariadne over MCP.
 
-Ariadne returns resolved structured data, so one well-chosen call can
-replace a chain of `Grep` and `Read` calls. The sections below are a
-decision tree — read the scenario, call the first tool, and only reach
-for subsequent tools if the answer isn't enough.
+Ariadne is a call graph of the repository in which every linked call was
+resolved by type: a call reaches one definition, and same-named functions
+on other types are kept apart. Ask it before searching text whenever the
+question is about structure.
+
+## The four tools
+
+The server lists four tools. Each answers a whole question in one call.
+
+| Question | Tool |
+|---|---|
+| Who calls X? What breaks if X changes? Which tests reach X? | `impact` |
+| How does A reach B? What does A call? | `trace` |
+| Where is X defined? What is in this file? | `explore` |
+| Dead code, call cycles, hotspots, architecture rules | `audit` |
+
+Every function in an answer comes with its `file` and `line`, so there is
+no need to go and find it. Lists that were cut say so in `truncated`.
+
+### `impact`
+
+```
+impact(symbol, file?, line?, depth?)
+```
+
+- `symbol`: a function or method name, bare (`parse`) or qualified
+  (`Parser::parse`, `Parser.parse`).
+- `file`, `line`: where it is defined, when several definitions share the
+  name.
+- `depth`: `1` lists direct callers (the default), `2` adds the callers of
+  those, `0` lists every function that can reach the target.
+
+The answer has:
+
+- `callers`: each with `distance`, the number of calls between it and the
+  target. A direct caller also has `call_line` and `evidence`, the reason
+  the call was linked. A more distant one has `via`, the function it calls
+  on the way.
+- `tests`: the test functions among the callers, with their distance.
+  "Which tests reach X within two calls" is `depth: 2`, then this list.
+- `possible_callers` and `possible_callers_note`: calls by this name that
+  the index could not link, because the receiver's type is unknown or
+  several definitions fit. They are not in `callers`. The note says whether
+  the name is defined once in the repository, in which case they almost
+  certainly call it, or several times, in which case read the call line.
+- `counts`: totals, including what `truncated` left out.
+
+### `trace`
+
+```
+trace(from, to?, from_file?, to_file?, depth?)
+```
+
+With `to`, the answer's `path` is the shortest chain of calls from `from`
+to `to`, each step a linked call; `path` is `null` when there is none.
+Without `to`, `calls` lists what `from` calls, `depth` levels down
+(default 2).
+
+### `explore`
+
+```
+explore(query, file?, line?)
+```
+
+A symbol name returns `definition`, its `source` (the first 80 lines of a
+long one), and its direct `callers` and `calls`. A file path returns that
+file's `symbols` and its `parse_error_count`: above zero, the parser hit
+syntax errors there, and symbols or calls of that file may be missing from
+every answer. Anything else is matched against symbol names and returns
+`matches`. The index holds definitions, not arbitrary text: search
+strings and comments with the built-in tools.
+
+### `audit`
+
+```
+audit(check, limit?)
+```
+
+`check` is one of `health` (a grade and a summary), `dead_code`, `cycles`,
+`hotspots` or `rules` (violations of the rules in `ariadne.toml`).
+
+### When a name fits several definitions
+
+`impact`, `trace` and `explore` do not guess. They return:
+
+```json
+{"ambiguous": "fallback",
+ "candidates": [{"file": "src/routing/mod.rs", "line": 345, "qualified_name": "Router::fallback", "callers": 31},
+                {"file": "src/routing/method_routing.rs", "line": 654, "qualified_name": "MethodRouter::fallback", "callers": 8}],
+ "next": "Call again with `file` ..."}
+```
+
+Call again with the `file` (and `line`) of the one you mean.
+
+### When the working tree is ahead of the index
+
+The server compares the index with the working tree as it starts and
+re-indexes what changed since the last `ariadne index`: edited files, new
+files, deleted files. An answer is flagged in two cases:
+
+```json
+"stale": {"files": ["src/routing/mod.rs"],
+          "pending": 3, "pending_files": ["src/a.rs", "src/b.rs", "src/routing/mod.rs"],
+          "note": "..."}
+```
+
+- `files`: files this answer mentions that changed after they were
+  indexed. What the answer says about them may be out of date. Read them.
+- `pending`: files still waiting for re-index. Callers and calls in them
+  may be missing from the answer.
+
+An answer without `stale` was computed from an index that matches every
+file it mentions.
+
+### When to use the built-in tools
+
+- String literals, comments, configuration: text search.
+- Reading an implementation in full: `Read`. `explore` returns 80 lines.
+- Editing: Ariadne is read-only.
+- A `possible_callers` entry you need to settle: read its `call_line`.
+
+---
+
+## Legacy profile: the 32 tools of earlier releases
+
+Releases before this one listed 32 tools, each with a single purpose. They remain for
+one more release behind `ariadne serve --tools legacy`, and the rest of
+this guide describes them. A server started without that flag does not
+answer to their names.
 
 ---
 

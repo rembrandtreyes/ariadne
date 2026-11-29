@@ -12,12 +12,30 @@
 use std::fs;
 use std::path::PathBuf;
 
-/// Current MCP tool count. Must match `all_tools().len()` in
-/// `src/mcp/tools/mod.rs` — guarded by `test_list_tools_returns_full_surface`
-/// in `tests/test_mcp_tools.rs`. When tools are added, update this constant,
-/// `src/lib.rs` docstring, and the README "Available MCP Tools" table
-/// in a single commit.
+/// Tools of the legacy profile (`ariadne serve --tools legacy`). Guarded
+/// against the code by `test_list_tools_returns_full_surface` in
+/// `tests/test_mcp_tools.rs`.
 const EXPECTED_TOOL_COUNT: usize = 32;
+
+/// The tools a server lists by default, read from the server itself, so
+/// the documents below are checked against the code and not a copy of it.
+fn default_tool_names() -> Vec<String> {
+    let db = ariadne::db::Database::open_in_memory().expect("in-memory db");
+    let service = ariadne::mcp::tools::AriadneService::new(db);
+    ariadne::mcp::AriadneServer::new(service, ariadne::mcp::ToolProfile::Default)
+        .tools()
+        .iter()
+        .map(|tool| tool.name.to_string())
+        .collect()
+}
+
+/// A count in words, as prose writes small numbers.
+fn in_words(n: usize) -> &'static str {
+    ["zero", "one", "two", "three", "four", "five"]
+        .get(n)
+        .copied()
+        .unwrap_or("many")
+}
 
 /// Timed pipeline phases (discovery runs untimed before the transaction).
 /// Guarded against executed truth by `test_pipeline_phase_count_matches_docs`.
@@ -55,24 +73,37 @@ fn test_readme_mcp_table_matches_tool_count() {
         .unwrap_or(section.len());
     let table_section = &section[..end];
 
-    let rows: Vec<&str> = table_section
+    // One row per default tool, in the order the server lists them.
+    let rows: Vec<String> = table_section
         .lines()
         .filter(|line| line.starts_with("| `") && line.contains("` |"))
+        .filter_map(|line| line.split('`').nth(1).map(str::to_string))
         .collect();
-
     assert_eq!(
-        rows.len(),
-        EXPECTED_TOOL_COUNT,
-        "README 'Available MCP Tools' table should list {} tools; found {}",
-        EXPECTED_TOOL_COUNT,
-        rows.len()
+        rows,
+        default_tool_names(),
+        "README 'Available MCP Tools' table should have one row per default tool"
+    );
+    assert!(
+        table_section.contains(&format!("lists {} tools", in_words(rows.len()))),
+        "the section should say how many tools the server lists"
+    );
+    // The earlier tools are still shipped: say how many and how to get them.
+    assert!(
+        table_section.contains(&format!("{EXPECTED_TOOL_COUNT} single-purpose tools"))
+            && table_section.contains("--tools legacy"),
+        "README should say the {EXPECTED_TOOL_COUNT} earlier tools are behind `--tools legacy`"
     );
 }
 
 #[test]
 fn test_lib_rs_docstring_has_correct_tool_count() {
     let lib_rs = read_repo_file("src/lib.rs");
-    let expected = format!("({} tools)", EXPECTED_TOOL_COUNT);
+    let expected = format!(
+        "({} default tools; {} legacy tools behind `--tools legacy`)",
+        default_tool_names().len(),
+        EXPECTED_TOOL_COUNT
+    );
     assert!(
         lib_rs.contains(&expected),
         "src/lib.rs docstring should contain literal `{}` — it drifts when \
@@ -117,6 +148,17 @@ fn test_changelog_unreleased_mentions_current_tool_count() {
         .map(|i| i + 3)
         .unwrap_or(section_after.len());
     let unreleased = &section_after[..end];
+
+    for tool in default_tool_names() {
+        assert!(
+            unreleased.contains(&format!("`{tool}`")),
+            "CHANGELOG.md [Unreleased] should name the default tool `{tool}`"
+        );
+    }
+    assert!(
+        unreleased.contains("--tools legacy"),
+        "CHANGELOG.md [Unreleased] should say how to get the earlier tools"
+    );
 
     let total_now = format!("total now {}", EXPECTED_TOOL_COUNT);
     let parenthetical = format!("({} tools)", EXPECTED_TOOL_COUNT);
@@ -194,6 +236,23 @@ fn test_agent_guide_tool_count_matches_expected() {
         stale_dash,
         stale_space,
         EXPECTED_TOOL_COUNT
+    );
+
+    // The guide opens with the default surface: one section per tool.
+    let tools = default_tool_names();
+    assert!(
+        guide.contains(&format!("## The {} tools", in_words(tools.len()))),
+        "AGENT-GUIDE.md should open with the default surface and its size"
+    );
+    for tool in &tools {
+        assert!(
+            guide.contains(&format!("### `{tool}`")),
+            "AGENT-GUIDE.md should have a section for the default tool `{tool}`"
+        );
+    }
+    assert!(
+        guide.contains("--tools legacy"),
+        "AGENT-GUIDE.md should say how to get the earlier tools"
     );
 
     let expected_dash = format!("{}-tool", EXPECTED_TOOL_COUNT);
@@ -651,6 +710,27 @@ fn test_mcp_server_instructions_match_tool_count() {
     );
 }
 
+#[test]
+fn test_default_server_instructions_name_every_default_tool() {
+    let db = ariadne::db::Database::open_in_memory().expect("in-memory db");
+    let service = ariadne::mcp::tools::AriadneService::new(db);
+    let server = ariadne::mcp::AriadneServer::new(service, ariadne::mcp::ToolProfile::Default);
+    let instructions = server
+        .info()
+        .instructions
+        .expect("server should ship instructions");
+    for tool in default_tool_names() {
+        assert!(
+            instructions.contains(&format!("`{tool}`")),
+            "the default server's instructions must say when to use `{tool}`"
+        );
+    }
+    assert!(
+        !instructions.contains(&format!("{EXPECTED_TOOL_COUNT} tools")),
+        "the default server's instructions still describe the legacy surface"
+    );
+}
+
 // ---------------------------------------------------------------------------
 // Project CLAUDE.md — the agent-facing structure map must not lie either
 // ---------------------------------------------------------------------------
@@ -658,10 +738,15 @@ fn test_mcp_server_instructions_match_tool_count() {
 #[test]
 fn test_claude_md_matches_tool_count() {
     let claude_md = read_repo_file("CLAUDE.md");
+    let expected = format!(
+        "{} default tools, {} legacy tools",
+        default_tool_names().len(),
+        EXPECTED_TOOL_COUNT
+    );
     assert!(
-        claude_md.contains(&format!("{EXPECTED_TOOL_COUNT} tools")),
-        "CLAUDE.md's structure map must state the true MCP tool count — it \
-         previously said 10 while the server shipped 32"
+        claude_md.contains(&expected),
+        "CLAUDE.md's structure map must state the true MCP tool counts \
+         (`{expected}`) — it previously said 10 while the server shipped 32"
     );
 }
 

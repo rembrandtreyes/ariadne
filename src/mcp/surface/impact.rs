@@ -116,15 +116,24 @@ fn answer(db: &Database, graph: &CallGraph, target: &Def, depth: u32) -> anyhow:
          WHERE caller_symbol_id = ?1 AND callee_symbol_id = ?2
          ORDER BY line, id LIMIT 1",
     )?;
+    // Nearest first, then by where the caller is defined: the order does
+    // not depend on the ids an index run happened to hand out.
+    let mut found = Vec::with_capacity(reached.len());
+    for r in &reached {
+        if let Some(def) = target::by_id(db, r.id)? {
+            found.push((r, def));
+        }
+    }
+    found.sort_by(|(a, x), (b, y)| {
+        (a.distance, &x.file, x.line, x.id).cmp(&(b.distance, &y.file, y.line, y.id))
+    });
+
     let mut names: HashMap<i64, String> = HashMap::from([(target.id, target.name.clone())]);
+    names.extend(found.iter().map(|(_, def)| (def.id, def.name.clone())));
     let mut callers = Vec::new();
     let mut tests = Vec::new();
     let mut by_distance: HashMap<u32, usize> = HashMap::new();
-    for r in &reached {
-        let Some(def) = target::by_id(db, r.id)? else {
-            continue;
-        };
-        names.insert(def.id, def.name.clone());
+    for (r, def) in &found {
         *by_distance.entry(r.distance).or_default() += 1;
         if def.test {
             tests.push(json!({"file": def.file, "name": def.name, "distance": r.distance}));

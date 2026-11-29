@@ -748,6 +748,86 @@ def compare(args):
     sys.exit(1 if failed else 0)
 
 
+def tool_surface(arm, checkout):
+    """Tools the arm's server lists, and their size on the wire."""
+    (name, server), = expand(arm["mcp"], context_for(checkout)).items()
+    env = dict(os.environ, **server.get("env", {}))
+    proc = subprocess.Popen(
+        [server["command"], *server.get("args", [])],
+        cwd=checkout, env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+        stderr=subprocess.DEVNULL, text=True,
+    )  # fmt: skip
+    messages = [
+        {"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {
+            "protocolVersion": "2025-06-18", "capabilities": {},
+            "clientInfo": {"name": "ariadne-bench", "version": "1"}}},
+        {"jsonrpc": "2.0", "method": "notifications/initialized"},
+        {"jsonrpc": "2.0", "id": 2, "method": "tools/list"},
+    ]  # fmt: skip
+    try:
+        for message in messages:
+            proc.stdin.write(json.dumps(message) + "\n")
+        proc.stdin.flush()
+        for line in proc.stdout:
+            reply = json.loads(line)
+            if reply.get("id") == 2:
+                listed = reply["result"]["tools"]
+                return len(listed), len(json.dumps(listed, separators=(",", ":")))
+    finally:
+        proc.kill()
+    raise RuntimeError(f"{name} did not answer tools/list")
+
+
+def gate(args):
+    """The M3 exit check: is the arm better than grep-only, at no more cost?
+
+    Grep-only's score for a task and tier is the mean of its scores in the
+    baseline runs. See README.md, "The surface gate".
+    """
+    ours = [r for r in collect(args.run) if r["arm"] == args.arm and r["type"] in STRUCTURAL]
+    baseline = collections.defaultdict(list)
+    for run_id in args.baseline:
+        for r in collect(run_id):
+            if r["arm"] == "grep" and r["type"] in STRUCTURAL:
+                baseline[(r["task"], r["tier"])].append(r)
+    pairs = [(r, baseline[(r["task"], r["tier"])]) for r in ours if baseline[(r["task"], r["tier"])]]
+    if not pairs:
+        sys.exit(f"no runs of `{args.arm}` in {args.run} to compare")
+    differences = [r["score"] - mean([g["score"] for g in grep]) for r, grep in pairs]
+    p_value = paired_permutation(differences)
+    accuracy = mean([r["score"] for r, _ in pairs])
+    grep_accuracy = mean([mean([g["score"] for g in grep]) for _, grep in pairs])
+    checks = [(
+        "structural accuracy above grep-only, p < 0.05",
+        mean(differences) > 0 and p_value < 0.05,
+        f"{accuracy:.3f} against {grep_accuracy:.3f} over {len(pairs)} pairs; "
+        f"mean difference {mean(differences):+.3f}, "
+        f"{sum(d > 1e-9 for d in differences)} better, {sum(d < -1e-9 for d in differences)} worse, "
+        f"p = {p_value:.4f}",
+    )]
+    for size in ("medium", "large"):
+        mine = [r["billed_tokens"] for r, _ in pairs if r["size"] == size]
+        theirs = [g["billed_tokens"] for r, grep in pairs if r["size"] == size for g in grep]
+        if not mine:
+            checks.append((f"median billed tokens no higher, {size}", False, "no runs"))
+            continue
+        ours_median, grep_median = statistics.median(mine), statistics.median(theirs)
+        checks.append((
+            f"median billed tokens no higher, {size}",
+            ours_median <= grep_median,
+            f"{int(ours_median):,} against {int(grep_median):,}",
+        ))  # fmt: skip
+    arm = next(a for a in arms() if a["name"] == args.arm)
+    count, size = tool_surface(arm, common.checkout_path(common.load_repos(["small"])[0]))
+    checks.append(("at most 5 tools in at most 4 KB", count <= 5 and size <= 4096, f"{count} tools, {size:,} bytes"))
+
+    print(f"Surface gate: `{args.arm}` in {args.run} against grep-only in {', '.join(args.baseline)}\n")
+    print("| Check | Result | Measured |\n|---|---|---|")
+    for name, passed, detail in checks:
+        print(f"| {name} | {'PASS' if passed else 'FAIL'} | {detail} |")
+    sys.exit(0 if all(passed for _, passed, _ in checks) else 1)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     sub = parser.add_subparsers(dest="command", required=True)
@@ -770,8 +850,13 @@ def main():
     p = sub.add_parser("compare", help="does the second run reproduce the first?")
     p.add_argument("first")
     p.add_argument("second")
+    p = sub.add_parser("gate", help="is an arm better than grep-only at no more cost?")
+    p.add_argument("--arm", required=True)
+    p.add_argument("--run", required=True, help="run holding the arm's results")
+    p.add_argument("--baseline", nargs="+", required=True, help="runs holding grep-only's results")
     args = parser.parse_args()
-    {"prepare": prepare, "run": run, "report": report, "compare": compare}[args.command](args)
+    commands = {"prepare": prepare, "run": run, "report": report, "compare": compare, "gate": gate}
+    commands[args.command](args)
 
 
 if __name__ == "__main__":

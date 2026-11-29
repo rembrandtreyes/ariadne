@@ -30,7 +30,7 @@ src/
   db/              — SQLite database wrapper, schema, queries
   graph/           — in-memory call graph, blast radius, call chains, circular detection
   analysis/        — dead code, community detection, arch rules, SCIP export
-  mcp/             — MCP server (32 tools, stdio transport only)
+  mcp/             — MCP server (4 default tools, 32 legacy tools behind `--tools legacy`; stdio transport only)
   lsp/             — LSP server (diagnostics, hover, code lens)
   dashboard/       — Axum REST API + embedded static frontend
   search/          — full-text and fuzzy symbol search

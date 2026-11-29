@@ -400,6 +400,79 @@ fn every_default_tool_answers_over_stdio() {
     assert!(audit["result"]["grade"].is_string(), "{audit}");
 }
 
+/// A server started over an index older than the working tree catches up
+/// by itself: an edited file and a new file are re-indexed, and answers say
+/// which files are waiting until that is done.
+#[test]
+fn serve_catches_up_with_a_tree_that_changed_since_the_index() {
+    let repo = repo(STORE_REPO);
+    index(repo.path());
+
+    // Edit one file and add another, after the index was built.
+    let lib = repo.path().join("src/lib.rs");
+    let mut source = fs::read_to_string(&lib).expect("read lib.rs");
+    source.push_str("pub mod extra;\npub fn late(store: &Store) -> u32 { store.get() }\n");
+    fs::write(&lib, source).expect("write lib.rs");
+    fs::write(
+        repo.path().join("src/extra.rs"),
+        "pub fn extra(store: &crate::Store) -> u32 { crate::direct(store) }\n",
+    )
+    .expect("write extra.rs");
+    // A modification time the index has not seen, however fast this ran.
+    let later = std::time::SystemTime::now() + Duration::from_secs(5);
+    fs::File::options()
+        .write(true)
+        .open(&lib)
+        .expect("open lib.rs")
+        .set_modified(later)
+        .expect("set mtime");
+
+    let mut server = McpServer::start(repo.path());
+    server.initialize();
+    let mut impact = |symbol: &str| -> Value {
+        let reply = server.request(
+            "tools/call",
+            json!({"name": "impact", "arguments": {"symbol": symbol}}),
+        );
+        assert_ne!(reply["isError"], true, "`impact` failed: {reply}");
+        serde_json::from_str(reply["content"][0]["text"].as_str().expect("text"))
+            .expect("tool output is JSON")
+    };
+    let names = |reply: &Value| -> Vec<String> {
+        reply["callers"]
+            .as_array()
+            .expect("callers")
+            .iter()
+            .map(|c| c["name"].as_str().unwrap().to_string())
+            .collect()
+    };
+
+    // Until the catch-up is done every answer carries a `stale` block; an
+    // answer without one must already hold the new callers.
+    let deadline = std::time::Instant::now() + REPLY_TIMEOUT;
+    let settled = loop {
+        let reply = impact("get");
+        match reply.get("stale") {
+            None => break reply,
+            Some(stale) => {
+                assert!(
+                    stale["pending"].as_u64().unwrap_or(0) > 0 || stale["files"].is_array(),
+                    "a stale block names what is waiting: {reply}"
+                );
+                assert!(
+                    std::time::Instant::now() < deadline,
+                    "the index never caught up: {reply}"
+                );
+                thread::sleep(Duration::from_millis(100));
+            }
+        }
+    };
+    assert_eq!(names(&settled), ["direct", "late"], "{settled}");
+    let direct = impact("direct");
+    assert_eq!(names(&direct), ["extra", "outer"], "{direct}");
+    assert!(direct.get("stale").is_none(), "{direct}");
+}
+
 #[cfg(unix)]
 #[test]
 fn baseline_script_reports_edge_counts_for_the_built_binary() {
