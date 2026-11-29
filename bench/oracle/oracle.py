@@ -446,6 +446,23 @@ class Oracle:
             return bool(re.fullmatch(r"\w+", text)) and text not in ("this", "super")
         return text == name
 
+    def names_an_inherited_member(self, key):
+        """Does the compiler name a member on a class that only inherits it?
+
+        For a member a Kotlin class inherits through a generic supertype
+        (or gets by `by` delegation) the plugin writes a symbol on the
+        class itself, `Sub#member().`, which nothing defines; the
+        definition is the supertype's. Such an occurrence cannot say
+        whether a link to that definition is right.
+        """
+        if self.language != "kotlin" or key in self.definitions:
+            return False
+        symbol = key[1]
+        if scip.is_local(symbol) or not scip.is_callable(symbol):
+            return False
+        owner = symbol[: symbol.rfind("#") + 1]
+        return bool(owner) and ("", owner) in self.definitions
+
     def call_position(self, path, occ):
         """Is the occurrence followed by an argument list?"""
         tail = self.after(path, occ.end_line, occ.end_col, 200)
@@ -770,6 +787,7 @@ def compare(oracle, ariadne):
             site_verdicts["oracle_contradicts_source"] += 1
             by_resolution[call["resolution"]]["oracle_contradicts_source"] += 1
             continue
+        candidates = [c for c in candidates if not oracle.names_an_inherited_member(c[1])]
         if not candidates:
             site_verdicts["unverifiable"] += 1
             by_resolution[call["resolution"]]["unverifiable"] += 1
