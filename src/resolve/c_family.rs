@@ -327,6 +327,24 @@ fn type_key(ty: &TypeExpr) -> String {
     }
 }
 
+/// Two parameters spelled differently: are they known to be the same
+/// type? Not when either cannot be read, and not for two built-in types,
+/// whose spelling is all that tells them apart here.
+fn same_spelled_differently(a: Option<&Ty>, b: Option<&Ty>) -> bool {
+    fn built_in(ty: &Ty) -> bool {
+        match ty {
+            Ty::Primitive => true,
+            Ty::Pointer(inner) | Ty::Iterator(inner) => built_in(inner),
+            Ty::External(_, args) => args.iter().any(built_in),
+            _ => false,
+        }
+    }
+    match (a, b) {
+        (Some(a), Some(b)) => !built_in(a) && !built_in(b) && same_type(a, b) == Some(true),
+        _ => false,
+    }
+}
+
 /// Are these the same type, as far as both can be read? `None` when one
 /// of them cannot.
 fn same_type(a: &Ty, b: &Ty) -> Option<bool> {
@@ -767,11 +785,14 @@ impl<'m> CFamilyResolver<'m> {
         !self.included.contains(&root) && self.with_closure(root, |closure| closure.complete)
     }
 
-    /// May a call in `ctx` name this definition at all? One with internal
-    /// linkage is visible only where its file is included.
+    /// May a name written in `ctx` name this definition at all? One with
+    /// internal linkage is visible only in its own file and where that
+    /// file is included.
     fn linked_in(&self, sym: SymId, ctx: &Ctx) -> bool {
         let s = &self.m.symbols[sym];
-        (s.exported && !self.internal.contains(&sym)) || self.sees(ctx.root, s.file)
+        (s.exported && !self.internal.contains(&sym))
+            || s.file == ctx.file
+            || self.sees(ctx.root, s.file)
     }
 
     fn path(&self, file: FileIdx) -> &str {
@@ -1577,7 +1598,7 @@ impl<'m> CFamilyResolver<'m> {
 
     /// Declarations and definitions of the same function, grouped: one
     /// group per overload.
-    fn overloads(&self, functions: &[SymId]) -> Vec<Vec<SymId>> {
+    fn overloads(&self, functions: &[SymId], ctx: &Ctx) -> Vec<Vec<SymId>> {
         let mut groups: Vec<(usize, Vec<String>, Vec<SymId>)> = Vec::new();
         for &function in functions {
             let params = &self.m.symbols[function].facts.params;
@@ -1586,6 +1607,36 @@ impl<'m> CFamilyResolver<'m> {
                 Some((_, _, members)) => members.push(function),
                 None => groups.push((params.len(), key, vec![function])),
             }
+        }
+        // Parameters spelled differently may still be the same types: an
+        // alias in one place, what it names in the other.
+        if groups.len() > 1 {
+            let types: Vec<Vec<Ty>> = groups
+                .iter()
+                .map(|(_, _, members)| self.parameter_types(members, ctx))
+                .collect();
+            for later in (1..groups.len()).rev() {
+                let same = (0..later).find(|&earlier| {
+                    groups[earlier].0 == groups[later].0
+                        && groups[earlier]
+                            .1
+                            .iter()
+                            .zip(&groups[later].1)
+                            .enumerate()
+                            .all(|(index, (a, b))| {
+                                a == b
+                                    || same_spelled_differently(
+                                        types[earlier].get(index),
+                                        types[later].get(index),
+                                    )
+                            })
+                });
+                if let Some(earlier) = same {
+                    let moved = std::mem::take(&mut groups[later].2);
+                    groups[earlier].2.extend(moved);
+                }
+            }
+            groups.retain(|(_, _, members)| !members.is_empty());
         }
         // A declaration and a definition may spell a parameter differently
         // (`size_t` and `unsigned long`). A member function defined out of
@@ -1683,19 +1734,65 @@ impl<'m> CFamilyResolver<'m> {
                 .iter()
                 .map(|p| p.get(index).and_then(|p| same_type(argument, p)))
                 .collect();
-            if fits.contains(&Some(true)) {
-                for (overload, fit) in fits.iter().enumerate() {
-                    if *fit == Some(false) {
-                        keep[overload] = false;
-                    }
+            let exact = fits.contains(&Some(true));
+            for (overload, fit) in fits.iter().enumerate() {
+                let parameter = parameters[overload].get(index);
+                let cannot_take = parameter.is_some_and(|p| !self.converts(argument, p, ctx));
+                if *fit == Some(false) && (exact || cannot_take) {
+                    keep[overload] = false;
                 }
             }
+        }
+        if !keep.contains(&true) {
+            // Every overload was ruled out: something was misread.
+            return overloads;
         }
         overloads
             .into_iter()
             .zip(keep)
             .filter_map(|(overload, kept)| kept.then_some(overload))
             .collect()
+    }
+
+    /// Could a value of type `argument` be passed where `parameter` is
+    /// expected, when they are not the same type? Only a parameter that is
+    /// a class of the repository can be ruled out: its constructors are
+    /// all known, and one of them would have to take the argument.
+    fn converts(&self, argument: &Ty, parameter: &Ty, ctx: &Ctx) -> bool {
+        let Ty::Object(class) = parameter else {
+            return true;
+        };
+        match argument {
+            Ty::Unknown => return true,
+            // A derived class, or one that declares a conversion.
+            Ty::Object(from) => {
+                if self.derives_from(*from, *class, ctx, 0) {
+                    return true;
+                }
+                let converting = self.members.get(from).is_some_and(|members| {
+                    members.keys().any(|name| name.starts_with("operator "))
+                });
+                if converting {
+                    return true;
+                }
+            }
+            _ => {}
+        }
+        let class_name = &self.m.symbols[*class].name;
+        let constructors = self
+            .members
+            .get(class)
+            .and_then(|m| m.get(class_name))
+            .map(|syms| self.functions_in(syms))
+            .unwrap_or_default();
+        constructors.iter().any(|&constructor| {
+            let params = self.parameter_types(&[constructor], ctx);
+            let takes_one = self.accepts(&[constructor], 1);
+            takes_one
+                && params
+                    .first()
+                    .is_some_and(|first| same_type(argument, first) != Some(false))
+        })
     }
 
     /// The definition a call of these same-named functions runs.
@@ -1712,7 +1809,7 @@ impl<'m> CFamilyResolver<'m> {
         let mut overloads = if ctx.c {
             vec![linked]
         } else {
-            self.overloads(&linked)
+            self.overloads(&linked, ctx)
         };
         if let (Some(count), false) = (passed.count, ctx.c) {
             overloads.retain(|o| self.accepts(o, count));

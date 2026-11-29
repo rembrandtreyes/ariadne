@@ -1003,3 +1003,85 @@ fn cpp_definition_out_of_line_belongs_to_the_declaration_in_its_class() {
     // the class is another function, and the argument is not a `char*`.
     assert_unlinked(&sites, "sink.cc", 9, "Write", "external");
 }
+
+#[test]
+fn cpp_declaration_and_definition_agree_by_type_not_by_spelling() {
+    let sites = index(&[
+        (
+            "iter.h",
+            "struct Iterator {};\n\
+             Iterator* NewTwoLevel(Iterator* index, Iterator* (*block)(void* arg, int n), void* arg);\n\
+             long Scale(int v);\n",
+        ),
+        (
+            "iter.cc",
+            "#include \"iter.h\"\n\
+             namespace { typedef Iterator* (*BlockFunction)(void*, int); }\n\
+             Iterator* NewTwoLevel(Iterator* index, BlockFunction block, void* arg) { return index; }\n\
+             long Scale(long v) { return v; }\n",
+        ),
+        (
+            "use.cc",
+            "#include \"iter.h\"\n\
+             Iterator* Use(Iterator* i) { Scale(Unread()); return NewTwoLevel(i, 0, 0); }\n",
+        ),
+    ]);
+    // `BlockFunction` is an alias of the function pointer the header spells
+    // out: one function, declared and defined. The alias is internal to
+    // the file of the definition, which is where the definition reads it.
+    assert_linked(
+        &sites,
+        "use.cc",
+        2,
+        "NewTwoLevel",
+        "iter.cc:3",
+        "import_guided",
+    );
+    // `Scale(int)` and `Scale(long)` are two functions; one of them is
+    // defined here, and what is passed cannot be read.
+    let scale = site(&sites, "use.cc", 2, "Scale");
+    assert_eq!(scale.resolution, "ambiguous");
+}
+
+#[test]
+fn cpp_overload_that_cannot_take_the_argument_is_ruled_out() {
+    let sites = index(&[(
+        "key.cc",
+        "#include <string>\n\
+         struct Slice {\n\
+         \x20 Slice(const std::string& s) {}\n\
+         \x20 Slice(const char* s) {}\n\
+         };\n\
+         struct Key {\n\
+         \x20 Key() {}\n\
+         \x20 Key(const Slice& user, int sequence) {}\n\
+         };\n\
+         struct Comparator {\n\
+         \x20 int Compare(const Slice& a, const Slice& b) const { return 0; }\n\
+         \x20 int Compare(const Key& a, const Key& b) const { return 1; }\n\
+         \x20 void Shorten(std::string* start, const std::string& limit) const {\n\
+         \x20   std::string tmp;\n\
+         \x20   this->Compare(*start, tmp);\n\
+         \x20   Compare(\"a\", limit);\n\
+         \x20 }\n\
+         };\n",
+    )]);
+    // A `std::string` converts to a `Slice` through its constructor; no
+    // constructor of `Key` takes one, so `Compare(Key, Key)` cannot be meant.
+    assert_linked(
+        &sites,
+        "key.cc",
+        15,
+        "Compare",
+        "key.cc:11",
+        "receiver_type",
+    );
+    assert_linked(
+        &sites,
+        "key.cc",
+        16,
+        "Compare",
+        "key.cc:11",
+        "receiver_type",
+    );
+}
