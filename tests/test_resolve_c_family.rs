@@ -430,7 +430,7 @@ fn cpp_overloads_are_told_apart_by_argument_count() {
          \x20 Pad(1);\n\
          \x20 Pad(1, 'x', true);\n\
          \x20 Fmt(\"%d %d\", 1, 2);\n\
-         \x20 Same(1);\n\
+         \x20 Same(Unread());\n\
          \x20 Log(\"a\", 1, 2);\n\
          }\n",
     )]);
@@ -439,7 +439,7 @@ fn cpp_overloads_are_told_apart_by_argument_count() {
     assert_linked(&sites, "log.cc", 10, "Pad", "log.cc:3", "same_file");
     assert_linked(&sites, "log.cc", 11, "Pad", "log.cc:3", "same_file");
     assert_linked(&sites, "log.cc", 12, "Fmt", "log.cc:4", "same_file");
-    // Two overloads take one argument; its type is not read.
+    // Two overloads take one argument, and its type cannot be read.
     let same = site(&sites, "log.cc", 13, "Same");
     assert_eq!(
         (same.resolution.as_str(), same.candidate_count),
@@ -978,4 +978,28 @@ fn cpp_function_is_found_through_the_namespace_of_an_argument() {
     assert_linked(&sites, "c_api.cc", 8, "DestroyDB", "c_api.cc:3", "scope");
     // No argument of `Repair` has a type declared in `db`.
     assert_unlinked(&sites, "c_api.cc", 8, "Repair", "unknown");
+}
+
+#[test]
+fn cpp_definition_out_of_line_belongs_to_the_declaration_in_its_class() {
+    let sites = index(&[(
+        "sink.cc",
+        "struct Sink {\n\
+         \x20 void Append(size_t n);\n\
+         \x20 void Write(int fd);\n\
+         \x20 void Write(const char* text) {}\n\
+         };\n\
+         void Sink::Append(unsigned long n) {}\n\
+         void Use(Sink* s, int fd) {\n\
+         \x20 s->Append(1);\n\
+         \x20 s->Write(fd);\n\
+         }\n",
+    )]);
+    // A member defined out of line must be declared in its class: the one
+    // declaration of that arity without a body is its declaration, however
+    // the parameter is spelled.
+    assert_linked(&sites, "sink.cc", 8, "Append", "sink.cc:6", "receiver_type");
+    // `Write(int)` is declared and defined nowhere; the overload defined in
+    // the class is another function, and the argument is not a `char*`.
+    assert_unlinked(&sites, "sink.cc", 9, "Write", "external");
 }

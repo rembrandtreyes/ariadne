@@ -741,6 +741,8 @@ struct Head<'t> {
     conversion: Option<TypeExpr>,
     /// The function returns a function pointer.
     returns_callable: bool,
+    /// `auto f() -> T`: the type written after the parameters.
+    trailing: Option<Node<'t>>,
 }
 
 /// The type a declaration states, and the name written beside it that is
@@ -1402,6 +1404,15 @@ impl<'a> Walker<'a> {
             },
         });
         if is_enum {
+            // `kSmall = Small()`: a value may be computed by a call.
+            let mut cursor = body.walk();
+            let values: Vec<Node> = body
+                .named_children(&mut cursor)
+                .filter_map(|e| e.child_by_field_name("value"))
+                .collect();
+            for value in values {
+                self.expr(value);
+            }
             return Some(index);
         }
 
@@ -1510,6 +1521,7 @@ impl<'a> Walker<'a> {
             .child_by_field_name("type")
             .map(|t| self.type_expr(t))
             .unwrap_or(TypeExpr::Unknown);
+        let trailing = None;
         Some(Head {
             name,
             qualifier: Vec::new(),
@@ -1518,6 +1530,7 @@ impl<'a> Walker<'a> {
             misread_type: None,
             conversion: Some(target),
             returns_callable: false,
+            trailing,
         })
     }
 
@@ -1545,6 +1558,11 @@ impl<'a> Walker<'a> {
         }
         let parameters = node.child_by_field_name("parameters");
         let inner = node.child_by_field_name("declarator")?;
+        let mut cursor = node.walk();
+        let trailing = node
+            .named_children(&mut cursor)
+            .find(|c| c.kind() == "trailing_return_type")
+            .and_then(last_named_child);
 
         // `MACRO type name(…)`: the grammar reads `type` as the name and
         // leaves the name in an error before the parameters.
@@ -1570,6 +1588,7 @@ impl<'a> Walker<'a> {
                 misread_type: Some(inner),
                 conversion: None,
                 returns_callable: false,
+                trailing,
             });
         }
 
@@ -1592,6 +1611,7 @@ impl<'a> Walker<'a> {
                 misread_type: inner.child_by_field_name("declarator"),
                 conversion: None,
                 returns_callable: false,
+                trailing,
             });
         }
         let named = match inner.kind() {
@@ -1626,6 +1646,7 @@ impl<'a> Walker<'a> {
             misread_type: None,
             conversion: None,
             returns_callable: false,
+            trailing,
         })
     }
 
@@ -1818,12 +1839,15 @@ impl<'a> Walker<'a> {
         let declared_type = match &head.conversion {
             Some(target) => Some(target.clone()),
             None if head.returns_callable => Some(callable()),
-            None => base.ty.map(|mut ty| {
-                for _ in 0..head.pointers {
-                    ty = pointer(ty);
-                }
-                ty
-            }),
+            None => match head.trailing {
+                Some(written) => Some(self.type_expr(written)),
+                None => base.ty.map(|mut ty| {
+                    for _ in 0..head.pointers {
+                        ty = pointer(ty);
+                    }
+                    ty
+                }),
+            },
         };
 
         let mut decorators = Vec::new();
@@ -2149,6 +2173,14 @@ impl<'a> Walker<'a> {
                     continue;
                 }
                 let params = self.parameters(head.parameters);
+                // `Registry registry(Create(1));` is read as a function
+                // declaration with a parameter of the type `Create`.
+                if let Some(list) = head
+                    .parameters
+                    .filter(|_| self.cpp && !specifiers.is_extern)
+                {
+                    self.arguments_read_as_parameters(list);
+                }
                 let written = value.map(|v| self.text(v).trim());
                 let body = if is_zero(self, default_value) || is_zero(self, value) {
                     Body::Pure
@@ -2167,6 +2199,7 @@ impl<'a> Walker<'a> {
                 .declared_base(node, None)
                 .ty
                 .unwrap_or(TypeExpr::Unknown);
+            self.sizes(inner);
             let (name, ty) = self.declared(inner, base);
             if let Some(name) = name {
                 let name = self.text(name).to_string();
@@ -2249,6 +2282,7 @@ impl<'a> Walker<'a> {
                         self.bind_all(inner);
                         continue;
                     }
+                    self.sizes(inner);
                     let (name, declared) = self.declared(inner, base.clone());
                     if let Some(name) = name {
                         let ty = if inferred { value_type } else { declared };
@@ -2282,12 +2316,34 @@ impl<'a> Walker<'a> {
                 }
                 "structured_binding_declarator" => self.bind_all(declarator),
                 _ => {
+                    self.sizes(declarator);
                     let (name, ty) = self.declared(declarator, base.clone());
                     if let Some(name) = name {
                         self.bind(self.text(name), ty);
                     }
                 }
             }
+        }
+    }
+
+    /// `char buffer[Size()]`: the calls written in array sizes.
+    fn sizes(&mut self, declarator: Node) {
+        let mut current = Some(declarator);
+        for _ in 0..32 {
+            let Some(node) = current else { break };
+            if !matches!(
+                node.kind(),
+                "array_declarator" | "pointer_declarator" | "init_declarator"
+            ) {
+                break;
+            }
+            if let Some(size) = node
+                .child_by_field_name("size")
+                .filter(|_| node.kind() == "array_declarator")
+            {
+                self.expr(size);
+            }
+            current = node.child_by_field_name("declarator");
         }
     }
 

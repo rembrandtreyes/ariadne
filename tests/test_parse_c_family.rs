@@ -1041,3 +1041,28 @@ fn cpp_argument_types_are_recorded_where_they_can_be_read() {
     );
     assert_eq!(argument_types(call(&r, "Node")), [named(&["Slice"])]);
 }
+
+#[test]
+fn cpp_calls_are_read_wherever_an_expression_stands() {
+    let r = cpp("enum Limits { kSmall = Small(), kLarge = 4 };\n\
+         static Registry registry(Create(kSmall));\n\
+         void Fill() {\n\
+         \x20 char buffer[Size()];\n\
+         \x20 int grid[2][Width(1)];\n\
+         }\n\
+         struct Holder { int slots[Count()]; };\n\
+         auto Make(int n) -> Widget* { return 0; }\n");
+    assert_eq!(caller(&r, call(&r, "Small")), "<module>");
+    // `Registry registry(Create(kSmall));` at file level: an object with
+    // a constructor argument.
+    assert_eq!(caller(&r, call(&r, "Create")), "<module>");
+    assert_eq!(call(&r, "Create").arg_count, Some(1));
+    assert_eq!(caller(&r, call(&r, "Size")), "Fill");
+    assert_eq!(caller(&r, call(&r, "Width")), "Fill");
+    assert_eq!(caller(&r, call(&r, "Count")), "Holder");
+    // A trailing return type is the return type.
+    assert_eq!(
+        symbol(&r, "Make").facts.declared_type,
+        Some(pointer(named(&["Widget"])))
+    );
+}

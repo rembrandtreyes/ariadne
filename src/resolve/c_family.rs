@@ -348,8 +348,9 @@ fn same_type(a: &Ty, b: &Ty) -> Option<bool> {
             }
             all
         }
-        // `int` and `long` are not told apart here.
-        (Ty::Primitive, Ty::Primitive) | (Ty::Callable, Ty::Callable) => None,
+        // `int` and `long` are not told apart here: both count as taking
+        // what was passed.
+        (Ty::Primitive, Ty::Primitive) | (Ty::Callable, Ty::Callable) => Some(true),
         _ => Some(false),
     }
 }
@@ -1587,10 +1588,17 @@ impl<'m> CFamilyResolver<'m> {
             }
         }
         // A declaration and a definition may spell a parameter differently
-        // (`size_t` and `unsigned long`). When one overload of some arity
-        // is only declared and one other is only defined, they are one.
+        // (`size_t` and `unsigned long`). A member function defined out of
+        // line must be declared in its class: when one overload of some
+        // arity is only declared, and one other is only defined, out of
+        // line, they are one.
         let defined = |members: &[SymId]| members.iter().any(|&f| has_body(&self.m.symbols[f]));
-        let declared = |members: &[SymId]| members.iter().any(|&f| !has_body(&self.m.symbols[f]));
+        let declared = |members: &[SymId]| {
+            members.iter().any(|&f| {
+                let s = &self.m.symbols[f];
+                !has_body(s) || s.facts.owner.is_none()
+            })
+        };
         let mut arities: Vec<usize> = groups.iter().map(|(arity, _, _)| *arity).collect();
         arities.sort_unstable();
         arities.dedup();
