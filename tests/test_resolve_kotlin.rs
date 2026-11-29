@@ -1544,6 +1544,8 @@ fn an_expect_declaration_and_its_actual_are_one_definition() {
              actual fun platformName(): String = \"js\"\n\
              actual class Clock actual constructor() {\n\
              \x20 actual fun now(): Long = 1\n\
+             \x20 fun tick(): Long = 1\n\
+             \x20 fun jsOnly() {}\n\
              }\n",
         ),
     ]);
@@ -1576,9 +1578,10 @@ fn an_expect_declaration_and_its_actual_are_one_definition() {
     );
     // Inside the actual class, its own members.
     assert_target(&calls, jvm, 4, "tick", &format!("{jvm}:Clock.tick"));
-    // A member only one platform's class has cannot be told from here:
-    // the file may see another platform's class.
-    assert!(call(&calls, jvm, 9, "clock.tick").resolution != "external");
+    // A member two platforms' classes each declare, and the shared
+    // declaration does not: which platform this file is compiled for is
+    // not written in it.
+    assert_unlinked(&calls, jvm, 9, "clock.tick", "ambiguous");
 }
 
 #[test]

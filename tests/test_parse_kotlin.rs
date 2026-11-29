@@ -710,6 +710,54 @@ fn generic_calls_are_calls_however_the_grammar_reads_them() {
 }
 
 #[test]
+fn a_generic_call_after_an_operator_is_still_that_call() {
+    // `x + f<T>(y)` comes as `((x + f) < T) > (y)`, or as a call of
+    // `x + f`.
+    let result = parse(
+        "fun run(x: Foo, q: Bar) {\n\
+         \x20 val a = x + make<Foo>(1)\n\
+         \x20 val b = x ?: make<Foo>(1)\n\
+         \x20 val c = !has<Foo>(1)\n\
+         \x20 val d = x + make<Foo>(1) + side()\n\
+         \x20 val e = x + q.cast<Foo>(1)\n\
+         \x20 val f = x + make<Foo>(1).next()\n\
+         \x20 val g = first() + make<Foo> { it }\n\
+         \x20 val h = x && has<Foo>(1) && side()\n\
+         }\n",
+    );
+    for (line, name, col) in [
+        (2, "make", 14),
+        (3, "make", 15),
+        (4, "has", 11),
+        (5, "make", 14),
+        (8, "make", 20),
+        (9, "has", 15),
+    ] {
+        let found = call(&result, line, name);
+        assert_eq!(
+            (found.form, found.col, found.arg_count),
+            (CallForm::Free, Some(col), Some(1)),
+            "line {line}"
+        );
+        assert_eq!(facts(found).2, [named(&["Foo"])], "line {line}");
+    }
+    // What stands around the call is read once.
+    assert_eq!(call(&result, 5, "side").col, Some(29));
+    assert_eq!(call(&result, 8, "first").col, Some(10));
+    assert_eq!(call(&result, 9, "side").col, Some(30));
+    let cast = call(&result, 6, "q.cast");
+    assert_eq!((cast.form, cast.col), (CallForm::Method, Some(16)));
+    assert_eq!(facts(cast).0, named(&["Bar"]));
+    // `.next()` is called on what `make` gives, not on the sum.
+    assert_eq!(call(&result, 7, "make").col, Some(14));
+    assert!(matches!(
+        facts(call(&result, 7, "make<Foo>(1).next")).0,
+        TypeExpr::Call { ref name, .. } if name == "make"
+    ));
+    assert_eq!(result.calls.len(), 12, "{:#?}", result.calls);
+}
+
+#[test]
 fn arguments_record_names_spreads_and_literal_types() {
     let result = parse(
         "fun run(x: Foo, rest: Array<Foo>) {\n\

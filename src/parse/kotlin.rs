@@ -166,6 +166,7 @@ impl LanguageParser for KotlinParser {
             floor: 0,
             lambdas: Vec::new(),
             transparent: HashSet::new(),
+            taken: HashSet::new(),
         };
         walker.file(root);
         if walker.out.syntax_error_count > 0 {
@@ -437,6 +438,9 @@ impl Param {
 /// The pieces of a call, however the grammar nested them.
 struct CallParts<'t> {
     callee: Node<'t>,
+    /// The operator expression the grammar put the callee at the end of
+    /// (`x + f` for `x + f<T>(y)`).
+    around: Option<Node<'t>>,
     type_args: Vec<TypeExpr>,
     /// A `value_arguments` node.
     args: Option<Node<'t>>,
@@ -459,6 +463,9 @@ struct Walker<'a> {
     lambdas: Vec<TypeExpr>,
     /// Prefix operators being applied after the calls that follow them.
     transparent: HashSet<usize>,
+    /// Callees the grammar attached to an operator before them, read apart
+    /// from it.
+    taken: HashSet<usize>,
 }
 
 fn marker(name: &str) -> TypeExpr {
@@ -2086,6 +2093,9 @@ impl<'a> Walker<'a> {
 
     /// Walk an expression: emit the calls inside it and describe its type.
     fn expr(&mut self, node: Node) -> TypeExpr {
+        if self.taken.contains(&node.id()) {
+            return TypeExpr::Unknown;
+        }
         // The grammar binds a prefix operator tighter than what follows:
         // `!a.b()` comes as `(!a).b()`. Read the calls first, then apply
         // the operator to their value.
@@ -2414,13 +2424,12 @@ impl<'a> Walker<'a> {
         if inner.kind() != "binary_expression" || self.operator(inner) != "<" {
             return None;
         }
-        let callee = inner.child_by_field_name("left")?;
+        let before = inner.child_by_field_name("left")?;
         let type_arg = self.expression_as_type(inner.child_by_field_name("right")?)?;
-        if !matches!(callee.kind(), "identifier" | "navigation_expression") {
-            return None;
-        }
+        let callee = self.rightmost_operand(before)?;
         let mut parts = CallParts {
             callee,
+            around: (callee != before).then_some(before),
             type_args: vec![type_arg],
             args: None,
             single_arg: None,
@@ -2477,6 +2486,12 @@ impl<'a> Walker<'a> {
                     }
                     break;
                 }
+                "binary_expression" | "infix_expression" | "range_expression" | "in_expression" => {
+                    if let Some(operand) = self.rightmost_operand(current) {
+                        start = operand.start_byte();
+                    }
+                    break;
+                }
                 _ => break,
             }
         }
@@ -2495,6 +2510,7 @@ impl<'a> Walker<'a> {
             };
         let mut parts = CallParts {
             callee,
+            around: None,
             type_args: Vec::new(),
             args: None,
             single_arg: None,
@@ -2530,7 +2546,48 @@ impl<'a> Walker<'a> {
         parts
     }
 
+    /// The operand an operator expression ends with, when it is a name or
+    /// a selection: what a call written after the expression calls.
+    fn rightmost_operand<'t>(&self, node: Node<'t>) -> Option<Node<'t>> {
+        let mut current = node;
+        loop {
+            match current.kind() {
+                "identifier" | "navigation_expression" => return Some(current),
+                "binary_expression" => current = current.child_by_field_name("right")?,
+                "infix_expression" | "range_expression" | "in_expression" => {
+                    current = self.named(current).into_iter().next_back()?;
+                }
+                "unary_expression" => {
+                    let operator = current.child_by_field_name("operator")?;
+                    let argument = current.child_by_field_name("argument")?;
+                    if operator.start_byte() > argument.start_byte() {
+                        return None;
+                    }
+                    current = argument;
+                }
+                _ => return None,
+            }
+        }
+    }
+
     fn call(&mut self, parts: CallParts) -> TypeExpr {
+        let mut parts = parts;
+        // `x + f<T>(y)` comes as a call of `x + f`: the call is of `f`.
+        if matches!(
+            parts.callee.kind(),
+            "binary_expression" | "infix_expression" | "range_expression" | "in_expression"
+        ) {
+            if let Some(real) = self.rightmost_operand(parts.callee) {
+                parts.around = Some(parts.callee);
+                parts.callee = real;
+            }
+        }
+        if let Some(around) = parts.around.take() {
+            // What stands before the callee is read on its own.
+            self.taken.insert(parts.callee.id());
+            self.expr(around);
+            self.taken.remove(&parts.callee.id());
+        }
         let callee = parts.callee;
         match callee.kind() {
             "identifier" => {
@@ -2608,6 +2665,7 @@ impl<'a> Walker<'a> {
         };
         let parts = CallParts {
             callee: *name_node,
+            around: None,
             type_args: Vec::new(),
             args: None,
             single_arg: Some(*right),
@@ -2999,6 +3057,15 @@ impl<'a> Walker<'a> {
             }
             let (line, col) = self.position(token.start);
             if recorded.contains(&(line, col)) {
+                continue;
+            }
+            // An enum entry with arguments declares; it does not call.
+            let declares = self
+                .out
+                .symbols
+                .iter()
+                .any(|s| s.line_start == line && s.name == name);
+            if declares {
                 continue;
             }
             let caller_index = self

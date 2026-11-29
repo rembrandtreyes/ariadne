@@ -421,6 +421,8 @@ impl<'m> KotlinResolver<'m> {
                 }
             }
         }
+        // In the order of the index, not of a hash map.
+        folded.sort_unstable();
         for (expect, actual) in folded {
             self.counterparts.entry(expect).or_default().push(actual);
             self.counterparts.entry(actual).or_default().push(expect);
@@ -891,8 +893,15 @@ impl<'m> KotlinResolver<'m> {
                     }
                 }
             }
+            // An `actual` class has the members of its `expect`; the
+            // `expect` has those of every platform's class, unless the
+            // walk came from one of them.
+            let from_actual = order
+                .iter()
+                .any(|o| self.expect_of.get(o) == Some(&current));
             for other in self.counterparts.get(&current).into_iter().flatten() {
-                if !order.contains(other) {
+                let is_actual = self.expect_of.get(other) == Some(&current);
+                if !(is_actual && from_actual) && !order.contains(other) {
                     order.push(*other);
                 }
             }
@@ -950,9 +959,17 @@ impl<'m> KotlinResolver<'m> {
 
     /// Does `nearer`, declared in a subclass, take the place of `base`?
     fn overrides(&self, nearer: SymId, base: SymId) -> bool {
-        if self.m.symbols[nearer].parent == self.m.symbols[base].parent {
+        let (near_class, base_class) = (self.m.symbols[nearer].parent, self.m.symbols[base].parent);
+        if near_class == base_class {
             // Two overloads of one class.
             return false;
+        }
+        if let (Some(a), Some(b)) = (near_class, base_class) {
+            // The classes of two platforms do not override each other.
+            let shared = self.expect_of.get(&a);
+            if shared.is_some() && shared == self.expect_of.get(&b) {
+                return false;
+            }
         }
         let a = &self.m.symbols[nearer].facts.params;
         let b = &self.m.symbols[base].facts.params;
