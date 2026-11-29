@@ -260,6 +260,7 @@ pub struct KotlinResolver<'m> {
     other_names: HashSet<String>,
     symbol_types: RefCell<HashMap<SymId, Ty>>,
     resolved_supers: RefCell<HashMap<SymId, Rc<Vec<Ty>>>>,
+    linearised: RefCell<HashMap<SymId, Rc<Vec<SymId>>>>,
     in_progress: RefCell<HashSet<SymId>>,
 }
 
@@ -291,6 +292,7 @@ impl<'m> KotlinResolver<'m> {
             other_names: HashSet::new(),
             symbol_types: RefCell::new(HashMap::new()),
             resolved_supers: RefCell::new(HashMap::new()),
+            linearised: RefCell::new(HashMap::new()),
             in_progress: RefCell::new(HashSet::new()),
         };
         for sym in &model.symbols {
@@ -785,7 +787,10 @@ impl<'m> KotlinResolver<'m> {
 
     /// The class and every repository class it inherits from, nearest
     /// first, without duplicates.
-    fn linearise(&self, class: SymId) -> Vec<SymId> {
+    fn linearise(&self, class: SymId) -> Rc<Vec<SymId>> {
+        if let Some(known) = self.linearised.borrow().get(&class) {
+            return known.clone();
+        }
         let mut order = vec![class];
         let mut next = 0;
         while next < order.len() && order.len() < 256 {
@@ -799,6 +804,11 @@ impl<'m> KotlinResolver<'m> {
                 }
             }
         }
+        let order = Rc::new(order);
+        // A hierarchy still being read (a cycle) is not kept.
+        if self.in_progress.borrow().is_empty() {
+            self.linearised.borrow_mut().insert(class, order.clone());
+        }
         order
     }
 
@@ -807,7 +817,7 @@ impl<'m> KotlinResolver<'m> {
     fn outside_supertypes(&self, class: SymId) -> (Vec<String>, bool) {
         let mut external = Vec::new();
         let mut unreadable = false;
-        for sym in self.linearise(class) {
+        for &sym in self.linearise(class).iter() {
             for parent in self.supertypes(sym).iter() {
                 match parent {
                     Ty::Ext(name, _) => external.push(name.clone()),
@@ -828,7 +838,7 @@ impl<'m> KotlinResolver<'m> {
     /// the class, as `super` does.
     fn member_functions(&self, class: SymId, name: &str, skip_own: bool) -> Vec<SymId> {
         let mut found: Vec<SymId> = Vec::new();
-        for (i, owner) in self.linearise(class).into_iter().enumerate() {
+        for (i, owner) in self.linearise(class).iter().copied().enumerate() {
             if skip_own && i == 0 {
                 continue;
             }
@@ -864,7 +874,7 @@ impl<'m> KotlinResolver<'m> {
 
     /// A property named `name` of a value of `class`.
     fn member_property(&self, class: SymId, name: &str) -> Option<SymId> {
-        self.linearise(class).into_iter().find_map(|owner| {
+        self.linearise(class).iter().copied().find_map(|owner| {
             self.children_named(owner, name)
                 .iter()
                 .copied()
@@ -974,7 +984,7 @@ impl<'m> KotlinResolver<'m> {
                     });
                 }
                 // Companion objects of the class and of its superclasses.
-                for class in self.linearise(current) {
+                for &class in self.linearise(current).iter() {
                     if let Some(companion) = self.companion(class) {
                         out.push(Receiver {
                             ty: Ty::Inst(companion, Vec::new()),
@@ -1083,7 +1093,8 @@ impl<'m> KotlinResolver<'m> {
             return LambdaShape::plain();
         };
         let position = qualifier.first().map(String::as_str).unwrap_or(TRAILING);
-        let candidates = match self.decide(&site, ctx) {
+        let (outcome, receiver) = self.decide_typed(&site, ctx);
+        let candidates = match outcome {
             Outcome::Linked { target, .. } => vec![target],
             Outcome::Ambiguous { candidates, .. } | Outcome::Unknown { candidates, .. } => {
                 candidates
@@ -1091,9 +1102,8 @@ impl<'m> KotlinResolver<'m> {
             Outcome::External { .. } | Outcome::Local { .. } => Vec::new(),
         };
         if candidates.is_empty() {
-            return self.library_lambda_shape(&site, ctx);
+            return self.library_lambda_shape(&site, receiver.as_ref(), ctx);
         }
-        let receiver = (site.form == CallForm::Method).then(|| self.eval(site.receiver, ctx));
         let mut shapes: Vec<LambdaShape> = candidates
             .iter()
             .map(|&c| self.declared_lambda_shape(c, position, receiver.as_ref()))
@@ -1155,9 +1165,9 @@ impl<'m> KotlinResolver<'m> {
     }
 
     /// How a library function types a lambda passed to it.
-    fn library_lambda_shape(&self, site: &Site, ctx: Ctx) -> LambdaShape {
+    fn library_lambda_shape(&self, site: &Site, receiver: Option<&Ty>, ctx: Ctx) -> LambdaShape {
         let on_value = site.form == CallForm::Method;
-        let receiver = || self.eval(site.receiver, ctx);
+        let receiver = || receiver.cloned().unwrap_or(Ty::Unknown);
         match std_lib::lambda_use(plain(site.name), on_value) {
             Some(LambdaUse::ReceiverIsThis) => LambdaShape {
                 receiver: Some(receiver()),
@@ -1542,18 +1552,6 @@ impl<'m> KotlinResolver<'m> {
             }
             Ty::Ext(qualified, args) => {
                 let known = match (qualified.as_str(), name) {
-                    ("kotlin.reflect.KClass", "java" | "javaObjectType" | "javaPrimitiveType") => {
-                        Some(Ty::Ext("java.lang.Class".to_string(), args.clone()))
-                    }
-                    ("java.lang.Class", "kotlin") => {
-                        Some(Ty::Ext("kotlin.reflect.KClass".to_string(), args.clone()))
-                    }
-                    ("kotlin.collections.Map.Entry" | "kotlin.Pair", "key" | "first") => {
-                        Some(args.first().cloned().unwrap_or(Ty::Unknown))
-                    }
-                    ("kotlin.collections.Map.Entry" | "kotlin.Pair", "value" | "second") => {
-                        Some(args.get(1).cloned().unwrap_or(Ty::Unknown))
-                    }
                     (collection, "keys") if std_lib::is_map(collection) => Some(Ty::Ext(
                         "kotlin.collections.Set".to_string(),
                         args.first().cloned().into_iter().collect(),
@@ -1569,7 +1567,7 @@ impl<'m> KotlinResolver<'m> {
                             args.clone(),
                         )],
                     )),
-                    _ => None,
+                    _ => std_lib::property_of(qualified, name).map(|gives| self.given(gives, args)),
                 };
                 match known {
                     Some(ty) => ty,
@@ -1587,6 +1585,16 @@ impl<'m> KotlinResolver<'m> {
                 .find(|t| !t.is_unknown())
                 .unwrap_or(Ty::Unknown),
             _ => Ty::Unknown,
+        }
+    }
+
+    /// The type a member of a library type gives, for a receiver with
+    /// these type arguments.
+    fn given(&self, gives: std_lib::Gives, args: &[Ty]) -> Ty {
+        match gives {
+            std_lib::Gives::Type(qualified) => Ty::ext(qualified),
+            std_lib::Gives::Argument(index) => args.get(index).cloned().unwrap_or(Ty::Unknown),
+            std_lib::Gives::Same(qualified) => Ty::Ext(qualified.to_string(), args.to_vec()),
         }
     }
 
@@ -1694,9 +1702,10 @@ impl<'m> KotlinResolver<'m> {
                     }
                 }
                 other => {
-                    let extension = self.extension_property(other, name, ctx);
-                    if !extension.is_unknown() {
-                        return extension;
+                    // A property the tables know, or an extension property.
+                    let member = self.member_value(other, name, ctx);
+                    if !member.is_unknown() {
+                        return member;
                     }
                     if receiver.of_lambda && !self.lacks_member(other, name) {
                         // It may be a property of the lambda's receiver.
@@ -1881,13 +1890,13 @@ impl<'m> KotlinResolver<'m> {
 
     /// Can `function` be called with the arguments of `site`? `Maybe` when
     /// some argument's type could not be compared.
-    fn applicable(&self, params: &[Param], owner: SymId, args: &[Arg], ctx: Ctx) -> Tri {
+    fn applicable(&self, params: &[Param], owner: SymId, args: &[Arg], given: &[Ty]) -> Tri {
         let mut assigned = vec![false; params.len()];
         let mut answer = Tri::Yes;
         let mut next = 0;
         let mut named_seen = false;
         let owner_ctx = self.ctx_of(owner);
-        for arg in args {
+        for (arg, given) in args.iter().zip(given) {
             let index = if arg.trailing {
                 match params.len().checked_sub(1) {
                     Some(last) => last,
@@ -1920,11 +1929,6 @@ impl<'m> KotlinResolver<'m> {
             }
             assigned[index] = true;
             let wanted = self.eval(param.ty, owner_ctx);
-            let given = if arg.lambda {
-                Ty::function(Ty::Unknown)
-            } else {
-                self.eval(arg.ty, ctx)
-            };
             let fits = if arg.spread {
                 // `*array` fills a `vararg`.
                 if param.vararg {
@@ -1933,7 +1937,7 @@ impl<'m> KotlinResolver<'m> {
                     Tri::No
                 }
             } else {
-                self.compatible(&given, &wanted)
+                self.compatible(given, &wanted)
             };
             answer = answer.and(fits);
             if answer == Tri::No {
@@ -1973,11 +1977,27 @@ impl<'m> KotlinResolver<'m> {
     /// Choose among candidates by the arguments of the call.
     fn choose(&self, candidates: &[SymId], site: &Site, ctx: Ctx) -> Choice {
         let args: Vec<Arg> = site.args.iter().map(arg_of).collect();
+        let given: Vec<Ty> = args
+            .iter()
+            .map(|arg| {
+                if arg.lambda {
+                    Ty::function(Ty::Unknown)
+                } else {
+                    self.eval(arg.ty, ctx)
+                }
+            })
+            .collect();
         let mut fitting: Vec<(SymId, Tri)> = Vec::new();
         for &candidate in candidates {
+            // `f<T>(…)` needs an `f` with one type parameter.
+            if !site.type_args.is_empty()
+                && self.type_parameter_count(candidate) != site.type_args.len()
+            {
+                continue;
+            }
             let mut best = Tri::No;
             for (owner, params) in self.signatures(candidate) {
-                match self.applicable(&params, owner, &args, ctx) {
+                match self.applicable(&params, owner, &args, &given) {
                     Tri::Yes => {
                         best = Tri::Yes;
                         break;
@@ -1997,7 +2017,7 @@ impl<'m> KotlinResolver<'m> {
                 let winner = fitting.iter().map(|(c, _)| *c).find(|&candidate| {
                     fitting.iter().all(|(other, _)| {
                         *other == candidate
-                            || self.more_specific(candidate, *other, &args, ctx) == Tri::Yes
+                            || self.more_specific(candidate, *other, &args, &given) == Tri::Yes
                     })
                 });
                 match winner {
@@ -2006,6 +2026,20 @@ impl<'m> KotlinResolver<'m> {
                 }
             }
         }
+    }
+
+    /// Two types of the same class, whatever their type arguments.
+    fn same_class(&self, a: &Ty, b: &Ty) -> bool {
+        match (a, b) {
+            (Ty::Inst(x, _), Ty::Inst(y, _)) => x == y,
+            (Ty::Ext(x, _), Ty::Ext(y, _)) => std_lib::canonical(x) == std_lib::canonical(y),
+            _ => false,
+        }
+    }
+
+    /// How many type arguments a call of `sym` can state.
+    fn type_parameter_count(&self, sym: SymId) -> usize {
+        self.m.symbols[sym].facts.type_params.len()
     }
 
     /// The parameter each argument of a call goes to.
@@ -2031,7 +2065,7 @@ impl<'m> KotlinResolver<'m> {
     /// Is `a` a strictly better match than `b` for these arguments? Each of
     /// its parameters must accept no more than the other's, and something
     /// must tell them apart.
-    fn more_specific(&self, a: SymId, b: SymId, args: &[Arg], ctx: Ctx) -> Tri {
+    fn more_specific(&self, a: SymId, b: SymId, args: &[Arg], given: &[Ty]) -> Tri {
         let (a_signatures, b_signatures) = (self.signatures(a), self.signatures(b));
         let ([(a_owner, a_params)], [(b_owner, b_params)]) =
             (a_signatures.as_slice(), b_signatures.as_slice())
@@ -2041,7 +2075,7 @@ impl<'m> KotlinResolver<'m> {
         let a_placed = self.placed(a_params, args);
         let b_placed = self.placed(b_params, args);
         let mut narrower = false;
-        for ((arg, pa), pb) in args.iter().zip(&a_placed).zip(&b_placed) {
+        for ((given, pa), pb) in given.iter().zip(&a_placed).zip(&b_placed) {
             let (Some(pa), Some(pb)) = (pa, pb) else {
                 return Tri::Maybe;
             };
@@ -2053,11 +2087,6 @@ impl<'m> KotlinResolver<'m> {
             // An argument that may be null says nothing about `T` against
             // `T?`: a null check may have narrowed it.
             if ta.strip() == tb.strip() {
-                let given = if arg.lambda {
-                    Ty::function(Ty::Unknown)
-                } else {
-                    self.eval(arg.ty, ctx)
-                };
                 let certain = !matches!(given, Ty::Nullable(_) | Ty::Unknown | Ty::Null)
                     && !matches!(given, Ty::Param(_, _));
                 if matches!(tb, Ty::Nullable(_)) && certain {
@@ -2068,6 +2097,17 @@ impl<'m> KotlinResolver<'m> {
             }
             if matches!(ta, Ty::Param(_, _)) || matches!(tb, Ty::Param(_, _)) {
                 return Tri::Maybe;
+            }
+            // A parameter of exactly the argument's type accepts no more
+            // than any other parameter the argument fits.
+            let may_be_null = matches!(given, Ty::Nullable(_)) && !matches!(ta, Ty::Nullable(_));
+            let exact = match given.strip() {
+                Ty::Both(parts) => parts.first().map(Ty::strip),
+                other => Some(other),
+            };
+            if !may_be_null && exact.is_some_and(|exact| self.same_class(ta.strip(), exact)) {
+                narrower = true;
+                continue;
             }
             match (self.compatible(&ta, &tb), self.compatible(&tb, &ta)) {
                 (Tri::Yes, Tri::No) => narrower = true,
@@ -2096,19 +2136,27 @@ impl<'m> KotlinResolver<'m> {
     // ------------------------------------------------------------------
 
     fn decide(&self, site: &Site, ctx: Ctx) -> Outcome {
+        self.decide_typed(site, ctx).0
+    }
+
+    /// The verdict on a call, with the type of its receiver when it is
+    /// written on a value.
+    fn decide_typed(&self, site: &Site, ctx: Ctx) -> (Outcome, Option<Ty>) {
         if ctx.depth > MAX_DEPTH {
-            return Outcome::Unknown {
+            let outcome = Outcome::Unknown {
                 candidates: Vec::new(),
                 why: "the expression nests too deeply to follow".to_string(),
             };
+            return (outcome, None);
         }
         let ctx = ctx.deeper();
         match site.form {
             CallForm::Method => {
                 let receiver = self.eval(site.receiver, ctx);
-                self.method_on(&receiver, site, ctx)
+                let outcome = self.method_on(&receiver, site, ctx);
+                (outcome, Some(receiver))
             }
-            _ => self.bare(site, ctx),
+            _ => (self.bare(site, ctx), None),
         }
     }
 
@@ -2181,7 +2229,7 @@ impl<'m> KotlinResolver<'m> {
         let mut guard = 0;
         while let Some(sym) = current {
             if self.is_classlike(sym) {
-                for class in self.linearise(sym) {
+                for &class in self.linearise(sym).iter() {
                     visible.extend_from_slice(self.children_named(class, name));
                 }
                 if let Some(companion) = self.companion(sym) {
@@ -2821,13 +2869,15 @@ impl<'m> KotlinResolver<'m> {
     /// The value a call gives.
     fn call_value(&self, site: &Site, ctx: Ctx) -> Ty {
         let name = plain(site.name);
-        match self.decide(site, ctx) {
-            Outcome::Linked { target, .. } => self.result_of(target, site, ctx),
+        let (outcome, receiver) = self.decide_typed(site, ctx);
+        let receiver = receiver.as_ref();
+        match outcome {
+            Outcome::Linked { target, .. } => self.result_of(target, site, receiver, ctx),
             Outcome::Ambiguous { candidates, .. } => {
                 // Overloads that all return the same type.
                 let mut results: Vec<Ty> = candidates
                     .iter()
-                    .map(|&c| self.result_of(c, site, ctx))
+                    .map(|&c| self.result_of(c, site, receiver, ctx))
                     .collect();
                 results.dedup();
                 match results.as_slice() {
@@ -2836,10 +2886,10 @@ impl<'m> KotlinResolver<'m> {
                 }
             }
             Outcome::Local { result, .. } => result,
-            Outcome::External { .. } => self.library_result(site, ctx),
+            Outcome::External { .. } => self.library_result(site, receiver, ctx),
             Outcome::Unknown { candidates, .. } => {
                 if candidates.is_empty() && !self.defined(name) {
-                    self.library_result(site, ctx)
+                    self.library_result(site, receiver, ctx)
                 } else {
                     Ty::Unknown
                 }
@@ -2848,14 +2898,13 @@ impl<'m> KotlinResolver<'m> {
     }
 
     /// The type a call of `target` gives at this call site.
-    fn result_of(&self, target: SymId, site: &Site, ctx: Ctx) -> Ty {
+    fn result_of(&self, target: SymId, site: &Site, receiver: Option<&Ty>, ctx: Ctx) -> Ty {
         let s = &self.m.symbols[target];
         if s.kind.is_type() {
             let args = site.type_args.iter().map(|a| self.eval(a, ctx)).collect();
             return Ty::Inst(target, args);
         }
         let declared = self.symbol_type(target);
-        let receiver = (site.form == CallForm::Method).then(|| self.eval(site.receiver, ctx));
         let own = &s.facts.type_params;
         let class = s.parent.filter(|p| self.is_classlike(*p));
         let params: Vec<Param> = s.facts.params.iter().filter_map(param_of).collect();
@@ -2867,7 +2916,7 @@ impl<'m> KotlinResolver<'m> {
                 if let Some(explicit) = site.type_args.get(index) {
                     return Some(self.eval(explicit, ctx));
                 }
-                if let (Some(owner), Some(receiver)) = (&s.facts.owner, &receiver) {
+                if let (Some(owner), Some(receiver)) = (&s.facts.owner, receiver) {
                     if is_marker(owner, name) {
                         return Some(receiver.strip().clone());
                     }
@@ -2888,7 +2937,7 @@ impl<'m> KotlinResolver<'m> {
                 .type_params
                 .iter()
                 .position(|(n, _)| n == name)?;
-            match receiver.as_ref().map(Ty::strip) {
+            match receiver.map(Ty::strip) {
                 Some(Ty::Inst(used, args)) if *used == class => args.get(index).cloned(),
                 _ => None,
             }
@@ -2897,7 +2946,7 @@ impl<'m> KotlinResolver<'m> {
     }
 
     /// The type a library call gives, where the tables know it.
-    fn library_result(&self, site: &Site, ctx: Ctx) -> Ty {
+    fn library_result(&self, site: &Site, receiver: Option<&Ty>, ctx: Ctx) -> Ty {
         let name = plain(site.name);
         let type_args =
             || -> Vec<Ty> { site.type_args.iter().map(|a| self.eval(a, ctx)).collect() };
@@ -2916,9 +2965,14 @@ impl<'m> KotlinResolver<'m> {
                 .unwrap_or(Ty::Unknown)
         };
         if site.form == CallForm::Method {
-            let receiver = self.eval(site.receiver, ctx);
+            let receiver = receiver.cloned().unwrap_or(Ty::Unknown);
             if receiver.is_unknown() && self.defined(name) {
                 return Ty::Unknown;
+            }
+            if let Ty::Ext(qualified, args) = receiver.strip() {
+                if let Some(gives) = std_lib::method_of(qualified, name) {
+                    return self.given(gives, args);
+                }
             }
             return match name {
                 "apply" | "also" | "onEach" | "orEmpty" => receiver,

@@ -155,7 +155,7 @@ impl LanguageParser for KotlinParser {
             scopes: vec![Scope::default()],
             floor: 0,
             lambdas: Vec::new(),
-            replaced: HashMap::new(),
+            transparent: std::collections::HashSet::new(),
         };
         walker.file(root);
         Ok(walker.out)
@@ -359,8 +359,8 @@ struct Walker<'a> {
     floor: usize,
     /// Lambdas passed to calls around the current position, outermost first.
     lambdas: Vec<TypeExpr>,
-    /// Expressions whose value was worked out while reading a parent.
-    replaced: HashMap<usize, TypeExpr>,
+    /// Prefix operators being applied after the calls that follow them.
+    transparent: std::collections::HashSet<usize>,
 }
 
 fn marker(name: &str) -> TypeExpr {
@@ -1922,10 +1922,29 @@ impl<'a> Walker<'a> {
 
     /// Walk an expression: emit the calls inside it and describe its type.
     fn expr(&mut self, node: Node) -> TypeExpr {
-        if let Some(known) = self.replaced.get(&node.id()) {
-            return known.clone();
+        // The grammar binds a prefix operator tighter than what follows:
+        // `!a.b()` comes as `(!a).b()`. Read the calls first, then apply
+        // the operator to their value.
+        if matches!(
+            node.kind(),
+            "navigation_expression" | "call_expression" | "index_expression"
+        ) {
+            if let Some(prefix) = self.leading_prefix_operator(node) {
+                let operator = self.operator(prefix);
+                self.transparent.insert(prefix.id());
+                let value = self.expr(node);
+                self.transparent.remove(&prefix.id());
+                return match operator {
+                    "!" => kotlin_type("Boolean"),
+                    _ => value,
+                };
+            }
         }
         match node.kind() {
+            "unary_expression" if self.transparent.contains(&node.id()) => node
+                .child_by_field_name("argument")
+                .map(|a| self.expr(a))
+                .unwrap_or(TypeExpr::Unknown),
             "identifier" => self.name_type(self.text(node)),
             "string_literal" | "multiline_string_literal" => {
                 for part in self.named(node) {
@@ -2254,10 +2273,64 @@ impl<'a> Walker<'a> {
         Some(parts)
     }
 
+    /// The prefix operator (`!`, `-`, `+`, `++`, `--`) that the grammar put
+    /// at the innermost left of a chain of calls, selections and indexings.
+    fn leading_prefix_operator<'t>(&self, node: Node<'t>) -> Option<Node<'t>> {
+        let mut current = node;
+        loop {
+            match current.kind() {
+                "navigation_expression" | "call_expression" | "index_expression" => {
+                    current = self.named(current).into_iter().next()?;
+                }
+                "unary_expression" => {
+                    let operator = current.child_by_field_name("operator")?;
+                    let argument = current.child_by_field_name("argument")?;
+                    let prefix = operator.start_byte() < argument.start_byte();
+                    return (prefix && !self.transparent.contains(&current.id()))
+                        .then_some(current);
+                }
+                _ => return None,
+            }
+        }
+    }
+
+    /// The text of a receiver, without a prefix operator that applies to
+    /// the whole call.
+    fn written(&self, receiver: Node) -> &'a str {
+        let mut current = receiver;
+        let mut start = receiver.start_byte();
+        loop {
+            match current.kind() {
+                "navigation_expression" | "call_expression" | "index_expression" => {
+                    match self.named(current).into_iter().next() {
+                        Some(first) => current = first,
+                        None => break,
+                    }
+                }
+                "unary_expression" if self.transparent.contains(&current.id()) => {
+                    if let Some(argument) = current.child_by_field_name("argument") {
+                        start = argument.start_byte();
+                    }
+                    break;
+                }
+                _ => break,
+            }
+        }
+        self.src.get(start..receiver.end_byte()).unwrap_or_default()
+    }
+
     fn call_parts<'t>(&self, node: Node<'t>) -> CallParts<'t> {
         let children = self.named(node);
+        let callee = children.first().copied().unwrap_or(node);
+        // `!f(x)`: the callee is `f`.
+        let callee =
+            if callee.kind() == "unary_expression" && self.transparent.contains(&callee.id()) {
+                callee.child_by_field_name("argument").unwrap_or(callee)
+            } else {
+                callee
+            };
         let mut parts = CallParts {
-            callee: children.first().copied().unwrap_or(node),
+            callee,
             type_args: Vec::new(),
             args: None,
             single_arg: None,
@@ -2330,7 +2403,7 @@ impl<'a> Walker<'a> {
                 }
                 let receiver = self.expr(*base);
                 let name = self.text(*name_node).to_string();
-                let written = compact(self.text(*base));
+                let written = compact(self.written(*base));
                 let callee_name = if written.len() <= 60 {
                     format!("{written}{operator}{name}")
                 } else {
@@ -2341,7 +2414,7 @@ impl<'a> Walker<'a> {
                     callee_name,
                     name,
                     CallForm::Method,
-                    Some(truncate(self.text(*base), 120)),
+                    Some(truncate(self.written(*base), 120)),
                     receiver,
                     parts,
                 )

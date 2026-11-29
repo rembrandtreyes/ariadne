@@ -1048,6 +1048,106 @@ fn overloads_are_told_apart_by_argument_types_that_can_be_read() {
 }
 
 #[test]
+fn a_parameter_of_exactly_the_arguments_type_is_the_narrowest() {
+    // Whether a `Reader` is also a `Source` cannot be read, but if it is,
+    // the overload declared for `Reader` is still the more specific one.
+    let rows = sqlite_lines(&[(
+        "src/A.kt",
+        "package app\n\
+         import okio.Source\n\
+         import okio.Sink\n\
+         import java.io.Closeable\n\
+         class Reader : Closeable\n\
+         class Writer : Closeable\n\
+         abstract class Adapter<T> {\n\
+         \x20 abstract fun read(reader: Reader): T\n\
+         \x20 fun read(source: Source): T = read(Reader())\n\
+         \x20 fun read(text: String): T = read(Reader())\n\
+         \x20 abstract fun write(writer: Writer, value: T)\n\
+         \x20 fun write(sink: Sink, value: T) {}\n\
+         }\n\
+         fun <T> run(a: Adapter<T>, r: Reader, w: Writer, s: Source, v: T, any: Closeable) {\n\
+         \x20 a.read(r)\n\
+         \x20 a.read(s)\n\
+         \x20 a.read(\"x\")\n\
+         \x20 a.write(w, v)\n\
+         \x20 a.read(any)\n\
+         }\n",
+    )]);
+    assert_eq!(
+        rows,
+        [
+            (9, Some(8)),
+            (9, Some(5)),
+            (10, Some(8)),
+            (10, Some(5)),
+            (15, Some(8)),
+            (16, Some(9)),
+            (17, Some(10)),
+            (18, Some(11)),
+            // A `Closeable` may be a `Reader` or a `Source`.
+            (19, None),
+        ]
+    );
+}
+
+#[test]
+fn explicit_type_arguments_need_a_generic_callee() {
+    let calls = index(&[(
+        "src/A.kt",
+        "package app\n\
+         object Types {\n\
+         \x20 fun arrayOf(component: String): String = component\n\
+         \x20 fun <T> boxOf(value: T): T = value\n\
+         \x20 fun run(s: String) {\n\
+         \x20   arrayOf<String>(s)\n\
+         \x20   arrayOf(s)\n\
+         \x20   boxOf<String>(s)\n\
+         \x20 }\n\
+         }\n",
+    )]);
+    // `Types.arrayOf` takes no type argument: this is some other `arrayOf`.
+    assert_unlinked(&calls, "src/A.kt", 6, "arrayOf", "unknown");
+    assert_target(&calls, "src/A.kt", 7, "arrayOf", "src/A.kt:Types.arrayOf");
+    assert_target(&calls, "src/A.kt", 8, "boxOf", "src/A.kt:Types.boxOf");
+}
+
+#[test]
+fn library_members_the_tables_know_give_types() {
+    let calls = index(&[(
+        "src/A.kt",
+        "package app\n\
+         import java.lang.reflect.Type\n\
+         import kotlin.reflect.KClass\n\
+         class Chain { fun push() {} }\n\
+         class Names { fun of(name: String) {}; fun of(type: Class<*>) {} }\n\
+         fun Type.asArray(): Type = this\n\
+         fun KClass<*>.asArray(): Type = java.asArray()\n\
+         class App {\n\
+         \x20 private val chains = ThreadLocal<Chain>()\n\
+         \x20 fun run(names: Names, kind: Class<*>) {\n\
+         \x20   chains.get().push()\n\
+         \x20   var chain = chains.get()\n\
+         \x20   chain.push()\n\
+         \x20   names.of(kind.name)\n\
+         \x20 }\n\
+         }\n",
+    )]);
+    // Inside the extension, `java` is a property of its `KClass` receiver.
+    let inner = call(&calls, "src/A.kt", 7, "java.asArray");
+    assert_eq!(inner.resolution, "receiver_type", "{inner:?}");
+    assert_target(
+        &calls,
+        "src/A.kt",
+        11,
+        "chains.get().push",
+        "src/A.kt:Chain.push",
+    );
+    assert_target(&calls, "src/A.kt", 13, "chain.push", "src/A.kt:Chain.push");
+    assert!(call(&calls, "src/A.kt", 14, "names.of").target.is_some());
+}
+
+#[test]
 fn overloads_that_the_arguments_cannot_tell_apart_stay_ambiguous() {
     let calls = index(&[(
         "src/A.kt",

@@ -569,6 +569,39 @@ fn every_way_of_writing_a_call_is_a_row() {
 }
 
 #[test]
+fn a_prefix_operator_applies_to_the_whole_call_after_it() {
+    // The grammar reads `!f(x)` as `(!f)(x)` and `!a.b()` as `(!a).b()`.
+    let result = parse(
+        "fun run(a: Foo, n: Int) {\n\
+         \x20 if (!check(n)) return\n\
+         \x20 if (!a.ready()) return\n\
+         \x20 val m = -a.size()\n\
+         \x20 val c = !a.child().ready(n)\n\
+         \x20 val d = a.child()!!.ready()\n\
+         }\n",
+    );
+    let check = call(&result, 2, "check");
+    assert_eq!(
+        (check.form, check.col, check.arg_count),
+        (CallForm::Free, Some(7), Some(1))
+    );
+    let ready = call(&result, 3, "a.ready");
+    assert_eq!((ready.form, ready.col), (CallForm::Method, Some(9)));
+    assert_eq!(facts(ready).0, named(&["Foo"]));
+    assert_eq!(facts(call(&result, 4, "a.size")).0, named(&["Foo"]));
+    assert_eq!(facts(call(&result, 5, "a.child")).0, named(&["Foo"]));
+    assert!(matches!(
+        facts(call(&result, 5, "a.child().ready")).0,
+        TypeExpr::Call { ref name, .. } if name == "child"
+    ));
+    // `!!` after a value belongs to that value alone.
+    assert!(matches!(
+        facts(call(&result, 6, "a.child()!!.ready")).0,
+        TypeExpr::Call { ref name, .. } if name == "child"
+    ));
+}
+
+#[test]
 fn a_trailing_lambda_belongs_to_its_call() {
     let result = parse(
         "fun run(items: List<Foo>) {\n\

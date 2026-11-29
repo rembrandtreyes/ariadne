@@ -532,6 +532,67 @@ pub fn method_result(name: &str) -> Option<&'static str> {
     })
 }
 
+/// What a member of a library type gives.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Gives {
+    /// A value of this type.
+    Type(&'static str),
+    /// A value of the receiver's type argument at this index.
+    Argument(usize),
+    /// A value of this type with the receiver's type arguments.
+    Same(&'static str),
+}
+
+/// The type of a property of a library type, where it is known.
+pub fn property_of(qualified: &str, name: &str) -> Option<Gives> {
+    Some(match (canonical(qualified), name) {
+        ("kotlin.reflect.KClass", "java" | "javaObjectType" | "javaPrimitiveType") => {
+            Gives::Same("java.lang.Class")
+        }
+        ("java.lang.Class", "kotlin") => Gives::Same("kotlin.reflect.KClass"),
+        ("java.lang.Class", "name" | "simpleName" | "canonicalName" | "typeName") => {
+            Gives::Type("kotlin.String")
+        }
+        ("kotlin.collections.Map.Entry" | "kotlin.Pair" | "kotlin.Triple", "key" | "first") => {
+            Gives::Argument(0)
+        }
+        ("kotlin.collections.Map.Entry" | "kotlin.Pair" | "kotlin.Triple", "value" | "second") => {
+            Gives::Argument(1)
+        }
+        ("kotlin.Triple", "third") => Gives::Argument(2),
+        ("kotlin.Lazy", "value") => Gives::Argument(0),
+        ("kotlin.String" | "kotlin.CharSequence" | "kotlin.text.StringBuilder", "length") => {
+            Gives::Type("kotlin.Int")
+        }
+        (collection, "size")
+            if element_argument(collection).is_some()
+                || is_map(collection)
+                || collection.ends_with("Array") =>
+        {
+            Gives::Type("kotlin.Int")
+        }
+        _ => return None,
+    })
+}
+
+/// The type a method of a library type returns, where it is known.
+pub fn method_of(qualified: &str, name: &str) -> Option<Gives> {
+    Some(match (canonical(qualified), name) {
+        (
+            "java.lang.ThreadLocal"
+            | "java.util.concurrent.atomic.AtomicReference"
+            | "java.lang.ref.Reference"
+            | "java.lang.ref.WeakReference"
+            | "java.lang.ref.SoftReference"
+            | "java.util.Optional"
+            | "java.util.concurrent.Future"
+            | "java.util.function.Supplier",
+            "get",
+        ) => Gives::Argument(0),
+        _ => return None,
+    })
+}
+
 /// How a library function treats a lambda passed to it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum LambdaUse {
