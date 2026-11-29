@@ -330,6 +330,9 @@ pub fn supertypes(qualified: &str) -> Option<&'static [&'static str]> {
             SERIALIZABLE,
         ],
         "java.lang.reflect.Type" | "java.lang.reflect.AnnotatedElement" => &[],
+        "java.lang.AutoCloseable" | "java.lang.Runnable" | "java.lang.Cloneable" => &[],
+        "java.io.Closeable" => &["java.lang.AutoCloseable"],
+        "java.io.Flushable" | "java.io.Serializable" => &[],
         "java.lang.reflect.GenericDeclaration" => &["java.lang.reflect.AnnotatedElement"],
         "java.lang.reflect.ParameterizedType"
         | "java.lang.reflect.GenericArrayType"
@@ -443,6 +446,73 @@ pub fn element_argument(qualified: &str) -> Option<usize> {
         | "kotlin.collections.ArrayDeque"
         | "kotlin.sequences.Sequence" => Some(0),
         _ => None,
+    }
+}
+
+/// Is `name` a member the library declares in this type itself? A member
+/// is called before any extension of the same name, the repository's
+/// included.
+pub fn declares(qualified: &str, name: &str) -> bool {
+    const COLLECTION: &[&str] = &["size", "contains", "containsAll", "isEmpty", "iterator"];
+    const MUTABLE: &[&str] = &["add", "addAll", "remove", "removeAll", "retainAll", "clear"];
+    const LIST: &[&str] = &[
+        "get",
+        "set",
+        "indexOf",
+        "lastIndexOf",
+        "listIterator",
+        "subList",
+        "removeAt",
+    ];
+    const MAP: &[&str] = &[
+        "get",
+        "put",
+        "putAll",
+        "remove",
+        "clear",
+        "containsKey",
+        "containsValue",
+        "isEmpty",
+        "size",
+        "keys",
+        "values",
+        "entries",
+    ];
+    const TEXT: &[&str] = &["get", "length", "subSequence"];
+    let own: &[&[&str]] = match canonical(qualified) {
+        "kotlin.collections.List" | "kotlin.collections.ArrayList" => &[COLLECTION, MUTABLE, LIST],
+        "kotlin.collections.Set"
+        | "kotlin.collections.HashSet"
+        | "kotlin.collections.LinkedHashSet"
+        | "kotlin.collections.Collection" => &[COLLECTION, MUTABLE],
+        "kotlin.collections.Map"
+        | "kotlin.collections.HashMap"
+        | "kotlin.collections.LinkedHashMap" => &[MAP],
+        "kotlin.String" | "kotlin.CharSequence" | "kotlin.text.StringBuilder" => &[TEXT],
+        "kotlin.Array" => &[&["get", "set", "size", "iterator"]],
+        _ => &[],
+    };
+    matches!(name, "toString" | "equals" | "hashCode")
+        || own.iter().any(|names| names.contains(&name))
+}
+
+/// Does a value with a narrower type argument at `index` fit where this
+/// type is asked for (`List<Cat>` where `List<Animal>` is)? True for the
+/// arguments the library declares `out`.
+pub fn covariant(qualified: &str, index: usize) -> bool {
+    match qualified {
+        "kotlin.collections.Iterable"
+        | "kotlin.collections.Iterator"
+        | "kotlin.collections.Collection"
+        | "kotlin.collections.List"
+        | "kotlin.collections.Set"
+        | "kotlin.sequences.Sequence"
+        | "kotlin.Lazy"
+        | "kotlin.Pair"
+        | "kotlin.Triple"
+        | "kotlin.collections.Map.Entry" => true,
+        "kotlin.collections.Map" => index == 1,
+        _ => false,
     }
 }
 

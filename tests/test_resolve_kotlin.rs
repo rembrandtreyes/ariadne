@@ -1170,7 +1170,7 @@ fn a_parameter_of_exactly_the_arguments_type_is_the_narrowest() {
          \x20 abstract fun write(writer: Writer, value: T)\n\
          \x20 fun write(sink: Sink, value: T) {}\n\
          }\n\
-         fun <T> run(a: Adapter<T>, r: Reader, w: Writer, s: Source, v: T, any: Closeable) {\n\
+         fun <T> run(a: Adapter<T>, r: Reader, w: Writer, s: Source, v: T, any: okio.BufferedSource) {\n\
          \x20 a.read(r)\n\
          \x20 a.read(s)\n\
          \x20 a.read(\"x\")\n\
@@ -1189,7 +1189,7 @@ fn a_parameter_of_exactly_the_arguments_type_is_the_narrowest() {
             (16, Some(9)),
             (17, Some(10)),
             (18, Some(11)),
-            // A library's `Closeable` is no `Reader`, a class of the
+            // A library's `BufferedSource` is no `Reader`, a class of the
             // repository: the overload for `Source` is the one left.
             (19, Some(9)),
         ]
@@ -1660,5 +1660,367 @@ fn a_definition_in_text_the_grammar_cannot_read_still_owns_its_name() {
     assert!(
         helper[0].target.is_some() || helper[0].resolution == "unknown",
         "{helper:?}"
+    );
+}
+
+// ---------------------------------------------------------------------------
+// What the arguments can and cannot tell
+// ---------------------------------------------------------------------------
+
+#[test]
+fn overloads_that_differ_in_a_type_argument_are_told_apart_by_it() {
+    let rows = sqlite_lines(&[(
+        "src/A.kt",
+        "package app\n\
+         class Block\n\
+         class Name\n\
+         class Writer {\n\
+         \x20 fun emit(parts: List<Name>) {}\n\
+         \x20 fun emit(parts: List<Block>) {}\n\
+         \x20 fun emit(parts: List<String>) {}\n\
+         }\n\
+         fun make(): Block = Block()\n\
+         fun run(w: Writer, names: List<Name>, blocks: List<Block>, raw: List<*>) {\n\
+         \x20 w.emit(names)\n\
+         \x20 w.emit(blocks)\n\
+         \x20 w.emit(names.map { make() })\n\
+         \x20 w.emit(listOf(\"a\"))\n\
+         \x20 w.emit(raw)\n\
+         }\n",
+    )]);
+    assert_eq!(
+        rows,
+        [
+            (9, Some(2)),
+            (11, Some(5)),
+            (12, Some(6)),
+            // A list of what the lambda gives.
+            (13, Some(6)),
+            (13, None),
+            (13, Some(9)),
+            (14, Some(7)),
+            (14, None),
+            // A list of something: any of the three.
+            (15, None),
+        ]
+    );
+}
+
+#[test]
+fn the_same_parameter_types_are_told_apart_by_the_defaults_left_unused() {
+    let rows = sqlite_lines(&[(
+        "src/A.kt",
+        "package app\n\
+         class Mark\n\
+         open class Name {\n\
+         \x20 fun copy(nullable: Boolean = false, marks: List<Mark> = emptyList()): Name = copy(nullable, marks, \"\")\n\
+         \x20 fun copy(nullable: Boolean = false, marks: List<Mark> = emptyList(), tag: String = \"\"): Name = this\n\
+         }\n\
+         fun run(n: Name, marks: List<Mark>) {\n\
+         \x20 n.copy(marks = marks)\n\
+         \x20 n.copy(nullable = true)\n\
+         \x20 n.copy(true, marks, \"t\")\n\
+         \x20 n.copy()\n\
+         }\n",
+    )]);
+    assert_eq!(
+        rows,
+        [
+            (4, None),
+            (4, Some(5)),
+            (5, None),
+            // Both take the call; the first falls back on fewer defaults.
+            (8, Some(4)),
+            (9, Some(4)),
+            (10, Some(5)),
+            (11, Some(4)),
+        ]
+    );
+}
+
+#[test]
+fn a_call_that_only_may_fit_is_not_linked_when_another_scope_can_take_it() {
+    let rows = sqlite_lines(&[(
+        "src/A.kt",
+        "package app\n\
+         import java.lang.reflect.ParameterizedType\n\
+         import java.lang.reflect.Type\n\
+         open class Base {\n\
+         \x20 companion object {\n\
+         \x20   fun get(type: Type, depth: Int = 0): Base = Base()\n\
+         \x20 }\n\
+         }\n\
+         class Derived : Base() {\n\
+         \x20 companion object {\n\
+         \x20   fun get(type: ParameterizedType, depth: Int = 0): Derived {\n\
+         \x20     type.actualTypeArguments.map { get(it, depth = 1) }\n\
+         \x20     get(type.ownerType, depth = 1)\n\
+         \x20     get(type, depth = 1)\n\
+         \x20     return Derived()\n\
+         \x20   }\n\
+         \x20   fun only(type: ParameterizedType) {\n\
+         \x20     only(type.ownerType)\n\
+         \x20   }\n\
+         \x20 }\n\
+         }\n",
+    )]);
+    assert_eq!(
+        rows,
+        [
+            (6, Some(4)),
+            // What `it` and `ownerType` are is not written here: the nearer
+            // `get` may not take them, and then the other one is called.
+            (12, None),
+            (12, None),
+            (13, None),
+            // A `ParameterizedType` for certain: the nearer one.
+            (14, Some(11)),
+            (15, Some(9)),
+            // Nothing else is called `only`.
+            (18, Some(17)),
+        ]
+    );
+}
+
+#[test]
+fn a_constructor_that_cannot_be_called_gives_way_to_invoke_of_the_companion() {
+    let rows = sqlite_lines(&[(
+        "src/A.kt",
+        "package app\n\
+         class Tags private constructor(val all: Map<String, Any>) {\n\
+         \x20 companion object {\n\
+         \x20   operator fun invoke(all: Map<String, Any>): Tags = Tags(all.toMap())\n\
+         \x20 }\n\
+         }\n\
+         class Open(val n: Int) {\n\
+         \x20 companion object {\n\
+         \x20   operator fun invoke(text: String): Open = Open(text.length)\n\
+         \x20 }\n\
+         }\n\
+         fun run(all: Map<String, Any>) {\n\
+         \x20 Tags(all)\n\
+         \x20 Open(1)\n\
+         \x20 Open(\"one\")\n\
+         }\n",
+    )]);
+    assert_eq!(
+        rows,
+        [
+            // Inside the class its private constructor can be called.
+            (4, Some(2)),
+            (4, None),
+            (9, Some(7)),
+            // Outside it cannot: `invoke` of the companion.
+            (13, Some(4)),
+            (14, Some(7)),
+            // No constructor takes a string.
+            (15, Some(9)),
+        ]
+    );
+}
+
+#[test]
+fn an_indexed_value_is_what_get_gives() {
+    let rows = sqlite_lines(&[(
+        "src/A.kt",
+        "package app\n\
+         class Spec {\n\
+         \x20 fun emit() {}\n\
+         }\n\
+         class Table {\n\
+         \x20 operator fun get(key: String): Spec = Spec()\n\
+         }\n\
+         fun run(byName: Map<String, Spec>, list: List<Spec>, table: Table, key: String) {\n\
+         \x20 val found = byName[key]\n\
+         \x20 if (found != null) found.emit()\n\
+         \x20 byName[key]?.emit()\n\
+         \x20 list[0].emit()\n\
+         \x20 table[key].emit()\n\
+         }\n",
+    )]);
+    assert_eq!(
+        rows,
+        [
+            (6, Some(2)),
+            (10, Some(3)),
+            (11, Some(3)),
+            (12, Some(3)),
+            (13, Some(3)),
+        ]
+    );
+}
+
+#[test]
+fn to_string_of_a_value_that_may_be_null_is_not_the_members() {
+    let rows = sqlite_lines(&[(
+        "src/A.kt",
+        "package app\n\
+         class Block {\n\
+         \x20 override fun toString(): String = \"b\"\n\
+         \x20 fun size(): Int = 1\n\
+         }\n\
+         class Holder(val block: Block?, val sure: Block)\n\
+         fun run(h: Holder) {\n\
+         \x20 h.block.toString()\n\
+         \x20 h.block?.toString()\n\
+         \x20 h.sure.toString()\n\
+         \x20 h.block!!.toString()\n\
+         \x20 val b = h.block\n\
+         \x20 if (b != null) b.toString()\n\
+         \x20 h.block?.size()\n\
+         }\n",
+    )]);
+    assert_eq!(
+        rows,
+        [
+            // `Any?.toString()` of the library, unless a check was made.
+            (8, None),
+            (9, Some(3)),
+            (10, Some(3)),
+            (11, Some(3)),
+            (13, Some(3)),
+            (14, Some(4)),
+        ]
+    );
+}
+
+#[test]
+fn an_extension_for_exactly_the_receivers_type_is_the_narrowest() {
+    let rows = sqlite_lines(&[(
+        "src/A.kt",
+        "package app\n\
+         import javax.lang.model.type.TypeMirror\n\
+         import java.lang.reflect.Type\n\
+         import kotlin.reflect.KClass\n\
+         class Name\n\
+         fun TypeMirror.asName(): Name = Name()\n\
+         fun Type.asName(): Name = Name()\n\
+         fun KClass<*>.asName(): Name = Name()\n\
+         fun run(mirror: TypeMirror, type: Type, other: javax.lang.model.element.Element) {\n\
+         \x20 mirror.asName()\n\
+         \x20 type.asName()\n\
+         \x20 other.asName()\n\
+         }\n",
+    )]);
+    assert_eq!(
+        rows,
+        [
+            (6, Some(5)),
+            (7, Some(5)),
+            (8, Some(5)),
+            // Whatever else a `TypeMirror` is, no extension is narrower
+            // than the one declared for it.
+            (10, Some(6)),
+            (11, Some(7)),
+            // What an `Element` is, the repository does not say.
+            (12, None),
+        ]
+    );
+}
+
+#[test]
+fn an_imported_extension_that_may_apply_comes_before_the_package() {
+    let calls = index(&[
+        (
+            "src/lib/Lib.kt",
+            "package lib\n\
+             import java.lang.reflect.Type\n\
+             fun Type.show() {}\n",
+        ),
+        (
+            "src/app/Main.kt",
+            "package app\n\
+             import lib.show\n\
+             import javax.lang.model.type.TypeMirror\n\
+             fun TypeMirror.show() {}\n\
+             fun run(mirror: TypeMirror) {\n\
+             \x20 mirror.show()\n\
+             }\n",
+        ),
+    ]);
+    // An explicit import is asked before the package: if a `TypeMirror` is
+    // a `Type`, the imported extension is the one called.
+    assert_unlinked(&calls, "src/app/Main.kt", 6, "mirror.show", "unknown");
+}
+
+#[test]
+fn overloads_that_ask_the_same_of_an_unread_argument_follow_the_order_of_preference() {
+    let rows = sqlite_lines(&[(
+        "src/A.kt",
+        "package app\n\
+         class Mark\n\
+         open class Name {\n\
+         \x20 fun copy(nullable: Boolean = false, marks: List<Mark> = emptyList()): Name = this\n\
+         \x20 fun copy(nullable: Boolean = false, marks: List<Mark> = emptyList(), tag: String = \"\"): Name = this\n\
+         \x20 fun with(mark: Mark): Name = this\n\
+         \x20 fun with(mark: String): Name = this\n\
+         }\n\
+         fun run(n: Name, more: Collection<Mark>) {\n\
+         \x20 n.copy(marks = more + more)\n\
+         \x20 n.with(more.unknownToTheTables())\n\
+         }\n",
+    )]);
+    assert_eq!(
+        rows,
+        [
+            (4, None),
+            (5, None),
+            // What `more + more` is cannot be read, but both overloads ask
+            // the same of it: the one with fewer defaults left is called.
+            (10, Some(4)),
+            // Here they ask different things.
+            (11, None),
+            (11, None),
+        ]
+    );
+}
+
+#[test]
+fn what_the_library_gives_where_the_language_fixes_it() {
+    let rows = sqlite_lines(&[(
+        "src/A.kt",
+        "package app\n\
+         import javax.lang.model.element.Element\n\
+         class Name\n\
+         class Sink {\n\
+         \x20 fun put(text: String) {}\n\
+         \x20 fun put(name: Name) {}\n\
+         \x20 fun all(names: Map<String, Name>) {}\n\
+         \x20 fun all(names: List<Name>) {}\n\
+         \x20 fun indent() = apply { }\n\
+         }\n\
+         fun String.escaped(): String = this\n\
+         fun List<Name>.joined(): Name = Name()\n\
+         fun run(sink: Sink, element: Element, mixed: List<Any>) {\n\
+         \x20 sink.put(element.simpleName.toString())\n\
+         \x20 element.toString().escaped()\n\
+         \x20 sink.all(mutableMapOf())\n\
+         \x20 sink.all(emptyList())\n\
+         \x20 sink.indent().put(Name())\n\
+         \x20 mixed.filterIsInstance<Name>().joined()\n\
+         }\n",
+    )]);
+    assert_eq!(
+        rows,
+        [
+            (9, None),
+            (12, Some(3)),
+            // `toString()` gives a `String`, whatever it is called on.
+            (14, Some(5)),
+            (14, None),
+            (15, None),
+            (15, Some(11)),
+            // An empty map is a map of whatever is asked for, not a list.
+            (16, Some(7)),
+            (16, None),
+            (17, Some(8)),
+            (17, None),
+            // `apply` gives the `this` it is called on.
+            (18, Some(9)),
+            (18, Some(6)),
+            (18, Some(3)),
+            (19, None),
+            (19, Some(12)),
+        ]
     );
 }

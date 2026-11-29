@@ -524,15 +524,10 @@ fn every_way_of_writing_a_call_is_a_row() {
     assert_eq!(method.receiver.as_deref(), Some("x"));
     assert_eq!(facts(method).0, named(&["Foo"]));
 
+    // `?.` calls on the value where it is not null.
     let safe = call(&result, 5, "y?.safe");
     assert_eq!(safe.form, CallForm::Method);
-    assert_eq!(
-        facts(safe).0,
-        TypeExpr::Named {
-            path: vec!["?".to_string()],
-            args: vec![named(&["Foo"])],
-        }
-    );
+    assert_eq!(facts(safe).0, named(&["Foo"]));
 
     assert_eq!(facts(call(&result, 6, "this.own")).0, named(&[THIS]));
     assert_eq!(
@@ -594,11 +589,13 @@ fn a_prefix_operator_applies_to_the_whole_call_after_it() {
         facts(call(&result, 5, "a.child().ready")).0,
         TypeExpr::Call { ref name, .. } if name == "child"
     ));
-    // `!!` after a value belongs to that value alone.
-    assert!(matches!(
-        facts(call(&result, 6, "a.child()!!.ready")).0,
-        TypeExpr::Call { ref name, .. } if name == "child"
-    ));
+    // `!!` after a value belongs to that value alone, and says it is
+    // not null.
+    let TypeExpr::Named { path, args } = facts(call(&result, 6, "a.child()!!.ready")).0 else {
+        panic!("the receiver of `ready` is a value known not to be null");
+    };
+    assert_eq!(path, ["#nonnull"]);
+    assert!(matches!(&args[0], TypeExpr::Call { name, .. } if name == "child"));
 }
 
 #[test]

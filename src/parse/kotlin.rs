@@ -89,6 +89,11 @@ pub const NULLABLE: &str = "?";
 pub const NON_NULL: &str = "#nonnull";
 /// A function type.
 pub const FUNCTION: &str = "->";
+/// `*` among type arguments: some type, not said which.
+pub const STAR: &str = "*";
+/// Prefix of the decorator a class carries when its primary constructor is
+/// `private` or `protected`: the modifier follows.
+pub const CONSTRUCTOR: &str = "constructor:";
 /// Prefix of the context wrapper's field name.
 pub const CONTEXT: &str = "#ctx:";
 /// Name of the symbol of an object expression.
@@ -739,7 +744,13 @@ impl<'a> Walker<'a> {
                 .into_iter()
                 .find(|c| is_type_kind(c.kind()))
                 .map(|c| self.ty(c))
-                .unwrap_or(TypeExpr::Unknown),
+                .unwrap_or_else(|| {
+                    if self.text(node).trim() == STAR {
+                        marker(STAR)
+                    } else {
+                        TypeExpr::Unknown
+                    }
+                }),
             "nullable_type" => self
                 .named(node)
                 .into_iter()
@@ -1178,6 +1189,14 @@ impl<'a> Walker<'a> {
                 (self.text(name).to_string(), kind)
             }
         };
+        // Who may call the primary constructor.
+        if let Some(constructor) = self.child_of_kind(node, "primary_constructor") {
+            for modifier in self.modifiers(constructor) {
+                if matches!(modifier.as_str(), "private" | "protected") {
+                    decorators.push(format!("{CONSTRUCTOR}{modifier}"));
+                }
+            }
+        }
         let local = self.in_body();
         let facts = SymbolFacts {
             type_params: self.type_params(node),
@@ -2191,13 +2210,27 @@ impl<'a> Walker<'a> {
             "index_expression" => {
                 let children = self.named(node);
                 let mut base = TypeExpr::Unknown;
+                let mut indices = Vec::new();
                 for (i, child) in children.iter().enumerate() {
                     let value = self.expr(*child);
                     if i == 0 {
                         base = value;
+                    } else {
+                        indices.push(value);
                     }
                 }
-                TypeExpr::Inner(Box::new(base))
+                // `a[i]` is `a.get(i)`: a map gives a value that may be
+                // missing, a list its element, a class what its `get` says.
+                TypeExpr::Call {
+                    form: CallForm::Method,
+                    name: "get".to_string(),
+                    qualifier: Vec::new(),
+                    receiver: Some(Box::new(TypeExpr::Tuple(vec![
+                        base,
+                        TypeExpr::Tuple(indices),
+                        TypeExpr::Tuple(Vec::new()),
+                    ]))),
+                }
             }
             "as_expression" => {
                 if let Some(left) = node.child_by_field_name("left") {
@@ -2354,16 +2387,23 @@ impl<'a> Walker<'a> {
             self.expr(*base);
             return marker(LAMBDA);
         }
+        // `a?.b` reads `b` of an `a` that is not null, and may give null.
+        let safe = operator == "?.";
         let base = self.expr(*base);
-        match base {
+        let value = match base {
             TypeExpr::Item { mut path } if !path.first().is_some_and(|p| p == THIS) => {
                 path.push(name.to_string());
                 TypeExpr::Item { path }
             }
             base => TypeExpr::Field {
-                base: Box::new(base),
+                base: Box::new(if safe { non_null(base) } else { base }),
                 name: name.to_string(),
             },
+        };
+        if safe {
+            nullable(value)
+        } else {
+            value
         }
     }
 
@@ -2622,7 +2662,11 @@ impl<'a> Walker<'a> {
                     self.walk_call_arguments(&parts);
                     return TypeExpr::Unknown;
                 }
+                // `a?.f()` calls `f` on an `a` that is not null, and may
+                // give null.
+                let safe = operator == "?.";
                 let receiver = self.expr(*base);
+                let receiver = if safe { non_null(receiver) } else { receiver };
                 let name = self.text(*name_node).to_string();
                 let written = compact(self.written(*base));
                 let callee_name = if written.len() <= 60 {
@@ -2630,7 +2674,7 @@ impl<'a> Walker<'a> {
                 } else {
                     name.clone()
                 };
-                self.emit_call(
+                let value = self.emit_call(
                     *name_node,
                     callee_name,
                     name,
@@ -2638,7 +2682,12 @@ impl<'a> Walker<'a> {
                     Some(truncate(self.written(*base), 120)),
                     receiver,
                     parts,
-                )
+                );
+                if safe {
+                    nullable(value)
+                } else {
+                    value
+                }
             }
             _ => {
                 // A call of whatever an expression gives: `f()()`, `(a.b)()`.
@@ -3320,12 +3369,19 @@ fn class_object(of: TypeExpr) -> TypeExpr {
     }
 }
 
-/// `x!!` and the left side of `?:`.
+/// `x!!`, the left side of `?:` and the receiver of `?.`: the value,
+/// known not to be null.
 fn non_null(ty: TypeExpr) -> TypeExpr {
     match ty {
         TypeExpr::Named { path, mut args } if path.len() == 1 && path[0] == NULLABLE => {
             args.pop().unwrap_or(TypeExpr::Unknown)
         }
-        other => other,
+        // A type written out says whether it may be null.
+        written @ (TypeExpr::Named { .. } | TypeExpr::Unknown) => written,
+        // What a name or a call gives is for the resolver to find.
+        other => TypeExpr::Named {
+            path: vec![NON_NULL.to_string()],
+            args: vec![other],
+        },
     }
 }

@@ -17,8 +17,8 @@ use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
 use crate::parse::kotlin::{
-    CONTEXT, FUNCTION, INT, LAMBDA, LOCAL_FN, NON_NULL, NULL, NULLABLE, SUPER, THIS, TRAILING,
-    UNREAD,
+    CONSTRUCTOR, CONTEXT, FUNCTION, INT, LAMBDA, LOCAL_FN, NON_NULL, NULL, NULLABLE, STAR, SUPER,
+    THIS, TRAILING, UNREAD,
 };
 use crate::parse::types::{BindingKind, CallForm, Language, TypeExpr};
 
@@ -178,6 +178,9 @@ struct Param<'a> {
     vararg: bool,
 }
 
+/// Name of the type argument of `emptyList()`: whatever is asked for.
+const INFERRED: &str = "_";
+
 /// What the resolver found for a call.
 enum Outcome {
     Linked {
@@ -204,7 +207,10 @@ enum Outcome {
 
 /// The result of choosing among overloads.
 enum Choice {
-    One(SymId),
+    /// The one candidate that can take the arguments, and whether it takes
+    /// them for certain. When it only may, it is called if nothing else in
+    /// scope can be.
+    One(SymId, bool),
     Several(Vec<SymId>),
     /// No candidate accepts the arguments.
     None,
@@ -1403,6 +1409,8 @@ impl<'m> KotlinResolver<'m> {
                         .map(|a| self.eval(a, ctx).strip().clone())
                         .unwrap_or(Ty::Unknown),
                     INT => Ty::IntLit,
+                    // `*`: some type, as a type parameter without bounds is.
+                    STAR if path.len() == 1 => Ty::Param(STAR.to_string(), Vec::new()),
                     LAMBDA | TRAILING => Ty::function(Ty::Unknown),
                     _ => self.type_named(path, args, ctx),
                 }
@@ -1946,6 +1954,8 @@ impl<'m> KotlinResolver<'m> {
     /// Can a value of type `arg` be passed where `param` is expected?
     fn compatible(&self, arg: &Ty, param: &Ty) -> Tri {
         match (arg, param) {
+            // A type parameter without bounds takes any value.
+            (_, Ty::Param(_, bounds)) if bounds.is_empty() => Tri::Yes,
             (Ty::Unknown, _) | (_, Ty::Unknown) => Tri::Maybe,
             (_, Ty::Param(_, bounds)) => bounds
                 .iter()
@@ -2002,9 +2012,13 @@ impl<'m> KotlinResolver<'m> {
                     Tri::No
                 }
             }
-            (Ty::Inst(a, _), Ty::Inst(b, _)) => {
+            (Ty::Inst(a, given), Ty::Inst(b, wanted)) => {
                 if self.is_subclass(*a, *b) {
-                    Tri::Yes
+                    if self.same_class(arg, param) {
+                        self.arguments_fit(None, given, wanted)
+                    } else {
+                        Tri::Yes
+                    }
                 } else if self.outside_supertypes(*a).1 {
                     Tri::Maybe
                 } else {
@@ -2028,7 +2042,10 @@ impl<'m> KotlinResolver<'m> {
             (Ty::Inst(_, _), Ty::Fun(_)) => Tri::Maybe,
             // A library does not extend the classes of this repository.
             (Ty::Ext(_, _), Ty::Inst(_, _)) => Tri::No,
-            (Ty::Ext(a, _), Ty::Ext(b, _)) => self.library_subtype(a, b),
+            (Ty::Ext(a, given), Ty::Ext(b, wanted)) => match self.library_subtype(a, b) {
+                Tri::Yes => self.library_arguments_fit(a, given, b, wanted),
+                other => other,
+            },
             (Ty::Ext(name, _), Ty::Fun(_)) => {
                 if std_lib::supertypes(std_lib::canonical(name)).is_some() {
                     Tri::No
@@ -2037,6 +2054,64 @@ impl<'m> KotlinResolver<'m> {
                 }
             }
             _ => Tri::Maybe,
+        }
+    }
+
+    /// Do the type arguments of a value fit those asked for, the class
+    /// being the same? `class` names a library class, whose variance the
+    /// tables know.
+    fn arguments_fit(&self, class: Option<&str>, given: &[Ty], wanted: &[Ty]) -> Tri {
+        let mut answer = Tri::Yes;
+        for index in 0..given.len().max(wanted.len()) {
+            let g = given.get(index).unwrap_or(&Ty::Unknown);
+            let w = wanted.get(index).unwrap_or(&Ty::Unknown);
+            let covariant = class.is_some_and(|c| std_lib::covariant(c, index));
+            answer = answer.and(self.argument_fits(g, w, covariant));
+            if answer == Tri::No {
+                break;
+            }
+        }
+        answer
+    }
+
+    /// One type argument against the one asked for. The same type fits and
+    /// an unrelated one does not; a narrower one fits where the parameter
+    /// is declared `out`, and may fit where no declaration was read.
+    fn argument_fits(&self, given: &Ty, wanted: &Ty, covariant: bool) -> Tri {
+        if matches!(wanted, Ty::Param(_, bounds) if bounds.is_empty())
+            || matches!(given, Ty::Param(name, _) if name == INFERRED)
+            || given == wanted
+        {
+            return Tri::Yes;
+        }
+        if given.is_unknown() || wanted.is_unknown() {
+            return Tri::Maybe;
+        }
+        match (
+            self.compatible(given, wanted),
+            self.compatible(wanted, given),
+        ) {
+            (Tri::No, Tri::No) => Tri::No,
+            (Tri::Yes, _) if covariant => Tri::Yes,
+            _ => Tri::Maybe,
+        }
+    }
+
+    /// The type arguments of a library type against those of the library
+    /// type it is passed as.
+    fn library_arguments_fit(&self, a: &str, given: &[Ty], b: &str, wanted: &[Ty]) -> Tri {
+        let (a, b) = (std_lib::canonical(a), std_lib::canonical(b));
+        if a == b || (std_lib::is_map(a) && std_lib::is_map(b)) {
+            return self.arguments_fit(Some(b), given, wanted);
+        }
+        // A collection passed as one of another kind: its elements.
+        match (std_lib::element_argument(a), std_lib::element_argument(b)) {
+            (Some(i), Some(j)) => self.argument_fits(
+                given.get(i).unwrap_or(&Ty::Unknown),
+                wanted.get(j).unwrap_or(&Ty::Unknown),
+                std_lib::covariant(b, j),
+            ),
+            _ => Tri::Yes,
         }
     }
 
@@ -2130,11 +2205,9 @@ impl<'m> KotlinResolver<'m> {
         out
     }
 
-    /// Choose among candidates by the arguments of the call.
-    fn choose(&self, candidates: &[SymId], site: &Site, ctx: Ctx) -> Choice {
-        let args: Vec<Arg> = site.args.iter().map(arg_of).collect();
-        let given: Vec<Ty> = args
-            .iter()
+    /// The types of the arguments of a call, as far as they can be read.
+    fn given_types(&self, args: &[Arg], ctx: Ctx) -> Vec<Ty> {
+        args.iter()
             .map(|arg| {
                 if arg.lambda {
                     Ty::function(Ty::Unknown)
@@ -2142,60 +2215,183 @@ impl<'m> KotlinResolver<'m> {
                     self.eval(arg.ty, ctx)
                 }
             })
-            .collect();
+            .collect()
+    }
+
+    /// Is this constructor `private` or `protected`, and the code at `ctx`
+    /// written outside the class? Then a call there is not a call of it.
+    fn constructor_hidden(&self, owner: SymId, class: SymId, ctx: Ctx) -> bool {
+        if !self.m.symbols[class].kind.is_type() {
+            return false;
+        }
+        let hidden = if owner == class {
+            self.m.symbols[class]
+                .decorators
+                .iter()
+                .any(|d| d.starts_with(CONSTRUCTOR))
+        } else {
+            self.has(owner, "private") || self.has(owner, "protected")
+        };
+        if !hidden {
+            return false;
+        }
+        let home = |sym: SymId| self.expect_of.get(&sym).copied().unwrap_or(sym);
+        let mut current = ctx.sym;
+        let mut guard = 0;
+        while let Some(sym) = current {
+            if home(sym) == home(class) {
+                return false;
+            }
+            current = self.m.symbols[sym].parent;
+            guard += 1;
+            if guard > 64 {
+                break;
+            }
+        }
+        true
+    }
+
+    /// The best fit among the parameter lists of `candidate` that code at
+    /// `ctx` may call.
+    fn signature_fit(&self, candidate: SymId, args: &[Arg], given: &[Ty], ctx: Ctx) -> Tri {
+        let mut best = Tri::No;
+        for (owner, params) in self.signatures(candidate) {
+            if self.constructor_hidden(owner, candidate, ctx) {
+                continue;
+            }
+            match self.applicable(&params, owner, args, given) {
+                Tri::Yes => return Tri::Yes,
+                Tri::Maybe => best = Tri::Maybe,
+                Tri::No => {}
+            }
+        }
+        best
+    }
+
+    /// `invoke` of the object a class name stands for when it is called
+    /// and not constructed: the object itself, or the companion.
+    fn invoke_of(&self, class: SymId) -> Vec<SymId> {
+        let holder = if self.is_object(class) {
+            Some(class)
+        } else {
+            self.companion(class)
+        };
+        holder
+            .map(|h| self.member_functions(h, "invoke", false))
+            .unwrap_or_default()
+    }
+
+    /// Can a call with these arguments be a call of `candidate`?
+    fn candidate_fit(
+        &self,
+        candidate: SymId,
+        site: &Site,
+        args: &[Arg],
+        given: &[Ty],
+        ctx: Ctx,
+    ) -> Tri {
+        let s = &self.m.symbols[candidate];
+        // `f<T>(…)` needs an `f` with one type parameter.
+        if !site.type_args.is_empty()
+            && self.type_parameter_count(candidate) != site.type_args.len()
+        {
+            return Tri::No;
+        }
+        if !s.kind.is_type() {
+            return self.signature_fit(candidate, args, given, ctx);
+        }
+        // `Name(…)` constructs a class; of an interface or an object, or of
+        // a class whose constructors do not take the call, it is `invoke`.
+        // Which of the two is for `construct` to say.
+        let from_lambda = matches!(site.args, [only] if arg_of(only).lambda);
+        if s.kind == Kind::Interface && self.has(candidate, "fun") && from_lambda {
+            return Tri::Maybe;
+        }
+        let constructed = if s.kind == Kind::Interface || self.is_object(candidate) {
+            Tri::No
+        } else {
+            self.signature_fit(candidate, args, given, ctx)
+        };
+        if constructed == Tri::No
+            && (self.aliased.contains(&candidate)
+                || !matches!(
+                    self.choose(&self.invoke_of(candidate), site, ctx),
+                    Choice::None
+                ))
+        {
+            return Tri::Maybe;
+        }
+        constructed
+    }
+
+    /// Choose among candidates by the arguments of the call.
+    fn choose(&self, candidates: &[SymId], site: &Site, ctx: Ctx) -> Choice {
+        let args: Vec<Arg> = site.args.iter().map(arg_of).collect();
+        let given = self.given_types(&args, ctx);
         let mut fitting: Vec<(SymId, Tri)> = Vec::new();
         for &candidate in candidates {
-            // `f<T>(…)` needs an `f` with one type parameter.
-            if !site.type_args.is_empty()
-                && self.type_parameter_count(candidate) != site.type_args.len()
-            {
-                continue;
-            }
-            // What `Name(…)` means for an interface or an object is not a
-            // matter of constructors: see `construct`.
-            let kind = self.m.symbols[candidate].kind;
-            if kind == Kind::Interface || (kind.is_type() && self.is_object(candidate)) {
-                fitting.push((candidate, Tri::Maybe));
-                continue;
-            }
-            let mut best = Tri::No;
-            for (owner, params) in self.signatures(candidate) {
-                match self.applicable(&params, owner, &args, &given) {
-                    Tri::Yes => {
-                        best = Tri::Yes;
-                        break;
-                    }
-                    Tri::Maybe => best = Tri::Maybe,
-                    Tri::No => {}
-                }
-            }
-            if best != Tri::No && !fitting.iter().any(|(c, _)| *c == candidate) {
-                fitting.push((candidate, best));
+            let fit = self.candidate_fit(candidate, site, &args, &given, ctx);
+            if fit != Tri::No && !fitting.iter().any(|(c, _)| *c == candidate) {
+                fitting.push((candidate, fit));
             }
         }
         match fitting.as_slice() {
             [] => Choice::None,
-            [(one, _)] => Choice::One(*one),
+            [(one, fit)] => Choice::One(*one, *fit == Tri::Yes),
             _ => {
                 // Code that compiles has one most specific overload among
                 // those that take the arguments. One is known to be it when
-                // it is narrower than every other, or when it takes the
-                // arguments for certain and no other can be narrower.
+                // it takes the arguments for certain and, against every
+                // other, is the narrower or cannot be the wider.
+                // Two that ask the same of every argument take the call
+                // together or not at all: there the language's order of
+                // preference decides, whatever the arguments are.
                 let winner = fitting.iter().find(|(candidate, fit)| {
                     fitting.iter().all(|(other, _)| {
                         other == candidate
-                            || self.more_specific(*candidate, *other, &args, &given) == Tri::Yes
+                            || self.preferred_of_equals(*candidate, *other, &args)
                             || (*fit == Tri::Yes
-                                && !self.may_be_narrower(*other, *candidate, &args))
+                                && (self.more_specific(*candidate, *other, &args, &given)
+                                    == Tri::Yes
+                                    || !self.may_be_narrower(*other, *candidate, &args)))
                     })
                 });
-                let winner = winner.map(|(candidate, _)| *candidate);
                 match winner {
-                    Some(winner) => Choice::One(winner),
+                    Some((winner, fit)) => Choice::One(*winner, *fit == Tri::Yes),
                     None => Choice::Several(fitting.into_iter().map(|(c, _)| c).collect()),
                 }
             }
         }
+    }
+
+    /// The same class with the same type arguments.
+    fn same_type(&self, a: &Ty, b: &Ty) -> bool {
+        self.same_class(a, b)
+            && match (a, b) {
+                (Ty::Inst(_, x), Ty::Inst(_, y)) | (Ty::Ext(_, x), Ty::Ext(_, y)) => x == y,
+                _ => false,
+            }
+    }
+
+    /// Does `a` ask no more of each argument than `b` does: the same type,
+    /// or a narrower one?
+    fn no_wider(&self, a: SymId, b: SymId, args: &[Arg]) -> bool {
+        let (a_signatures, b_signatures) = (self.signatures(a), self.signatures(b));
+        let ([(a_owner, a_params)], [(b_owner, b_params)]) =
+            (a_signatures.as_slice(), b_signatures.as_slice())
+        else {
+            return false;
+        };
+        let a_placed = self.placed(a_params, args);
+        let b_placed = self.placed(b_params, args);
+        a_placed.iter().zip(&b_placed).all(|(pa, pb)| {
+            let (Some(pa), Some(pb)) = (pa, pb) else {
+                return false;
+            };
+            let ta = self.eval(pa.ty, self.ctx_of(*a_owner));
+            let tb = self.eval(pb.ty, self.ctx_of(*b_owner));
+            ta == tb || self.compatible(&ta, &tb) == Tri::Yes
+        })
     }
 
     /// Two types of the same class, whatever their type arguments.
@@ -2301,7 +2497,7 @@ impl<'m> KotlinResolver<'m> {
                 Ty::Both(parts) => parts.first().map(Ty::strip),
                 other => Some(other),
             };
-            if !may_be_null && exact.is_some_and(|exact| self.same_class(ta.strip(), exact)) {
+            if !may_be_null && exact.is_some_and(|exact| self.same_type(ta.strip(), exact)) {
                 narrower = true;
                 continue;
             }
@@ -2313,16 +2509,70 @@ impl<'m> KotlinResolver<'m> {
         if narrower {
             return Tri::Yes;
         }
-        // The same types: the one that takes the arguments as they are
-        // wins over one that needs `vararg` or default values.
-        let plain_call = |params: &[Param], placed: &[Option<&Param>]| {
-            !placed.iter().flatten().any(|p| p.vararg) && params.len() == args.len()
+        self.preferred(a, b, a_params, b_params, &a_placed, &b_placed)
+    }
+
+    /// Do `a` and `b` ask the same of every argument, `a` being the one
+    /// the language then prefers?
+    fn preferred_of_equals(&self, a: SymId, b: SymId, args: &[Arg]) -> bool {
+        let (a_signatures, b_signatures) = (self.signatures(a), self.signatures(b));
+        let ([(a_owner, a_params)], [(b_owner, b_params)]) =
+            (a_signatures.as_slice(), b_signatures.as_slice())
+        else {
+            return false;
         };
-        match (
-            plain_call(a_params, &a_placed),
-            plain_call(b_params, &b_placed),
-        ) {
-            (true, false) => Tri::Yes,
+        let a_placed = self.placed(a_params, args);
+        let b_placed = self.placed(b_params, args);
+        let same = a_placed.iter().zip(&b_placed).all(|(pa, pb)| {
+            let (Some(pa), Some(pb)) = (pa, pb) else {
+                return false;
+            };
+            pa.vararg == pb.vararg
+                && self.eval(pa.ty, self.ctx_of(*a_owner))
+                    == self.eval(pb.ty, self.ctx_of(*b_owner))
+        });
+        same && self.preferred(a, b, a_params, b_params, &a_placed, &b_placed) == Tri::Yes
+    }
+
+    /// Between two overloads that ask the same of the arguments: a
+    /// function without type parameters wins over one with them; then the
+    /// one that falls back on fewer default values; then one without a
+    /// `vararg` parameter.
+    fn preferred(
+        &self,
+        a: SymId,
+        b: SymId,
+        a_params: &[Param],
+        b_params: &[Param],
+        a_placed: &[Option<&Param>],
+        b_placed: &[Option<&Param>],
+    ) -> Tri {
+        let generic = |sym: SymId| !self.m.symbols[sym].facts.type_params.is_empty();
+        match (generic(a), generic(b)) {
+            (false, true) => return Tri::Yes,
+            (true, false) => return Tri::Maybe,
+            _ => {}
+        }
+        let defaults_used = |params: &[Param], placed: &[Option<&Param>]| {
+            params
+                .iter()
+                .filter(|p| !p.vararg && !placed.iter().flatten().any(|q| q.name == p.name))
+                .count()
+        };
+        let (used_a, used_b) = (
+            defaults_used(a_params, a_placed),
+            defaults_used(b_params, b_placed),
+        );
+        if used_a != used_b {
+            return if used_a < used_b {
+                Tri::Yes
+            } else {
+                Tri::Maybe
+            };
+        }
+        let variadic = |params: &[Param]| params.iter().any(|p| p.vararg);
+        match (variadic(a_params), variadic(b_params)) {
+            (false, true) => Tri::Yes,
             _ => Tri::Maybe,
         }
     }
@@ -2397,41 +2647,122 @@ impl<'m> KotlinResolver<'m> {
         label: impl Fn(SymId) -> Label,
         why: impl Fn(SymId) -> String,
         name: &str,
-    ) -> Option<Outcome> {
+    ) -> Option<(Outcome, bool)> {
         match choice {
-            Choice::One(target) => Some(Outcome::Linked {
-                target,
-                label: label(target),
-                why: why(target),
-            }),
-            Choice::Several(candidates) => Some(Outcome::Ambiguous {
-                candidates,
-                why: format!("several overloads of `{name}` accept these arguments"),
-            }),
+            Choice::One(target, certain) => Some((
+                Outcome::Linked {
+                    target,
+                    label: label(target),
+                    why: why(target),
+                },
+                certain,
+            )),
+            Choice::Several(candidates) => Some((
+                Outcome::Ambiguous {
+                    candidates,
+                    why: format!("several overloads of `{name}` accept these arguments"),
+                },
+                true,
+            )),
             Choice::None => None,
         }
     }
 
+    /// A link that rests on arguments that only may fit stands when
+    /// nothing else can take the call. `other` is what else can.
+    fn unless(&self, tentative: Outcome, other: Option<Outcome>, name: &str) -> Outcome {
+        let Outcome::Linked { target, .. } = &tentative else {
+            return tentative;
+        };
+        let mut candidates = vec![*target];
+        let add = |more: Vec<SymId>, candidates: &mut Vec<SymId>| {
+            for sym in more {
+                if !candidates.contains(&sym) {
+                    candidates.push(sym);
+                }
+            }
+        };
+        let which = format!("the arguments do not tell which `{name}` in scope is called");
+        match other {
+            None => tentative,
+            Some(Outcome::Linked { target: again, .. }) if again == *target => tentative,
+            Some(Outcome::Linked {
+                target: another, ..
+            }) => {
+                add(vec![another], &mut candidates);
+                Outcome::Ambiguous {
+                    candidates,
+                    why: which,
+                }
+            }
+            Some(Outcome::Ambiguous {
+                candidates: more, ..
+            }) => {
+                add(more, &mut candidates);
+                Outcome::Ambiguous {
+                    candidates,
+                    why: which,
+                }
+            }
+            Some(Outcome::Unknown {
+                candidates: more,
+                why,
+            }) => {
+                add(more, &mut candidates);
+                Outcome::Unknown { candidates, why }
+            }
+            Some(Outcome::External { .. } | Outcome::Local { .. }) => Outcome::Unknown {
+                candidates,
+                why: format!("`{name}` may be the repository's or not: the arguments do not tell"),
+            },
+        }
+    }
+
+    /// The answer of one more scope for a bare call, going outwards. `held`
+    /// keeps a link that only may fit until the scopes further out have
+    /// answered. `Some` when the call is decided.
+    fn next_scope(
+        &self,
+        held: &mut Option<Outcome>,
+        outcome: Outcome,
+        certain: bool,
+        name: &str,
+    ) -> Option<Outcome> {
+        match held.take() {
+            None if certain || !matches!(outcome, Outcome::Linked { .. }) => Some(outcome),
+            None => {
+                *held = Some(outcome);
+                None
+            }
+            Some(tentative) => {
+                let merged = self.unless(tentative, Some(outcome), name);
+                if matches!(merged, Outcome::Linked { .. }) {
+                    // The same definition, seen again from further out.
+                    *held = Some(merged);
+                    None
+                } else {
+                    Some(merged)
+                }
+            }
+        }
+    }
+
     /// Extension functions of the repository, visible in the file, that
-    /// can be called on a value of `receiver`: `(certain, possible)`.
-    fn extensions_for(&self, receiver: &Ty, name: &str, ctx: Ctx) -> (Vec<SymId>, Vec<SymId>) {
-        let mut certain = Vec::new();
-        let mut possible = Vec::new();
-        let mut visible: Vec<SymId> = self
-            .visible_top_level(name, ctx.file)
-            .into_iter()
-            .map(|(sym, _, _)| sym)
-            .collect();
+    /// can be called on a value of `receiver`, each with the scope it is
+    /// found in (0: an enclosing class, then explicit imports, the
+    /// package, star imports) and whether it takes the value for certain.
+    fn extensions_for(&self, receiver: &Ty, name: &str, ctx: Ctx) -> Vec<(SymId, u8, Tri)> {
+        let mut visible: Vec<(SymId, u8)> = Vec::new();
         // Extensions declared as members of the enclosing classes.
         let mut current = ctx.sym;
         let mut guard = 0;
         while let Some(sym) = current {
             if self.is_classlike(sym) {
                 for &class in self.linearise(sym).iter() {
-                    visible.extend_from_slice(self.children_named(class, name));
+                    visible.extend(self.children_named(class, name).iter().map(|&s| (s, 0)));
                 }
                 if let Some(companion) = self.companion(sym) {
-                    visible.extend_from_slice(self.children_named(companion, name));
+                    visible.extend(self.children_named(companion, name).iter().map(|&s| (s, 0)));
                 }
             }
             current = self.m.symbols[sym].parent;
@@ -2440,7 +2771,13 @@ impl<'m> KotlinResolver<'m> {
                 break;
             }
         }
-        for sym in visible {
+        visible.extend(
+            self.visible_top_level(name, ctx.file)
+                .into_iter()
+                .map(|(sym, _, level)| (sym, level + 1)),
+        );
+        let mut out: Vec<(SymId, u8, Tri)> = Vec::new();
+        for (sym, level) in visible {
             let s = &self.m.symbols[sym];
             if !self.is_function(sym) || !s.facts.has_receiver {
                 continue;
@@ -2455,13 +2792,11 @@ impl<'m> KotlinResolver<'m> {
                 (Ty::Nullable(inner), wanted) => self.compatible(inner, wanted.strip()),
                 (receiver, wanted) => self.compatible(receiver, wanted.strip()),
             };
-            match fits {
-                Tri::Yes if !certain.contains(&sym) => certain.push(sym),
-                Tri::Maybe if !possible.contains(&sym) => possible.push(sym),
-                _ => {}
+            if fits != Tri::No && !out.iter().any(|(seen, _, _)| *seen == sym) {
+                out.push((sym, level, fits));
             }
         }
-        (certain, possible)
+        out
     }
 
     /// Among extensions that all apply, the ones declared for the most
@@ -2607,20 +2942,47 @@ impl<'m> KotlinResolver<'m> {
             format!("method `{name}` of `{owner}`")
         };
         match receiver {
-            // A safe call, or a call after a null check.
+            // A value that may be null, called without `?.`: a check the
+            // parser did not see made it not null, or the call is of an
+            // extension that takes null.
             Ty::Nullable(inner) if !matches!(**inner, Ty::Unknown) => {
-                self.method_on(inner, site, ctx)
+                match self.method_on(inner, site, ctx) {
+                    // The library has these for `Any?`: on a value that may
+                    // be null they are called, not the member.
+                    Outcome::Linked { target, .. }
+                        if site.args.is_empty() && matches!(name, "toString" | "hashCode") =>
+                    {
+                        Outcome::Unknown {
+                            candidates: vec![target],
+                            why: format!(
+                                "the value may be null here, and then `{name}` is the library's"
+                            ),
+                        }
+                    }
+                    other => other,
+                }
             }
             Ty::Inst(class, _) | Ty::Super(class) => {
                 let skip_own = matches!(receiver, Ty::Super(_));
                 let members = self.member_functions(*class, name, skip_own);
-                if let Some(outcome) = self.choice_outcome(
+                let instance = match receiver {
+                    Ty::Inst(_, args) => Ty::Inst(*class, args.clone()),
+                    _ => Ty::Inst(*class, Vec::new()),
+                };
+                match self.choice_outcome(
                     self.choose(&members, site, ctx),
                     |_| Label::ReceiverType,
                     via_type,
                     name,
                 ) {
-                    return outcome;
+                    Some((outcome, true)) => return outcome,
+                    // A member that only may take the arguments: an
+                    // extension may take them instead.
+                    Some((tentative, false)) => {
+                        let other = self.extension_call(&instance, site, ctx).map(|(o, _)| o);
+                        return self.unless(tentative, other, name);
+                    }
+                    None => {}
                 }
                 // A property holding a function, called.
                 if !skip_own {
@@ -2631,8 +2993,7 @@ impl<'m> KotlinResolver<'m> {
                         }
                     }
                 }
-                let instance = Ty::Inst(*class, Vec::new());
-                if let Some(outcome) = self.extension_call(&instance, site, ctx) {
+                if let Some((outcome, _)) = self.extension_call(&instance, site, ctx) {
                     return outcome;
                 }
                 let (external, unreadable) = self.outside_supertypes(*class);
@@ -2667,21 +3028,27 @@ impl<'m> KotlinResolver<'m> {
                     .filter(|&s| self.m.symbols[s].kind.is_type())
                     .collect();
                 if let [nested] = nested.as_slice() {
-                    return self.construct(*nested, site, ctx, Label::Qualified);
+                    return self.construct(*nested, site, ctx, Label::Qualified).0;
                 }
                 if let Some(companion) = self.companion(*class) {
                     let members = self.member_functions(companion, name, false);
-                    if let Some(outcome) = self.choice_outcome(
+                    let on_companion = Ty::Inst(companion, Vec::new());
+                    match self.choice_outcome(
                         self.choose(&members, site, ctx),
                         |_| Label::Qualified,
                         |t| format!("{} of the companion object", self.describe(t)),
                         name,
                     ) {
-                        return outcome;
+                        Some((outcome, true)) => return outcome,
+                        Some((tentative, false)) => {
+                            let other = self
+                                .extension_call(&on_companion, site, ctx)
+                                .map(|(o, _)| o);
+                            return self.unless(tentative, other, name);
+                        }
+                        None => {}
                     }
-                    if let Some(outcome) =
-                        self.extension_call(&Ty::Inst(companion, Vec::new()), site, ctx)
-                    {
+                    if let Some((outcome, _)) = self.extension_call(&on_companion, site, ctx) {
                         return outcome;
                     }
                 }
@@ -2717,7 +3084,7 @@ impl<'m> KotlinResolver<'m> {
                     |t| format!("{} of package `{package}`", self.describe(t)),
                     name,
                 ) {
-                    Some(outcome) => outcome,
+                    Some((outcome, _)) => outcome,
                     None => Outcome::Unknown {
                         candidates: found,
                         why: format!("package `{package}` has no `{name}` for these arguments"),
@@ -2725,7 +3092,13 @@ impl<'m> KotlinResolver<'m> {
                 }
             }
             Ty::Ext(qualified, _) => {
-                if let Some(outcome) = self.extension_call(receiver, site, ctx) {
+                // A member comes before any extension.
+                if std_lib::declares(qualified, name) {
+                    return Outcome::External {
+                        why: format!("`{name}` is a member of `{qualified}`"),
+                    };
+                }
+                if let Some((outcome, _)) = self.extension_call(receiver, site, ctx) {
                     return outcome;
                 }
                 self.outside_or_unseen(
@@ -2760,7 +3133,7 @@ impl<'m> KotlinResolver<'m> {
                         return linked;
                     }
                 }
-                if let Some(outcome) = self.extension_call(receiver, site, ctx) {
+                if let Some((outcome, _)) = self.extension_call(receiver, site, ctx) {
                     return outcome;
                 }
                 Outcome::Unknown {
@@ -2769,7 +3142,7 @@ impl<'m> KotlinResolver<'m> {
                 }
             }
             Ty::Fun(_) | Ty::IntLit | Ty::Null => {
-                if let Some(outcome) = self.extension_call(receiver, site, ctx) {
+                if let Some((outcome, _)) = self.extension_call(receiver, site, ctx) {
                     return outcome;
                 }
                 self.outside_or_unseen(
@@ -2785,45 +3158,96 @@ impl<'m> KotlinResolver<'m> {
         }
     }
 
-    /// A call of an extension function of the repository on `receiver`.
-    /// `None` when none can apply.
-    fn extension_call(&self, receiver: &Ty, site: &Site, ctx: Ctx) -> Option<Outcome> {
+    /// A call of an extension function of the repository on `receiver`,
+    /// and whether the arguments fit it for certain. `None` when none can
+    /// apply.
+    fn extension_call(&self, receiver: &Ty, site: &Site, ctx: Ctx) -> Option<(Outcome, bool)> {
         let name = plain(site.name);
-        let (certain, possible) = self.extensions_for(receiver, name, ctx);
-        // Extensions whose receiver type could not be compared with the
-        // value's: one of them may be the better match.
-        let mut uncertain = match self.choose(&possible, site, ctx) {
-            Choice::None => Vec::new(),
-            Choice::One(one) => vec![one],
-            Choice::Several(several) => several,
-        };
-        let choice = self.choose(&self.narrowest_receiver(certain), site, ctx);
-        if !uncertain.is_empty() {
+        let found = self.extensions_for(receiver, name, ctx);
+        let args: Vec<Arg> = site.args.iter().map(arg_of).collect();
+        // The first scope with an extension that takes the call decides.
+        for level in 0..=3u8 {
+            let at = |fit: Tri| -> Vec<SymId> {
+                found
+                    .iter()
+                    .filter(|(_, l, f)| *l == level && *f == fit)
+                    .map(|(sym, _, _)| *sym)
+                    .collect()
+            };
+            let (certain, possible) = (at(Tri::Yes), at(Tri::Maybe));
+            // Extensions whose receiver type could not be compared with
+            // the value's: one of them may be the better match.
+            let mut uncertain = match self.choose(&possible, site, ctx) {
+                Choice::None => Vec::new(),
+                Choice::One(one, _) => vec![one],
+                Choice::Several(several) => several,
+            };
+            let choice = self.choose(&self.narrowest_receiver(certain), site, ctx);
+            if uncertain.is_empty() {
+                let outcome = self.choice_outcome(
+                    choice,
+                    |_| Label::ReceiverType,
+                    |t| {
+                        format!(
+                            "extension {} for {}",
+                            self.describe(t),
+                            self.describe_type(receiver)
+                        )
+                    },
+                    name,
+                );
+                if outcome.is_some() {
+                    return outcome;
+                }
+                continue;
+            }
             match choice {
-                Choice::One(one) => uncertain.push(one),
+                // An extension declared for exactly the value's type is as
+                // narrow as any that takes the value.
+                Choice::One(one, true)
+                    if self.declared_for(one, receiver)
+                        && uncertain.iter().all(|u| self.no_wider(one, *u, &args)) =>
+                {
+                    return Some((
+                        Outcome::Linked {
+                            target: one,
+                            label: Label::ReceiverType,
+                            why: format!(
+                                "extension {} is declared for exactly {}",
+                                self.describe(one),
+                                self.describe_type(receiver)
+                            ),
+                        },
+                        true,
+                    ));
+                }
+                Choice::One(one, _) => uncertain.push(one),
                 Choice::Several(several) => uncertain.extend(several),
                 Choice::None => {}
             }
-            return Some(Outcome::Unknown {
-                candidates: uncertain,
-                why: format!(
-                    "which extension `{name}` applies to {} is not known",
-                    self.describe_type(receiver)
-                ),
-            });
+            return Some((
+                Outcome::Unknown {
+                    candidates: uncertain,
+                    why: format!(
+                        "which extension `{name}` applies to {} is not known",
+                        self.describe_type(receiver)
+                    ),
+                },
+                true,
+            ));
         }
-        self.choice_outcome(
-            choice,
-            |_| Label::ReceiverType,
-            |t| {
-                format!(
-                    "extension {} for {}",
-                    self.describe(t),
-                    self.describe_type(receiver)
-                )
-            },
-            name,
-        )
+        None
+    }
+
+    /// Is the extension `sym` declared for the very class of `receiver`?
+    fn declared_for(&self, sym: SymId, receiver: &Ty) -> bool {
+        match &self.m.symbols[sym].facts.owner {
+            Some(owner) => {
+                let wanted = self.eval(owner, self.ctx_of(sym));
+                self.same_class(receiver.strip(), wanted.strip())
+            }
+            None => false,
+        }
     }
 
     /// Can a value of this type be called like a function?
@@ -2836,64 +3260,113 @@ impl<'m> KotlinResolver<'m> {
     }
 
     /// `Name(…)` where `Name` is a class: a constructor call, or `invoke`
-    /// of what cannot be constructed.
-    fn construct(&self, class: SymId, site: &Site, ctx: Ctx, label: Label) -> Outcome {
+    /// of what cannot be constructed. With it, whether the arguments fit
+    /// for certain.
+    fn construct(&self, class: SymId, site: &Site, ctx: Ctx, label: Label) -> (Outcome, bool) {
         let s = &self.m.symbols[class];
         if self.aliased.contains(&class) {
-            return Outcome::Unknown {
+            let outcome = Outcome::Unknown {
                 candidates: vec![class],
                 why: format!("`{}` is an alias of another type on some platform", s.name),
             };
-        }
-        let holder = if self.is_object(class) {
-            Some(class)
-        } else if s.kind == Kind::Interface {
-            self.companion(class)
-        } else {
-            None
-        };
-        // `Handler { … }` makes an instance of a `fun interface`.
-        let from_lambda = matches!(site.args, [only] if arg_of(only).lambda);
-        if s.kind == Kind::Interface && self.has(class, "fun") && from_lambda {
-            return Outcome::Linked {
-                target: class,
-                label: match label {
-                    Label::Qualified | Label::Import => label,
-                    _ if s.file == ctx.file => Label::SameFile,
-                    other => other,
-                },
-                why: format!("a lambda made into the `fun interface` `{}`", s.name),
-            };
-        }
-        if self.is_object(class) || s.kind == Kind::Interface {
-            let invoke = holder
-                .map(|h| self.member_functions(h, "invoke", false))
-                .unwrap_or_default();
-            return match self.choose(&invoke, site, ctx) {
-                Choice::One(target) => Outcome::Linked {
-                    target,
-                    label: Label::ReceiverType,
-                    why: format!("`invoke` of `{}`", s.name),
-                },
-                Choice::Several(candidates) => Outcome::Ambiguous {
-                    candidates,
-                    why: format!("several `invoke` of `{}` accept these arguments", s.name),
-                },
-                Choice::None => Outcome::Unknown {
-                    candidates: vec![class],
-                    why: format!("`{}` has no constructor", s.name),
-                },
-            };
+            return (outcome, true);
         }
         let label = match label {
             Label::Qualified | Label::Import => label,
             _ if s.file == ctx.file => Label::SameFile,
             other => other,
         };
-        Outcome::Linked {
+        // `Handler { … }` makes an instance of a `fun interface`.
+        let from_lambda = matches!(site.args, [only] if arg_of(only).lambda);
+        if s.kind == Kind::Interface && self.has(class, "fun") && from_lambda {
+            let outcome = Outcome::Linked {
+                target: class,
+                label,
+                why: format!("a lambda made into the `fun interface` `{}`", s.name),
+            };
+            return (outcome, true);
+        }
+        let through_invoke = self.choose(&self.invoke_of(class), site, ctx);
+        if self.is_object(class) || s.kind == Kind::Interface {
+            return match through_invoke {
+                Choice::One(target, certain) => (
+                    Outcome::Linked {
+                        target,
+                        label: Label::ReceiverType,
+                        why: format!("`invoke` of `{}`", s.name),
+                    },
+                    certain,
+                ),
+                Choice::Several(candidates) => (
+                    Outcome::Ambiguous {
+                        candidates,
+                        why: format!("several `invoke` of `{}` accept these arguments", s.name),
+                    },
+                    true,
+                ),
+                Choice::None => (
+                    Outcome::Unknown {
+                        candidates: vec![class],
+                        why: format!("`{}` has no constructor", s.name),
+                    },
+                    true,
+                ),
+            };
+        }
+        // A constructor that code here may call and that takes the
+        // arguments is called; where none does, `invoke` of the companion.
+        let args: Vec<Arg> = site.args.iter().map(arg_of).collect();
+        let given = self.given_types(&args, ctx);
+        let fit = self.signature_fit(class, &args, &given, ctx);
+        let constructed = Outcome::Linked {
             target: class,
             label,
             why: format!("constructor of `{}`", s.name),
+        };
+        let either = |mut candidates: Vec<SymId>| {
+            candidates.insert(0, class);
+            Outcome::Ambiguous {
+                candidates,
+                why: format!(
+                    "a constructor of `{}` or `invoke` of its companion: the arguments do not tell",
+                    s.name
+                ),
+            }
+        };
+        match (fit, through_invoke) {
+            (Tri::Yes, _) => (constructed, true),
+            (_, Choice::None) => (constructed, false),
+            (Tri::No, Choice::One(target, certain)) => (
+                Outcome::Linked {
+                    target,
+                    label: Label::ReceiverType,
+                    why: format!(
+                        "`invoke` of the companion of `{}`: no constructor can be called here with these arguments",
+                        s.name
+                    ),
+                },
+                certain,
+            ),
+            (Tri::No, Choice::Several(candidates)) => (
+                Outcome::Ambiguous {
+                    candidates,
+                    why: format!("several `invoke` of `{}` accept these arguments", s.name),
+                },
+                true,
+            ),
+            // A constructor comes before `invoke`: where every `invoke`
+            // that may take the arguments asks at least what a constructor
+            // asks, the constructor takes them too.
+            (Tri::Maybe, Choice::One(target, _)) if self.no_wider(target, class, &args) => {
+                (constructed, false)
+            }
+            (Tri::Maybe, Choice::Several(candidates))
+                if candidates.iter().all(|c| self.no_wider(*c, class, &args)) =>
+            {
+                (constructed, false)
+            }
+            (Tri::Maybe, Choice::One(target, _)) => (either(vec![target]), true),
+            (Tri::Maybe, Choice::Several(candidates)) => (either(candidates), true),
         }
     }
 
@@ -2907,7 +3380,7 @@ impl<'m> KotlinResolver<'m> {
             Ty::Inst(class, _) => {
                 let invoke = self.member_functions(*class, "invoke", false);
                 match self.choose(&invoke, site, ctx) {
-                    Choice::One(target) => Outcome::Linked {
+                    Choice::One(target, _) => Outcome::Linked {
                         target,
                         label: Label::ReceiverType,
                         why: format!(
@@ -2950,7 +3423,7 @@ impl<'m> KotlinResolver<'m> {
                         |t| format!("{} is declared in the enclosing body", self.describe(t)),
                         name,
                     ) {
-                        Some(outcome) => outcome,
+                        Some((outcome, _)) => outcome,
                         None => Outcome::Unknown {
                             candidates: local,
                             why: format!("no local `{name}` accepts these arguments"),
@@ -3049,11 +3522,14 @@ impl<'m> KotlinResolver<'m> {
                 Label::ReceiverType
             }
         };
+        // A link that rests on arguments that only may fit, kept until
+        // the scopes further out have been asked.
+        let mut held: Option<Outcome> = None;
         for receiver in self.receivers(ctx) {
             match receiver.ty.strip() {
                 Ty::Inst(class, _) => {
                     let members = self.member_functions(*class, name, false);
-                    if let Some(outcome) = self.choice_outcome(
+                    if let Some((outcome, certain)) = self.choice_outcome(
                         self.choose(&members, site, ctx),
                         here,
                         |t| {
@@ -3065,28 +3541,42 @@ impl<'m> KotlinResolver<'m> {
                         },
                         name,
                     ) {
-                        return finish(outcome, &hidden);
+                        if let Some(done) = self.next_scope(&mut held, outcome, certain, name) {
+                            return finish(done, &hidden);
+                        }
                     }
                     // A property of the class holding something callable.
                     if let Some(property) = self.member_property(*class, name) {
-                        let held = self.symbol_type(property);
-                        if matches!(held.strip(), Ty::Fun(_)) {
-                            return self.call_of_value(&held, name, site, ctx);
+                        let value = self.symbol_type(property);
+                        if matches!(value.strip(), Ty::Fun(_)) {
+                            let outcome = self.call_of_value(&value, name, site, ctx);
+                            if let Some(done) = self.next_scope(&mut held, outcome, true, name) {
+                                return done;
+                            }
                         }
                     }
-                    if let Some(outcome) = self.extension_call(receiver.ty.strip(), site, ctx) {
-                        return finish(outcome, &hidden);
+                    if let Some((outcome, certain)) =
+                        self.extension_call(receiver.ty.strip(), site, ctx)
+                    {
+                        if let Some(done) = self.next_scope(&mut held, outcome, certain, name) {
+                            return finish(done, &hidden);
+                        }
                     }
                 }
                 other => {
-                    if let Some(outcome) = self.extension_call(other, site, ctx) {
-                        return finish(outcome, &hidden);
+                    if let Some((outcome, certain)) = self.extension_call(other, site, ctx) {
+                        if let Some(done) = self.next_scope(&mut held, outcome, certain, name) {
+                            return finish(done, &hidden);
+                        }
                     }
                     if let Ty::Ext(qualified, _) = other {
                         if std_lib::has_member(qualified, name) == Some(true) {
-                            return Outcome::External {
+                            let outcome = Outcome::External {
                                 why: format!("`{name}` is a member of `{qualified}`"),
                             };
+                            if let Some(done) = self.next_scope(&mut held, outcome, true, name) {
+                                return done;
+                            }
                         }
                     }
                     if receiver.of_lambda && !self.lacks_member(other, name) {
@@ -3110,7 +3600,10 @@ impl<'m> KotlinResolver<'m> {
                         .and_then(|c| self.nested_type(c, name, 0))
                 });
                 if let Some(nested) = nested {
-                    return finish(self.construct(nested, site, ctx, Label::SameFile), &hidden);
+                    let (outcome, certain) = self.construct(nested, site, ctx, Label::SameFile);
+                    if let Some(done) = self.next_scope(&mut held, outcome, certain, name) {
+                        return finish(done, &hidden);
+                    }
                 }
             }
             current = self.m.symbols[sym].parent;
@@ -3144,11 +3637,11 @@ impl<'m> KotlinResolver<'m> {
                     .unwrap_or(Label::Scope)
             };
             match self.choose(&candidates, site, ctx) {
-                Choice::One(target) => {
-                    let outcome = if self.m.symbols[target].kind.is_type() {
+                Choice::One(target, certain) => {
+                    let (outcome, certain) = if self.m.symbols[target].kind.is_type() {
                         self.construct(target, site, ctx, label_of(target))
                     } else {
-                        Outcome::Linked {
+                        let outcome = Outcome::Linked {
                             target,
                             label: label_of(target),
                             why: match label_of(target) {
@@ -3160,23 +3653,36 @@ impl<'m> KotlinResolver<'m> {
                                     format!("{} is declared in this package", self.describe(target))
                                 }
                             },
-                        }
+                        };
+                        (outcome, certain)
                     };
-                    return finish(outcome, &hidden);
+                    if let Some(done) = self.next_scope(&mut held, outcome, certain, name) {
+                        return finish(done, &hidden);
+                    }
                 }
                 Choice::Several(candidates) => {
-                    return Outcome::Ambiguous {
+                    let outcome = Outcome::Ambiguous {
                         candidates,
                         why: format!("several definitions of `{name}` accept these arguments"),
+                    };
+                    if let Some(done) = self.next_scope(&mut held, outcome, true, name) {
+                        return done;
                     }
                 }
                 Choice::None => inapplicable.extend(candidates),
             }
         }
         if self.imported_from_outside(name, ctx.file) {
-            return Outcome::External {
+            let outcome = Outcome::External {
                 why: format!("`{name}` is imported from outside the repository"),
             };
+            if let Some(done) = self.next_scope(&mut held, outcome, true, name) {
+                return done;
+            }
+        }
+        // Nothing further out takes the call: the one that may is called.
+        if let Some(tentative) = held {
+            return finish(tentative, &hidden);
         }
         let mut candidates = if inapplicable.is_empty() {
             self.same_named(name)
@@ -3193,6 +3699,18 @@ impl<'m> KotlinResolver<'m> {
     /// The value a call gives.
     fn call_value(&self, site: &Site, ctx: Ctx) -> Ty {
         let name = plain(site.name);
+        // Every value has these as members, and an override gives what
+        // the member gives.
+        if site.form == CallForm::Method
+            && site.args.is_empty()
+            && !self.extensions.contains_key(name)
+        {
+            match name {
+                "toString" => return Ty::ext("kotlin.String"),
+                "hashCode" => return Ty::ext("kotlin.Int"),
+                _ => {}
+            }
+        }
         let (outcome, receiver) = self.decide_typed(site, ctx);
         let receiver = receiver.as_ref();
         match outcome {
@@ -3298,7 +3816,28 @@ impl<'m> KotlinResolver<'m> {
                     return self.given(gives, args);
                 }
             }
+            let text = matches!(receiver.strip(), Ty::Ext(q, _) if std_lib::canonical(q) == "kotlin.String");
+            if text
+                && matches!(
+                    name,
+                    "filter"
+                        | "filterNot"
+                        | "take"
+                        | "drop"
+                        | "takeLast"
+                        | "dropLast"
+                        | "reversed"
+                        | "plus"
+                )
+            {
+                // Of a string these give a string, not a list.
+                return Ty::ext("kotlin.String");
+            }
             return match name {
+                "filterIsInstance" => match type_args().into_iter().next() {
+                    Some(of) => Ty::Ext("kotlin.collections.List".to_string(), vec![of]),
+                    None => Ty::Unknown,
+                },
                 "apply" | "also" | "onEach" | "orEmpty" => receiver,
                 "takeIf" | "takeUnless" => receiver.nullable(),
                 "let" | "run" => lambda_result(),
@@ -3350,7 +3889,19 @@ impl<'m> KotlinResolver<'m> {
             };
         }
         if let Some((qualified, from_args)) = std_lib::factory(name) {
+            let slots = if std_lib::is_map(qualified) {
+                2
+            } else {
+                usize::from(std_lib::element_argument(qualified).is_some())
+            };
+            if slots == 0 {
+                return Ty::ext(qualified);
+            }
             let mut args = type_args();
+            if args.is_empty() && site.args.is_empty() {
+                // `emptyList()`, `mutableMapOf()`: of whatever is asked for.
+                args = vec![Ty::Param(INFERRED.to_string(), Vec::new()); slots];
+            }
             if args.is_empty() && from_args {
                 if let Some(first) = site.args.first() {
                     let element = self.eval(first, ctx);
@@ -3366,6 +3917,8 @@ impl<'m> KotlinResolver<'m> {
         }
         match name {
             "run" | "with" | "synchronized" => return lambda_result(),
+            // On `this`, not written.
+            "apply" | "also" => return self.this_type(ctx),
             "requireNotNull" | "checkNotNull" => {
                 return site
                     .args
