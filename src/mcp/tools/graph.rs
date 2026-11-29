@@ -35,7 +35,15 @@ impl AriadneService {
                 false,
             ))
         }) {
-            Ok(result) => {
+            Ok(mut result) => {
+                match self.with_db(|db| {
+                    crate::graph::blast_radius::annotate_with_evidence(db, sym.id, &mut result)
+                }) {
+                    Ok(Ok(())) => {}
+                    Ok(Err(e)) | Err(e) => {
+                        return CallToolResult::error(vec![Content::text(format!("{e}"))])
+                    }
+                }
                 let mut value = match serde_json::to_value(&result) {
                     Ok(v) => v,
                     Err(e) => return CallToolResult::error(vec![Content::text(format!("{e}"))]),

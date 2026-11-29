@@ -86,7 +86,7 @@ def edge_counts(db_path):
         # Newer schema: the resolver records how many candidates it chose from.
         out["tie_break_links"] = conn.execute(
             "SELECT COUNT(*) FROM calls WHERE callee_symbol_id IS NOT NULL "
-            "AND candidate_count > 1 AND evidence_kind = 'tie_break'"
+            "AND candidate_count != 1"
         ).fetchone()[0]
     else:
         out["tie_break_links"] = sum(

@@ -42,6 +42,18 @@ one definition. Otherwise it is left unlinked and labelled:
   they were all marked external before
 - `bench/oracle/` scores the result against compiler-built SCIP indexes of
   pinned repositories; see `bench/oracle/README.md`
+- TypeScript and JavaScript: method bodies are now walked (they were
+  skipped); names resolve through imports, re-exports, default exports and
+  namespaces; members through classes, interfaces and what they extend;
+  receiver types from annotations, `new`, fields, destructuring, `for…of`,
+  `await`, `instanceof` and callback signatures
+- Java, Ruby and PHP keep the receiver of a method call instead of dropping
+  it; C#, Ruby and PHP now walk method bodies; Go resolves calls on a
+  method's own receiver variable
+- `ariadne blast-radius` and the `blast_radius` MCP tool report the
+  `resolution`, `evidence` and line behind each direct dependent, and list
+  unlinked calls that could reach the symbol under `possible_dependents`
+- `docs/RESOLUTION.md` documents the labels and what each language resolves
 - Schema: new columns on `calls` and `symbols`, new `file_facts` table.
   Existing databases gain the columns on open; re-run `ariadne index`
 

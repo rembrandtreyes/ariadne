@@ -223,3 +223,126 @@ fn index_then_list_tools_over_stdio() {
         );
     }
 }
+
+/// Write a throwaway repository to a temp dir.
+fn repo(files: &[(&str, &str)]) -> TempDir {
+    let dir = tempfile::tempdir().expect("temp dir");
+    for (path, content) in files {
+        let full = dir.path().join(path);
+        fs::create_dir_all(full.parent().expect("parent")).expect("create dir");
+        fs::write(full, content).expect("write file");
+    }
+    dir
+}
+
+const STORE_REPO: &[(&str, &str)] = &[(
+    "src/lib.rs",
+    "pub struct Store;\n\
+     impl Store {\n\
+     \x20   pub fn get(&self) -> u32 { 1 }\n\
+     }\n\
+     pub fn direct(store: &Store) -> u32 { store.get() }\n\
+     pub fn outer(store: &Store) -> u32 { direct(store) }\n\
+     pub fn opaque(input: u32) -> u32 {\n\
+     \x20   let unknown = undeclared(input);\n\
+     \x20   unknown.get()\n\
+     }\n",
+)];
+
+#[test]
+fn blast_radius_cli_reports_evidence_and_possible_callers() {
+    let repo = repo(STORE_REPO);
+    index(repo.path());
+
+    let out = run(repo.path(), &["blast-radius", "get", "--json"]);
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let report: Value = serde_json::from_slice(&out.stdout).expect("blast-radius --json is JSON");
+
+    // A linked caller says why it was linked.
+    let direct = report["direct_dependents"]
+        .as_array()
+        .expect("direct_dependents");
+    assert_eq!(direct.len(), 1, "{report:#}");
+    assert_eq!(direct[0]["name"], "direct");
+    assert_eq!(direct[0]["resolution"], "receiver_type");
+    assert_eq!(direct[0]["certainty"], "will");
+    let evidence = direct[0]["evidence"].as_str().expect("evidence string");
+    assert!(
+        evidence.contains("Store"),
+        "evidence should name the receiver type: {evidence}"
+    );
+
+    // A caller of a caller may break.
+    let transitive = report["transitive_dependents"]
+        .as_array()
+        .expect("transitive");
+    assert_eq!(transitive[0]["name"], "outer");
+    assert_eq!(transitive[0]["certainty"], "may");
+
+    // A call that could reach the symbol but was not linked is listed apart,
+    // not silently dropped and not counted as a dependent.
+    let possible = report["possible_dependents"]
+        .as_array()
+        .expect("possible_dependents");
+    assert_eq!(possible.len(), 1, "{report:#}");
+    assert_eq!(possible[0]["name"], "opaque");
+    assert_eq!(possible[0]["resolution"], "unknown");
+    assert_eq!(possible[0]["line"], 9);
+}
+
+#[test]
+fn blast_radius_over_mcp_reports_evidence_and_possible_callers() {
+    let repo = repo(STORE_REPO);
+    index(repo.path());
+
+    let mut server = McpServer::start(repo.path());
+    server.initialize();
+    let reply = server.request(
+        "tools/call",
+        json!({"name": "blast_radius", "arguments": {"symbol": "get"}}),
+    );
+    let text = reply["content"][0]["text"].as_str().expect("text content");
+    let report: Value = serde_json::from_str(text).expect("tool output is JSON");
+    assert_eq!(
+        report["direct_dependents"][0]["resolution"],
+        "receiver_type"
+    );
+    assert!(report["direct_dependents"][0]["evidence"].is_string());
+    assert_eq!(report["possible_dependents"][0]["name"], "opaque");
+}
+
+#[cfg(unix)]
+#[test]
+fn baseline_script_reports_edge_counts_for_the_built_binary() {
+    // `bench/baseline.sh` builds the binary and calls this script; run the
+    // script directly against the binary under test.
+    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+    let out = Command::new("python3")
+        .arg(root.join("bench/baseline.py"))
+        .args(["--binary", bin()])
+        .arg("--target")
+        .arg(fixtures_dir().join("rust_repo"))
+        .args(["--runs", "1", "--calls", "2", "--repo-root"])
+        .arg(&root)
+        .output()
+        .expect("python3 is needed for bench/baseline.py");
+    assert!(
+        out.status.success(),
+        "bench/baseline.py failed: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let report: Value = serde_json::from_slice(&out.stdout).expect("baseline output is JSON");
+    assert!(report["call_sites"].as_u64().is_some_and(|n| n > 0));
+    assert_eq!(
+        report["tie_break_links"], 0,
+        "no linked call may be chosen from several candidates"
+    );
+    assert!(report["mcp"]["tools"].as_u64().is_some_and(|n| n > 0));
+    assert!(report["mcp"]["definition_bytes"]
+        .as_u64()
+        .is_some_and(|n| n > 0));
+}

@@ -25,12 +25,15 @@ pub fn cmd_blast_radius(
         crate::graph::blast_radius::analyze_blast_radius(&graph, sym.id as u64, Some(depth), false)
     };
 
+    let mut result = result;
+    crate::graph::blast_radius::annotate_with_evidence(&db, sym.id, &mut result)?;
+
     if json {
         println!("{}", serde_json::to_string_pretty(&result)?);
         return Ok(());
     }
 
-    if result.total_affected == 0 {
+    if result.total_affected == 0 && result.possible_dependents.is_empty() {
         println!("No dependents found for \"{}\"", symbol);
         return Ok(());
     }
@@ -42,35 +45,64 @@ pub fn cmd_blast_radius(
         style(result.total_affected).yellow()
     );
 
-    if !result.direct_dependents.is_empty() {
-        println!(
-            "  {} WILL BREAK ({}):",
-            style("■").red(),
-            result.direct_dependents.len()
-        );
-        for dep in &result.direct_dependents {
+    // A direct caller linked on a unique name alone is only a "may".
+    let (will, direct_may): (Vec<_>, Vec<_>) = result
+        .direct_dependents
+        .iter()
+        .partition(|dep| dep.certainty != "may");
+    if !will.is_empty() {
+        println!("  {} WILL BREAK ({}):", style("■").red(), will.len());
+        for dep in &will {
             println!(
                 "    {} {} ({})",
                 style(&dep.name).bold(),
                 style(&dep.file_path).dim(),
                 style(&dep.kind).dim()
             );
+            if let Some(evidence) = &dep.evidence {
+                println!("      {}", style(evidence).dim());
+            }
         }
     }
 
-    if !result.transitive_dependents.is_empty() {
+    if !result.transitive_dependents.is_empty() || !direct_may.is_empty() {
         println!(
             "\n  {} MAY BREAK ({}):",
             style("■").yellow(),
-            result.transitive_dependents.len()
+            result.transitive_dependents.len() + direct_may.len()
         );
-        for dep in &result.transitive_dependents {
+        for dep in direct_may
+            .iter()
+            .copied()
+            .chain(&result.transitive_dependents)
+        {
             println!(
                 "    {} {} (depth {})",
                 style(&dep.name).bold(),
                 style(&dep.file_path).dim(),
                 dep.depth
             );
+            if let Some(evidence) = &dep.evidence {
+                println!("      {}", style(evidence).dim());
+            }
+        }
+    }
+
+    if !result.possible_dependents.is_empty() {
+        println!(
+            "\n  {} COULD NOT RULE OUT ({}) — calls the index left unlinked:",
+            style("■").dim(),
+            result.possible_dependents.len()
+        );
+        for dep in &result.possible_dependents {
+            println!(
+                "    {} {}:{} ({})",
+                style(&dep.name).bold(),
+                style(&dep.file_path).dim(),
+                dep.line,
+                dep.resolution
+            );
+            println!("      {}", style(&dep.evidence).dim());
         }
     }
 

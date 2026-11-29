@@ -1,0 +1,66 @@
+# How call edges are decided
+
+Every call site Ariadne finds is a row in the `calls` table. The resolver
+links a row to a definition only when evidence singles one out. It never
+picks one of several same-named definitions by proximity or file order.
+
+## Labels
+
+`calls.resolution` says how the row was decided. `calls.evidence` is one line
+of plain text saying why.
+
+Linked (`callee_symbol_id` is set):
+
+| Label | Evidence |
+|---|---|
+| `same_file` | The name resolves to a definition in the same file by the language's scope rules |
+| `import_guided` | The name reaches the definition through an import |
+| `scope` | The language's scope rules reach another file without an import (a Go package) |
+| `qualified` | A path or namespace names the definition: `Type::f`, `module.f` |
+| `receiver_type` | The receiver's type provides the method |
+| `name_unique` | The repository has one definition with this name and the language gives no scope evidence (Ruby, PHP, `new` in Java and C#) |
+
+Not linked (`callee_symbol_id` is NULL):
+
+| Label | Meaning |
+|---|---|
+| `ambiguous` | Several definitions remain possible; their ids are in `calls.candidates` |
+| `unknown` | The receiver's type or the name could not be determined; same-named methods, if any, are in `calls.candidates` |
+| `external` | The callee is defined outside the repository |
+| `builtin` | A language or runtime built-in |
+| `local` | A call through a variable, parameter or property holding a value |
+| `macro` | A macro invocation |
+| `constructor` | A tuple-struct or enum-variant constructor |
+
+`calls.candidate_count` is 1 for every linked row.
+
+## What the parsers record
+
+`calls.form` is `free`, `path`, `method`, `macro` or `new`. `qualifier` and
+`receiver` hold what was written before the name. `receiver_type` is a
+description of the receiver's type built from syntax alone: declared types,
+constructor calls, fields, patterns, loops. The resolver evaluates it against
+the whole index.
+
+## What each language resolves
+
+| Language | Names | Receivers |
+|---|---|---|
+| Rust | Crates, modules, `use` trees, globs, re-exports, function-local `use` | Parameters, `let`, patterns, fields, return types, trait bounds, associated types, deref through smart pointers, calls inside macro arguments |
+| TypeScript, JavaScript | Module scope, imports, re-exports, default exports, namespaces, `require` | Annotations, `new`, class fields, parameter properties, destructuring, `for…of`, `await`, `instanceof`, callback parameters, interfaces and class hierarchies |
+| Python | Interpreter import order, relative imports, `__init__` re-exports, function-local imports | Annotations, assignments, `self` attributes, base classes, `super()`, returned expressions |
+| Go | File and package scope, imports | The method's own receiver variable |
+| Java, C# | The enclosing class, imports | `this` |
+| Ruby, PHP | The enclosing class, a repository-wide unique name | `self`, `$this` |
+
+## Where it shows up
+
+`ariadne blast-radius` and the `blast_radius` MCP tool report, for each
+direct dependent, the `resolution`, `evidence` and line of its call. Calls
+left `ambiguous` or `unknown` that list the target among their candidates
+appear under `possible_dependents`, apart from the dependents.
+
+## Checking it
+
+`bench/oracle/run.sh --gate` compares the linked edges with compiler-built
+indexes of pinned repositories. See `bench/oracle/README.md`.

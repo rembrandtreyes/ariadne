@@ -39,7 +39,7 @@ Three open-source code-graph servers lead this field. The table records what eac
 |---|---|---|---|---|
 | Licence | MIT or Apache-2.0 | MIT | MIT | PolyForm Noncommercial |
 | Languages | 9 | 164 languages and file formats | 20+ | 18 |
-| Call resolution uses types | Rust and Python; other languages by scope and import | Yes | Not stated | Yes |
+| Call resolution uses types | Rust, TypeScript, JavaScript, Python; other languages by scope and import | Yes | Not stated | Yes |
 | Installer writes agent config | No | Yes | Yes | Yes |
 | File watcher | Yes | Yes | Yes | Yes |
 | Community detection | Yes | Yes | Not stated | Not stated |
@@ -56,7 +56,7 @@ Three open-source code-graph servers lead this field. The table records what eac
 
 [Serena](https://github.com/oraios/serena) takes a different route: it drives language servers instead of storing a graph, and adds symbol-level editing.
 
-**Known limits.** Call edges are linked only on evidence: scope, import, qualifier or receiver type. Rust and Python resolve receivers from types; the other languages link what scope and imports decide and leave the rest unlinked with a label saying why, so their graphs miss method calls on values whose type is not written at the call. Setup takes manual steps: build the binary, run `ariadne index`, and add the server to your agent's MCP config.
+**Known limits.** Call edges are linked only on evidence: scope, import, qualifier or receiver type. Rust, TypeScript, JavaScript and Python resolve receivers from types; Go, Java, C#, Ruby and PHP link what scope and imports decide. A call the evidence does not settle is left unlinked with a label saying why, so graphs miss method calls on values whose type cannot be read from the source. [Accuracy](#accuracy) has the measured figures. Setup takes manual steps: build the binary, run `ariadne index`, and add the server to your agent's MCP config.
 
 ## Install
 
@@ -426,19 +426,37 @@ Queries are fast after indexing because:
 - An in-memory petgraph handles graph traversal at O(V+E)
 - FTS5 full-text index on symbol names enables fuzzy search without scanning files
 
+## Accuracy
+
+Call edges are checked against compiler-built indexes of three pinned open-source repositories: rust-analyzer for ripgrep, scip-typescript for hono, scip-python for flask. The figures below are from 2026-11-29; the command prints them and exits non-zero if any target is missed.
+
+```bash
+bench/oracle/run.sh --gate
+```
+
+| Repository | Language | Precision | Recall | Links chosen by tie-break |
+|---|---|---|---|---|
+| ripgrep 16.0.0 | Rust | 99.9% | 97.9% | 0 |
+| hono 4.13.23 | TypeScript | 99.7% | 85.7% | 0 |
+| flask 3.1.3 | Python | 99.2% | 97.6% | 0 |
+
+Precision is the share of Ariadne's call edges the compiler agrees with. Recall is the share of the compiler's call edges between repository functions that Ariadne links. The targets are 98% and 80%. [`bench/oracle/README.md`](bench/oracle/README.md) defines the terms and lists the choices behind them. Go, Java, C#, Ruby and PHP are not measured this way yet.
+
+Every row of the `calls` table says how it was decided: [`docs/RESOLUTION.md`](docs/RESOLUTION.md).
+
 ## Supported Languages
 
-| Language | Parser | Symbol Extraction | Call Resolution | Import Resolution |
+| Language | Parser | Symbols | Call resolution | Checked against a compiler |
 |---|---|---|---|---|
-| Python | tree-sitter | Yes | Yes | Yes |
-| JavaScript | tree-sitter | Yes | Yes | Yes |
-| TypeScript | tree-sitter | Yes | Yes | Yes |
-| Go | tree-sitter | Yes | Yes | Yes |
-| Java | tree-sitter | Yes | Yes | Yes |
-| Rust | tree-sitter | Yes | Yes | Yes |
-| C# | tree-sitter | Yes | Yes | Yes |
-| Ruby | tree-sitter | Yes | Yes | Yes |
-| PHP | tree-sitter | Yes | Yes | Yes |
+| Rust | tree-sitter | Yes | Scope, imports, receiver types | Yes |
+| TypeScript | tree-sitter | Yes | Scope, imports, receiver types | Yes |
+| JavaScript | tree-sitter | Yes | Scope, imports, receiver types | No |
+| Python | tree-sitter | Yes | Scope, imports, receiver types | Yes |
+| Go | tree-sitter | Yes | Scope, package, imports | No |
+| Java | tree-sitter | Yes | Scope, imports | No |
+| C# | tree-sitter | Yes | Scope, imports | No |
+| Ruby | tree-sitter | Yes | Scope, imports | No |
+| PHP | tree-sitter | Yes | Scope, imports | No |
 
 How calls are resolved differs by language; see Known limits above.
 
