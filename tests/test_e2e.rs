@@ -89,10 +89,14 @@ impl McpServer {
     }
 
     fn start_with(dir: &Path, args: &[&str]) -> Self {
-        let mut child = Command::new(bin())
-            .arg("serve")
-            .args(args)
-            .current_dir(dir)
+        let mut command = Command::new(bin());
+        command.arg("serve").args(args).current_dir(dir);
+        Self::spawn(command)
+    }
+
+    /// Start a server from a command a configuration file names.
+    fn spawn(mut command: Command) -> Self {
+        let mut child = command
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
@@ -471,6 +475,227 @@ fn serve_catches_up_with_a_tree_that_changed_since_the_index() {
     let direct = impact("direct");
     assert_eq!(names(&direct), ["extra", "outer"], "{direct}");
     assert!(direct.get("stale").is_none(), "{direct}");
+}
+
+/// Ask `impact` until the server has an index to answer from. While the
+/// first index is being built it says so instead of answering from nothing.
+fn impact_when_ready(server: &mut McpServer, symbol: &str) -> Value {
+    let deadline = std::time::Instant::now() + REPLY_TIMEOUT;
+    loop {
+        let reply = server.request(
+            "tools/call",
+            json!({"name": "impact", "arguments": {"symbol": symbol}}),
+        );
+        assert_ne!(reply["isError"], true, "`impact` failed: {reply}");
+        let answer: Value =
+            serde_json::from_str(reply["content"][0]["text"].as_str().expect("text"))
+                .expect("tool output is JSON");
+        if answer.get("indexing").is_none() && answer.get("stale").is_none() {
+            return answer;
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "the index was never ready: {answer}"
+        );
+        thread::sleep(Duration::from_millis(100));
+    }
+}
+
+fn caller_names(answer: &Value) -> Vec<String> {
+    answer["callers"]
+        .as_array()
+        .unwrap_or_else(|| panic!("no callers in {answer}"))
+        .iter()
+        .map(|c| c["name"].as_str().unwrap().to_string())
+        .collect()
+}
+
+/// One command from a repository that was never indexed to an answer:
+/// `serve` builds the index itself.
+#[test]
+fn serve_builds_the_index_when_there_is_none() {
+    let repo = repo(STORE_REPO);
+    assert!(!repo.path().join(".ariadne.db").exists());
+
+    let mut server = McpServer::start(repo.path());
+    server.initialize();
+    let answer = impact_when_ready(&mut server, "get");
+    assert_eq!(caller_names(&answer), ["direct"], "{answer}");
+    assert!(
+        repo.path().join(".ariadne.db").exists(),
+        "serve should have written the index"
+    );
+}
+
+/// `serve` watches the repository: an edit made while it runs shows up in
+/// a later answer without anyone running `ariadne index`.
+#[test]
+fn serve_follows_an_edit_made_while_it_runs() {
+    let repo = repo(STORE_REPO);
+    let mut server = McpServer::start(repo.path());
+    server.initialize();
+    assert_eq!(
+        caller_names(&impact_when_ready(&mut server, "get")),
+        ["direct"]
+    );
+
+    let lib = repo.path().join("src/lib.rs");
+    let mut source = fs::read_to_string(&lib).expect("read lib.rs");
+    source.push_str("pub fn late(store: &Store) -> u32 { store.get() }\n");
+    fs::write(&lib, source).expect("write lib.rs");
+
+    let deadline = std::time::Instant::now() + REPLY_TIMEOUT;
+    loop {
+        let names = caller_names(&impact_when_ready(&mut server, "get"));
+        if names == ["direct", "late"] {
+            break;
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "the edit never reached the index: {names:?}"
+        );
+        thread::sleep(Duration::from_millis(200));
+    }
+}
+
+/// `--no-watch` leaves the index to the catch-up at start and to answers
+/// that meet a stale file; the server still starts and answers.
+#[test]
+fn serve_without_watching_still_answers() {
+    let repo = repo(STORE_REPO);
+    let mut server = McpServer::start_with(repo.path(), &["--no-watch"]);
+    server.initialize();
+    assert_eq!(
+        caller_names(&impact_when_ready(&mut server, "get")),
+        ["direct"]
+    );
+}
+
+/// Run `ariadne` with a home directory of the test's own, so an installer
+/// never reads or writes the real one.
+fn run_at_home(dir: &Path, home: &Path, args: &[&str]) -> Output {
+    Command::new(bin())
+        .args(args)
+        .current_dir(dir)
+        .env("HOME", home)
+        .env("USERPROFILE", home)
+        .output()
+        .expect("failed to run ariadne")
+}
+
+fn stdout_of(out: &Output) -> String {
+    assert!(
+        out.status.success(),
+        "command failed: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    String::from_utf8_lossy(&out.stdout).to_string()
+}
+
+/// `ariadne install --dry-run` says what it would write and writes nothing.
+#[test]
+fn install_dry_run_lists_the_files_and_writes_none() {
+    let repo = repo(STORE_REPO);
+    let home = tempfile::tempdir().expect("home");
+    let out = run_at_home(
+        repo.path(),
+        home.path(),
+        &[
+            "install",
+            "--dry-run",
+            "--agent",
+            "claude",
+            "--agent",
+            "cursor",
+            "--agent",
+            "codex",
+        ],
+    );
+    let text = stdout_of(&out);
+    assert!(text.contains("nothing is written"), "{text}");
+    for file in [
+        ".mcp.json",
+        "CLAUDE.md",
+        "AGENTS.md",
+        "config.toml",
+        ".ariadne.db",
+    ] {
+        assert!(
+            text.contains(file),
+            "`{file}` missing from the plan:\n{text}"
+        );
+    }
+    let left: Vec<_> = fs::read_dir(repo.path())
+        .unwrap()
+        .map(|e| e.unwrap().file_name().to_string_lossy().to_string())
+        .collect();
+    assert_eq!(left, ["src"], "a dry run must leave the project as it was");
+    assert_eq!(fs::read_dir(home.path()).unwrap().count(), 0);
+}
+
+/// The whole path a new user takes: one command in a repository that was
+/// never indexed, then an agent that starts the server the way the
+/// configuration file says and asks a structural question. No index step,
+/// no file edited by hand.
+#[test]
+fn one_command_from_nothing_to_an_answer() {
+    let repo = repo(STORE_REPO);
+    let home = tempfile::tempdir().expect("home");
+
+    let installed = stdout_of(&run_at_home(
+        repo.path(),
+        home.path(),
+        &["install", "--agent", "claude"],
+    ));
+    assert!(installed.contains(".mcp.json"), "{installed}");
+
+    // What Claude Code does with a project's `.mcp.json`.
+    let config: Value = serde_json::from_str(
+        &fs::read_to_string(repo.path().join(".mcp.json")).expect(".mcp.json written"),
+    )
+    .expect("valid JSON");
+    let entry = &config["mcpServers"]["ariadne"];
+    let mut command = Command::new(entry["command"].as_str().expect("command"));
+    for arg in entry["args"].as_array().expect("args") {
+        command.arg(arg.as_str().expect("string argument"));
+    }
+    // The client names the project; it need not start the server there.
+    command
+        .current_dir(home.path())
+        .env("CLAUDE_PROJECT_DIR", repo.path());
+    let mut server = McpServer::spawn(command);
+    server.initialize();
+    let answer = impact_when_ready(&mut server, "get");
+    assert_eq!(caller_names(&answer), ["direct"], "{answer}");
+
+    let instructions = fs::read_to_string(repo.path().join("CLAUDE.md")).expect("CLAUDE.md");
+    assert!(instructions.contains("`impact`"), "{instructions}");
+}
+
+/// Without the index step the server builds the index itself, and
+/// `uninstall` takes away what `install` wrote.
+#[test]
+fn install_without_index_then_uninstall() {
+    let repo = repo(STORE_REPO);
+    let home = tempfile::tempdir().expect("home");
+    stdout_of(&run_at_home(
+        repo.path(),
+        home.path(),
+        &["install", "--agent", "claude", "--no-index"],
+    ));
+    assert!(!repo.path().join(".ariadne.db").exists());
+
+    let mut server = McpServer::start(repo.path());
+    server.initialize();
+    assert_eq!(
+        caller_names(&impact_when_ready(&mut server, "get")),
+        ["direct"]
+    );
+    drop(server);
+
+    stdout_of(&run_at_home(repo.path(), home.path(), &["uninstall"]));
+    assert!(!repo.path().join(".mcp.json").exists());
+    assert!(!repo.path().join("CLAUDE.md").exists());
 }
 
 #[cfg(unix)]

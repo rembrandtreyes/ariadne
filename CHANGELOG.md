@@ -154,6 +154,27 @@ committed command reproduces:
 
 ### Added
 
+**`ariadne install`: one command from a repository to an agent that can
+ask** — it writes the MCP server entry each coding agent reads, adds a
+marked section to the project's instruction file saying when to use the
+tools, and builds the index.
+
+- Claude Code: `.mcp.json` and `CLAUDE.md` in the project. Cursor:
+  `.cursor/mcp.json` and `AGENTS.md`. Codex CLI: `~/.codex/config.toml` and
+  `AGENTS.md`. Agents found on the machine are set up; `--agent` names
+  others. With none found, the Claude Code project files are written
+- `--dry-run` prints every file as it would be and writes nothing
+- `ariadne uninstall` removes the entries and the marked sections and
+  leaves everything else in those files as it was
+- A configuration file that is not valid JSON is refused, not overwritten
+
+**`ariadne serve` needs nothing run first** — with no `.ariadne.db` it
+builds the index in the background and says `"indexing": true` until it is
+there, instead of exiting with "Run `ariadne index` first". It then follows
+file changes by itself; `--no-watch` turns that off. `--path` names the
+repository; without it the server uses the directory the client names in
+`CLAUDE_PROJECT_DIR`, else the current one.
+
 **Agent benchmark results** — `bench/agent/` now holds five runs of a
 headless coding agent on 30 structural tasks over six pinned repositories.
 With Ariadne's four tools the agent's answers are as accurate as with text

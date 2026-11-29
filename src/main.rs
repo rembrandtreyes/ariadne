@@ -83,6 +83,44 @@ enum Commands {
         json: bool,
     },
 
+    /// Register Ariadne with the coding agents on this machine
+    ///
+    /// Writes the MCP server entry each agent reads and a marked section in
+    /// the project's instruction files, then builds the index. Agents found
+    /// on this machine are set up; name others with `--agent`.
+    Install {
+        /// Agent to set up; may be given more than once
+        #[arg(long, value_enum)]
+        agent: Vec<commands::install::Agent>,
+
+        /// Print what would be written and write nothing
+        #[arg(long)]
+        dry_run: bool,
+
+        /// Do not build the index; `ariadne serve` builds it when first asked
+        #[arg(long)]
+        no_index: bool,
+
+        /// Repository to set up
+        #[arg(long)]
+        path: Option<PathBuf>,
+    },
+
+    /// Remove what `ariadne install` wrote
+    Uninstall {
+        /// Agent to remove the setup of; all of them when not given
+        #[arg(long, value_enum)]
+        agent: Vec<commands::install::Agent>,
+
+        /// Print what would be removed and remove nothing
+        #[arg(long)]
+        dry_run: bool,
+
+        /// Repository that was set up
+        #[arg(long)]
+        path: Option<PathBuf>,
+    },
+
     /// Start the MCP server for AI agent integration
     Serve {
         /// Not supported: HTTP/SSE transport is deliberately disabled (it
@@ -96,6 +134,16 @@ enum Commands {
         /// `legacy` (the 32 single-purpose tools of earlier releases).
         #[arg(long, default_value = "default")]
         tools: ariadne::mcp::ToolProfile,
+
+        /// Do not follow file changes while serving. The index is still
+        /// built when missing and caught up with the working tree at start.
+        #[arg(long)]
+        no_watch: bool,
+
+        /// Repository to serve. Defaults to the directory the client names
+        /// in `CLAUDE_PROJECT_DIR`, else the current directory.
+        #[arg(long)]
+        path: Option<PathBuf>,
     },
 
     /// Detect module communities in the dependency graph
@@ -216,14 +264,24 @@ async fn main() -> anyhow::Result<()> {
         } => commands::graph::cmd_call_chain(&symbol, cross_service, json),
         Commands::DeadCode { json } => commands::analysis::cmd_dead_code(json),
         Commands::Stats { json } => commands::analysis::cmd_stats(json),
-        Commands::Serve { http, tools } => {
+        Commands::Serve {
+            http,
+            tools,
+            no_watch,
+            path,
+        } => {
             if http.is_some() {
                 eprintln!(
                     "Warning: --http is not supported (no authentication layer). \
                      Using stdio transport only."
                 );
             }
-            ariadne::mcp::serve_stdio(tools).await
+            ariadne::mcp::serve_stdio(ariadne::mcp::ServeOptions {
+                profile: tools,
+                watch: !no_watch,
+                root: path,
+            })
+            .await
         }
         Commands::Communities { json } => commands::analysis::cmd_communities(json),
         Commands::Boundaries { json } => commands::analysis::cmd_boundaries(json),
@@ -234,6 +292,17 @@ async fn main() -> anyhow::Result<()> {
         Commands::Topology { json } => commands::serve::cmd_topology(json),
         Commands::Why { symbol, json } => commands::graph::cmd_why(&symbol, json),
         Commands::Dash { port } => commands::serve::cmd_dash(port).await,
+        Commands::Install {
+            agent,
+            dry_run,
+            no_index,
+            path,
+        } => commands::install::cmd_install(path.as_deref(), &agent, dry_run, no_index),
+        Commands::Uninstall {
+            agent,
+            dry_run,
+            path,
+        } => commands::install::cmd_uninstall(path.as_deref(), &agent, dry_run),
         Commands::ExportScip { output } => commands::serve::cmd_export_scip(&output),
         Commands::Plugin { action } => commands::plugin::cmd_plugin(action),
         #[cfg(feature = "lsp")]
@@ -245,13 +314,8 @@ async fn main() -> anyhow::Result<()> {
         #[cfg(feature = "watch")]
         Commands::Watch { serve, debounce } => {
             if serve {
-                let root = std::env::current_dir()?;
-                let db_path = root.join(commands::DB_FILENAME);
-                if !db_path.exists() {
-                    anyhow::bail!("No index found. Run `ariadne index` first.");
-                }
-                let config = ariadne::config::repo::load(&root)?;
-                ariadne::watch::watch_and_serve(root, db_path, debounce, config).await
+                // `serve` watches by itself now; this spelling is kept.
+                ariadne::mcp::serve_stdio(ariadne::mcp::ServeOptions::default()).await
             } else {
                 commands::watch::cmd_watch(debounce)
             }

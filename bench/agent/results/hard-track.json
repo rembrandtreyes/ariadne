@@ -549,7 +549,7 @@
    "bytes": 33144156
   }
  },
- "indexer": "rust-analyzer 1.97.0 of the stable toolchain, invoked by its path for every repository",
+ "indexer": "the stable toolchain's rust-analyzer, invoked by its path for every repository. rustup updated that toolchain from 1.97.0 to 1.100.1 at 16:01 UTC, while the first indexes were building: impeccable's was started under 1.97.0, tauri's and uv's were built by 1.100.1",
  "chosen": {
   "impeccable": {
    "candidates": {

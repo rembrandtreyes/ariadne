@@ -23,6 +23,11 @@ const MTIME_TOLERANCE: f64 = 0.001;
 const LISTED: usize = 20;
 /// How long a tool call waits for the scan a server starts with.
 const SCAN_WAIT: Duration = Duration::from_secs(10);
+/// How long a tool call waits for a first index before saying it is being
+/// built.
+const BUILD_WAIT: Duration = Duration::from_secs(20);
+/// Quiet time after the last file event before a batch is re-indexed.
+const WATCH_DEBOUNCE_MS: u64 = 300;
 
 fn modified_at(path: &Path) -> Option<f64> {
     let modified = std::fs::metadata(path).ok()?.modified().ok()?;
@@ -190,6 +195,8 @@ pub fn reconcile(db: &Database, root: &Path, config: &RepoConfig) -> anyhow::Res
 
 #[derive(Default)]
 struct State {
+    /// The repository has no index yet and the first one is being built.
+    building: bool,
     /// The scan a server starts with has not finished.
     scanning: bool,
     /// Files found changed and not yet re-indexed.
@@ -227,6 +234,33 @@ impl Freshness {
         state.scanning = false;
         state.pending = pending;
         self.scanned.notify_all();
+    }
+
+    /// The repository has no index: one is being built, and until it is
+    /// there tool calls say so instead of answering from nothing.
+    pub fn begin_build(&self) {
+        let mut state = self.state();
+        state.building = true;
+        state.upkeep = true;
+    }
+
+    /// The first index is in place, or could not be built.
+    pub fn build_done(&self) {
+        self.state().building = false;
+        self.scanned.notify_all();
+    }
+
+    /// Wait, within a limit, for a first index that is being built. True
+    /// when it is still not there.
+    pub(crate) fn still_building(&self) -> bool {
+        let state = self.state();
+        match self
+            .scanned
+            .wait_timeout_while(state, BUILD_WAIT, |state| state.building)
+        {
+            Ok((state, _)) => state.building,
+            Err(_) => false,
+        }
     }
 
     /// Wait, within a limit, for the scan a server starts with.
@@ -283,10 +317,27 @@ impl Freshness {
     }
 }
 
-/// Reconcile on a thread of its own, with its own connection: once now, and
-/// again whenever an answer meets a file that changed since.
-pub fn spawn_reconciler(freshness: Arc<Freshness>, db_path: PathBuf, root: PathBuf) {
-    freshness.begin_scan();
+/// How a server keeps its index current.
+#[derive(Debug, Clone, Copy)]
+pub struct Upkeep {
+    /// The repository had no index when the server started: build one.
+    pub first_index: bool,
+    /// Follow file changes while the server runs.
+    pub watch: bool,
+}
+
+/// Keep the index current on a thread of its own, with its own connection.
+///
+/// First the index is built, when there is none, or caught up with a
+/// working tree that changed since it was. Then file changes are followed,
+/// when asked for and the platform allows it; otherwise the index is caught
+/// up again whenever an answer meets a file that changed since.
+pub fn spawn_upkeep(freshness: Arc<Freshness>, db_path: PathBuf, root: PathBuf, upkeep: Upkeep) {
+    if upkeep.first_index {
+        freshness.begin_build();
+    } else {
+        freshness.begin_scan();
+    }
     let (wake, woken) = mpsc::channel();
     *freshness.wake.lock().unwrap_or_else(|e| e.into_inner()) = Some(wake);
     std::thread::spawn(move || {
@@ -295,18 +346,62 @@ pub fn spawn_reconciler(freshness: Arc<Freshness>, db_path: PathBuf, root: PathB
         let (db, config) = match opened {
             Ok(opened) => opened,
             Err(e) => {
-                tracing::error!(error = %e, "Reconciler could not start");
+                tracing::error!(error = %e, "Index upkeep could not start");
+                freshness.build_done();
                 freshness.scan_done(Vec::new());
                 return;
             }
         };
+        let catch_up = |db: &Database| {
+            if upkeep.first_index {
+                match crate::commands::index::build_index(db, &root) {
+                    Ok(symbols) => tracing::info!(symbols, "Index built"),
+                    Err(e) => tracing::error!(error = %e, "Could not build the index"),
+                }
+                if let Err(e) = incremental::bump_generation(db) {
+                    tracing::error!(error = %e, "Could not mark the new index");
+                }
+                freshness.build_done();
+            } else {
+                freshness.reconcile_once(db, &root, &config);
+            }
+        };
+
+        #[cfg(feature = "watch")]
+        let catch_up = {
+            let mut catch_up = Some(catch_up);
+            if upkeep.watch {
+                // The watcher starts first: a save during the catch-up is
+                // not lost.
+                match crate::watch::FileWatcher::new(&root) {
+                    Ok(watcher) => {
+                        if let Some(run) = catch_up.take() {
+                            run(&db);
+                        }
+                        crate::watch::follow(&db, &watcher, &root, WATCH_DEBOUNCE_MS, &config);
+                        return;
+                    }
+                    Err(e) => tracing::warn!(
+                        error = %e,
+                        "Cannot watch this repository; the index is caught up on demand instead"
+                    ),
+                }
+            }
+            catch_up
+        };
+        #[cfg(not(feature = "watch"))]
+        let catch_up = Some(catch_up);
+
+        if let Some(run) = catch_up {
+            run(&db);
+        }
         loop {
-            freshness.reconcile_once(&db, &root, &config);
             if woken.recv().is_err() {
                 return;
             }
             // Several answers may have asked while the last round ran.
             while woken.try_recv().is_ok() {}
+            freshness.reconcile_once(&db, &root, &config);
         }
     });
 }

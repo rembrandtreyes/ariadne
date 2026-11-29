@@ -16,6 +16,27 @@ fn new_spinner(msg: &str) -> ProgressBar {
     pb
 }
 
+/// Build the index of `root` into `db` without reporting progress: every
+/// service of a workspace, or the repository itself. Returns the number of
+/// symbols found.
+pub fn build_index(db: &crate::db::Database, root: &Path) -> anyhow::Result<usize> {
+    let workspace = crate::config::workspace::load(root)?;
+    if workspace.services.is_empty() {
+        let config = crate::config::repo::load(root)?;
+        return Ok(crate::pipeline::run_full_pipeline(db, root, &config)?.symbols_found);
+    }
+    let mut symbols = 0;
+    for service in &workspace.services {
+        let service_root = root.join(&service.path);
+        if !service_root.exists() {
+            continue;
+        }
+        let config = crate::config::repo::load(&service_root)?;
+        symbols += crate::pipeline::run_full_pipeline(db, &service_root, &config)?.symbols_found;
+    }
+    Ok(symbols)
+}
+
 pub fn cmd_index(path: &Path, full: bool) -> anyhow::Result<()> {
     let root = std::fs::canonicalize(path)?;
 

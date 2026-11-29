@@ -56,6 +56,20 @@ impl AriadneServer {
 
     /// Run one tool of this server's profile.
     pub fn call(&self, request: &CallToolRequestParams) -> CallToolResult {
+        // A repository met for the first time has no index yet: say so
+        // instead of answering "not found" from an empty one.
+        if self.service.freshness().still_building() {
+            let reply = serde_json::json!({
+                "indexing": true,
+                "note": "The index of this repository is being built for the first time. \
+                         Ask again in a few seconds; until then use text search.",
+            });
+            let mut result = CallToolResult::success(vec![ContentBlock::text(reply.to_string())]);
+            if self.profile == ToolProfile::Default {
+                result.structured_content = Some(reply);
+            }
+            return result;
+        }
         match self.profile {
             ToolProfile::Default => surface::call(&self.service, request),
             ToolProfile::Legacy => self.service.dispatch_legacy(&request.name, request),

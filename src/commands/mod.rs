@@ -1,6 +1,7 @@
 pub mod analysis;
 pub mod graph;
 pub mod index;
+pub mod install;
 pub mod plugin;
 pub mod search;
 pub mod serve;

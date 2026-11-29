@@ -302,7 +302,10 @@ holds it.**
   Cargo workspace at its root, so the index is empty). The indexer is the
   stable toolchain's rust-analyzer, called by its path for every
   repository; through rustup's proxy a repository that pins its own
-  toolchain is handed that toolchain's, which need not have one.
+  toolchain is handed that toolchain's, which need not have one. rustup
+  updated that toolchain from 1.97.0 to 1.100.1 while the first indexes
+  were building: impeccable's was started under 1.97.0, tauri's and uv's
+  were built by 1.100.1.
 - **Fourteen tasks:** five in impeccable, three in tauri, six in uv. tauri
   has two `callers` candidates and no `impact` candidate; impeccable has
   one `impact` candidate.
