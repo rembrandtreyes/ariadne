@@ -2,7 +2,8 @@
 //! every call with what the resolver needs to decide it.
 
 use ariadne::parse::c_family::{
-    callable, pointer, ANONYMOUS_NAMESPACE, DECLARATION, FUNCTION_LIKE, MACRO, PURE_VIRTUAL,
+    call_site_parts, callable, pointer, ANONYMOUS_NAMESPACE, DECLARATION, FUNCTION_LIKE, MACRO,
+    MACRO_DEFINED, PURE_VIRTUAL, STATIC,
 };
 use ariadne::parse::types::{
     BindingKind, CallForm, Language, ParseResult, ParsedCall, ParsedSymbol, SymbolKind, TypeExpr,
@@ -52,6 +53,16 @@ fn call<'a>(result: &'a ParseResult, name: &str) -> &'a ParsedCall {
         result.calls
     );
     found[0]
+}
+
+/// What the call site says about its receiver (or, for a call through a
+/// local, about the value called).
+fn receiver(call: &ParsedCall) -> Option<TypeExpr> {
+    call_site_parts(call.receiver_type.as_ref()).0.cloned()
+}
+
+fn argument_types(call: &ParsedCall) -> Vec<TypeExpr> {
+    call_site_parts(call.receiver_type.as_ref()).1.to_vec()
 }
 
 fn has(symbol: &ParsedSymbol, decorator: &str) -> bool {
@@ -165,12 +176,12 @@ fn c_calls_through_values_are_not_calls_of_a_name() {
     // A call through a local carries what the local holds.
     let local = call(&r, "local");
     assert_eq!(local.form, CallForm::Free);
-    assert_eq!(local.receiver_type, Some(callable()));
+    assert_eq!(receiver(local), Some(callable()));
 
     // A parenthesised name is still that name.
     let plain = call(&r, "plain");
     assert_eq!((plain.form, plain.col), (CallForm::Free, Some(12)));
-    assert_eq!(plain.receiver_type, None);
+    assert_eq!(receiver(plain), None);
 }
 
 #[test]
@@ -277,8 +288,59 @@ fn c_local_prototypes_are_not_variables() {
                \x20   int other(int);\n\
                \x20   return helper(x) + other(x);\n\
                }\n");
-    assert_eq!(call(&r, "helper").receiver_type, None);
-    assert_eq!(call(&r, "other").receiver_type, None);
+    assert_eq!(receiver(call(&r, "helper")), None);
+    assert_eq!(receiver(call(&r, "other")), None);
+}
+
+#[test]
+fn c_macros_among_the_specifiers_are_kept_as_specifiers() {
+    // `ZEXPORT` stands between the type and the name, `local` and
+    // `ZEXTERN` before the type. None of them is the type or the name.
+    let r = c("#define local static\n\
+               #define ZEXTERN extern\n\
+               ZEXTERN int ZEXPORT inflate(z_streamp strm, int flush);\n\
+               int ZEXPORT deflate(z_streamp strm, int flush) {\n\
+               \x20   return longest(strm);\n\
+               }\n\
+               local int longest(z_streamp strm) { return 1; }\n\
+               void ZLIB_INTERNAL _tr_init(deflate_state *s) { }\n\
+               local void slide(deflate_state *s);\n\
+               local unsigned read_buf(z_streamp strm) { return 0; }\n\
+               ZEXTERN const char * ZEXPORT version(void);\n");
+    let int = Some(named(&["int"]));
+    let inflate = symbol(&r, "inflate");
+    assert!(has(inflate, DECLARATION));
+    assert!(has(inflate, "specifier:ZEXTERN") && has(inflate, "specifier:ZEXPORT"));
+    assert_eq!(inflate.facts.declared_type, int);
+    assert_eq!(inflate.facts.params.len(), 2);
+
+    let deflate = symbol(&r, "deflate");
+    assert!(!has(deflate, DECLARATION) && has(deflate, "specifier:ZEXPORT"));
+    assert_eq!(deflate.facts.declared_type, int);
+    assert_eq!((deflate.line_start, deflate.line_end), (4, 6));
+    assert_eq!(caller(&r, call(&r, "longest")), "deflate");
+
+    let longest = symbols(&r, "longest");
+    assert_eq!(longest.len(), 1);
+    assert!(has(longest[0], "specifier:local"));
+    assert_eq!(longest[0].facts.declared_type, int);
+    assert!(has(symbol(&r, "_tr_init"), "specifier:ZLIB_INTERNAL"));
+    assert!(has(symbol(&r, "slide"), "specifier:local") && has(symbol(&r, "slide"), DECLARATION));
+
+    let read_buf = symbol(&r, "read_buf");
+    assert!(has(read_buf, "specifier:local"));
+    assert_eq!(read_buf.facts.declared_type, Some(named(&["unsigned"])));
+    let version = symbol(&r, "version");
+    assert!(has(version, "specifier:ZEXTERN") && has(version, "specifier:ZEXPORT"));
+    assert_eq!(version.facts.declared_type, Some(pointer(named(&["char"]))));
+    assert!(version.facts.params.is_empty());
+    // No declaration is cut in two, so no variable appears.
+    assert!(r.fields.is_empty(), "{:#?}", r.fields);
+
+    // What a macro expands to says whether it means `static`.
+    assert!(has(symbol(&r, "local"), STATIC));
+    assert!(!has(symbol(&r, "ZEXTERN"), STATIC));
+    assert!(symbols(&r, "ZEXPORT").is_empty());
 }
 
 // ---------------------------------------------------------------------------
@@ -360,7 +422,10 @@ fn cpp_class_members_are_named_as_the_compiler_names_them() {
             }
         ]
     );
-    assert!(r.heritage.iter().all(|h| h.child_index == Some(class_index)));
+    assert!(r
+        .heritage
+        .iter()
+        .all(|h| h.child_index == Some(class_index)));
     assert!(r
         .fields
         .iter()
@@ -389,7 +454,10 @@ fn cpp_out_of_line_definitions_name_their_class() {
     assert_eq!(get.qualified_name, "leveldb::DBImpl::Get");
     assert_eq!(get.facts.module, ["leveldb"]);
     assert_eq!(get.facts.owner, Some(named(&["DBImpl"])));
-    assert_eq!(symbol(&r, "~DBImpl").qualified_name, "leveldb::DBImpl::~DBImpl");
+    assert_eq!(
+        symbol(&r, "~DBImpl").qualified_name,
+        "leveldb::DBImpl::~DBImpl"
+    );
     assert_eq!(symbol(&r, "DBImpl").facts.owner, Some(named(&["DBImpl"])));
     assert_eq!(caller(&r, call(&r, "Close")), "leveldb::DBImpl::~DBImpl");
 
@@ -397,7 +465,10 @@ fn cpp_out_of_line_definitions_name_their_class() {
     assert_eq!(rep.kind, SymbolKind::Class);
     assert_eq!(rep.qualified_name, "leveldb::Table::Rep");
     assert_eq!(rep.facts.owner, Some(named(&["Table"])));
-    assert_eq!(symbol(&r, "~Rep").qualified_name, "leveldb::Table::Rep::~Rep");
+    assert_eq!(
+        symbol(&r, "~Rep").qualified_name,
+        "leveldb::Table::Rep::~Rep"
+    );
 
     let node = symbol(&r, "NewNode");
     assert_eq!((node.line_start, node.line_end), (9, 13));
@@ -588,6 +659,52 @@ fn cpp_macros_that_stand_in_for_attributes_do_not_hide_declarations() {
     assert_eq!(destroy.facts.declared_type, Some(named(&["Status"])));
 }
 
+#[test]
+fn cpp_forward_declaration_with_an_export_macro_declares_no_variable() {
+    let r = cpp("class LEVELDB_EXPORT Env;\n\
+                 struct LEVELDB_EXPORT Options;\n\
+                 struct stat info;\n");
+    let names: Vec<&str> = r.fields.iter().map(|f| f.name.as_str()).collect();
+    assert_eq!(names, ["info"]);
+}
+
+#[test]
+fn cpp_function_written_through_a_macro_is_marked() {
+    // `TEST(Suite, Name) { … }` has no return type and is no constructor:
+    // a macro wrote the head of this definition, and what it belongs to
+    // cannot be read.
+    let r = cpp("TEST(Suite, Name) { Helper(); }\n\
+                 TEST_F(Fixture, Other) { Reset(); }\n\
+                 Widget::Widget() { Init(); }\n\
+                 struct Gadget { Gadget() { Init(); } ~Gadget() {} operator bool() { return true; } };\n\
+                 int plain() { return 0; }\n");
+    assert!(has(symbol(&r, "TEST"), MACRO_DEFINED));
+    assert!(has(symbol(&r, "TEST_F"), MACRO_DEFINED));
+    assert_eq!(caller(&r, call(&r, "Reset")), "TEST_F");
+    for name in ["Widget", "~Gadget", "operator bool", "plain"] {
+        assert!(!has(symbol(&r, name), MACRO_DEFINED), "{name}");
+    }
+    assert!(symbols(&r, "Gadget").iter().all(|s| !has(s, MACRO_DEFINED)));
+}
+
+#[test]
+fn cpp_member_type_of_a_template_keeps_the_template_arguments() {
+    let r = cpp("void walk(std::vector<Node*>& nodes) {\n\
+                 \x20 for (std::vector<Node*>::iterator i = nodes.begin(); i != nodes.end(); ++i)\n\
+                 \x20   (*i)->Visit();\n\
+                 }\n");
+    let iterator = TypeExpr::Named {
+        path: vec!["std".into(), "vector".into(), "iterator".into()],
+        args: vec![pointer(named(&["Node"]))],
+    };
+    assert_eq!(
+        receiver(call(&r, "Visit")),
+        Some(TypeExpr::Deref(Box::new(TypeExpr::Deref(Box::new(
+            iterator
+        )))))
+    );
+}
+
 // ---------------------------------------------------------------------------
 // C++: calls
 // ---------------------------------------------------------------------------
@@ -634,7 +751,7 @@ fn cpp_call_forms() {
     let sleep = call(&r, "Sleep");
     assert_eq!(sleep.form, CallForm::Method);
     assert_eq!(
-        sleep.receiver_type,
+        receiver(sleep),
         Some(TypeExpr::Deref(Box::new(TypeExpr::Call {
             form: CallForm::Path,
             name: "Default".into(),
@@ -649,12 +766,12 @@ fn cpp_call_forms() {
         (CallForm::Method, Some("p"))
     );
     assert_eq!(
-        start.receiver_type,
+        receiver(start),
         Some(TypeExpr::Deref(Box::new(pointer(named(&["Foo"])))))
     );
-    assert_eq!(call(&r, "Stop").receiver_type, Some(named(&["Bar"])));
+    assert_eq!(receiver(call(&r, "Stop")), Some(named(&["Bar"])));
     assert_eq!(
-        call(&r, "Locked").receiver_type,
+        receiver(call(&r, "Locked")),
         Some(TypeExpr::Deref(Box::new(pointer(named(&["Self"])))))
     );
     assert_eq!(call(&r, "Tmpl").form, CallForm::Free);
@@ -665,7 +782,7 @@ fn cpp_call_forms() {
     );
     // A cast is no call; what it yields has the type it names.
     assert_eq!(
-        call(&r, "Cast").receiver_type,
+        receiver(call(&r, "Cast")),
         Some(TypeExpr::Deref(Box::new(pointer(named(&["Base"])))))
     );
     assert!(r
@@ -676,7 +793,8 @@ fn cpp_call_forms() {
 
 #[test]
 fn cpp_constructor_calls() {
-    let r = cpp("Widget::Widget(int n) : Base(n), count_(Compute(n)), Mixin<int>{n} {\n\
+    let r = cpp(
+        "Widget::Widget(int n) : Base(n), count_(Compute(n)), Mixin<int>{n} {\n\
                  \x20 Foo* p = new Foo(1, 2);\n\
                  \x20 auto* q = new ns::Bar(3);\n\
                  \x20 Foo made = Foo(4);\n\
@@ -685,7 +803,8 @@ fn cpp_constructor_calls() {
                  \x20 int* raw = new int[8];\n\
                  \x20 q->Go();\n\
                  \x20 key.size();\n\
-                 }\n");
+                 }\n",
+    );
     // A base or member initialiser is written like a constructor call; the
     // resolver decides which it is.
     let base = call(&r, "Base");
@@ -711,7 +830,7 @@ fn cpp_constructor_calls() {
         (CallForm::New, Some("ns"), Some(20))
     );
     assert_eq!(
-        call(&r, "Go").receiver_type,
+        receiver(call(&r, "Go")),
         Some(TypeExpr::Deref(Box::new(pointer(named(&["ns", "Bar"])))))
     );
 
@@ -721,17 +840,18 @@ fn cpp_constructor_calls() {
         (get_key.form, get_key.line, get_key.arg_count),
         (CallForm::Free, 5, Some(1))
     );
-    assert_eq!(call(&r, "size").receiver_type, Some(named(&["Slice"])));
+    assert_eq!(receiver(call(&r, "size")), Some(named(&["Slice"])));
     // A declaration with arguments is not written as a call of the class.
-    assert!(r
-        .calls
-        .iter()
-        .all(|c| !matches!(c.callee_name.as_str(), "Slice" | "MutexLock" | "int" | "key" | "l")));
+    assert!(r.calls.iter().all(|c| !matches!(
+        c.callee_name.as_str(),
+        "Slice" | "MutexLock" | "int" | "key" | "l"
+    )));
 }
 
 #[test]
 fn cpp_receivers_from_declarations() {
-    let r = cpp("Status Reader::Read(const Options& options, std::vector<File*>* files) {\n\
+    let r = cpp(
+        "Status Reader::Read(const Options& options, std::vector<File*>* files) {\n\
                  \x20 Status s;\n\
                  \x20 s.ok();\n\
                  \x20 options.env->Now();\n\
@@ -746,7 +866,8 @@ fn cpp_receivers_from_declarations() {
                  \x20 try { Step(); } catch (const Error& e) { e.what(); }\n\
                  \x20 rep_->options.comparator->Compare(1, 2);\n\
                  \x20 return s;\n\
-                 }\n");
+                 }\n",
+    );
     let deref = |t: TypeExpr| TypeExpr::Deref(Box::new(t));
     let item = |name: &str| TypeExpr::Item {
         path: vec![name.to_string()],
@@ -756,9 +877,9 @@ fn cpp_receivers_from_declarations() {
         name: name.to_string(),
     };
 
-    assert_eq!(call(&r, "ok").receiver_type, Some(named(&["Status"])));
+    assert_eq!(receiver(call(&r, "ok")), Some(named(&["Status"])));
     assert_eq!(
-        call(&r, "Now").receiver_type,
+        receiver(call(&r, "Now")),
         Some(deref(field(named(&["Options"]), "env")))
     );
     // `auto` takes the type of its initialiser.
@@ -768,18 +889,18 @@ fn cpp_receivers_from_declarations() {
         qualifier: Vec::new(),
         receiver: Some(Box::new(item("table_"))),
     };
-    assert_eq!(call(&r, "Seek").receiver_type, Some(deref(iterator)));
+    assert_eq!(receiver(call(&r, "Seek")), Some(deref(iterator)));
     let block = TypeExpr::Named {
         path: vec!["std".into(), "unique_ptr".into()],
         args: vec![named(&["Block"])],
     };
-    assert_eq!(call(&r, "Size").receiver_type, Some(deref(block)));
+    assert_eq!(receiver(call(&r, "Size")), Some(deref(block)));
     assert_eq!(
-        call(&r, "Close").receiver_type,
+        receiver(call(&r, "Close")),
         Some(deref(pointer(named(&["File"]))))
     );
     assert_eq!(
-        call(&r, "Unref").receiver_type,
+        receiver(call(&r, "Unref")),
         Some(deref(field(
             // What a range-based `for` binds: `*map_.begin()`.
             deref(TypeExpr::Call {
@@ -796,16 +917,16 @@ fn cpp_receivers_from_declarations() {
         args: vec![pointer(named(&["File"]))],
     });
     assert_eq!(
-        call(&r, "Sync").receiver_type,
+        receiver(call(&r, "Sync")),
         Some(deref(TypeExpr::Inner(Box::new(deref(files)))))
     );
     assert_eq!(
-        call(&r, "Prune").receiver_type,
+        receiver(call(&r, "Prune")),
         Some(deref(pointer(named(&["Cache"]))))
     );
-    assert_eq!(call(&r, "what").receiver_type, Some(named(&["Error"])));
+    assert_eq!(receiver(call(&r, "what")), Some(named(&["Error"])));
     assert_eq!(
-        call(&r, "Compare").receiver_type,
+        receiver(call(&r, "Compare")),
         Some(deref(field(
             field(deref(item("rep_")), "options"),
             "comparator"
@@ -824,9 +945,9 @@ fn cpp_lambdas_and_local_callables() {
                  }\n");
     // A lambda is not a definition: its calls are the enclosing function's.
     assert_eq!(caller(&r, call(&r, "Helper")), "Pool::Run");
-    assert_eq!(call(&r, "wrap").receiver_type, Some(callable()));
-    assert!(call(&r, "job").receiver_type.is_some());
-    assert_eq!(call(&r, "Other").receiver_type, None);
+    assert_eq!(receiver(call(&r, "wrap")), Some(callable()));
+    assert!(receiver(call(&r, "job")).is_some());
+    assert_eq!(receiver(call(&r, "Other")), None);
 }
 
 #[test]
@@ -843,4 +964,45 @@ fn cpp_calls_at_class_and_file_level() {
     assert_eq!(less.kind, SymbolKind::Function);
     assert_eq!(less.parent_index, None);
     assert_eq!(caller(&r, call(&r, "Less")), "operator<");
+}
+
+#[test]
+fn cpp_argument_types_are_recorded_where_they_can_be_read() {
+    let r = cpp("void Use(const Slice& key, Table* t) {\n\
+                 \x20 Compare(key, t, 1, \"s\", key.size() + 1, &key, 'c', true);\n\
+                 \x20 Plain(1 + 2);\n\
+                 \x20 t->Seek(key);\n\
+                 \x20 t->Next();\n\
+                 \x20 new Node(key);\n\
+                 }\n");
+    let compare = call(&r, "Compare");
+    assert_eq!(receiver(compare), None);
+    assert_eq!(
+        argument_types(compare),
+        [
+            named(&["Slice"]),
+            pointer(named(&["Table"])),
+            named(&["int"]),
+            pointer(named(&["char"])),
+            TypeExpr::Unknown,
+            pointer(named(&["Slice"])),
+            named(&["char"]),
+            named(&["bool"]),
+        ]
+    );
+    assert_eq!(compare.arg_count, Some(8));
+    // Nothing can be read: nothing is stored.
+    assert_eq!(call(&r, "Plain").receiver_type, None);
+    let seek = call(&r, "Seek");
+    assert_eq!(
+        receiver(seek),
+        Some(TypeExpr::Deref(Box::new(pointer(named(&["Table"])))))
+    );
+    assert_eq!(argument_types(seek), [named(&["Slice"])]);
+    // A receiver alone is stored as it is.
+    assert_eq!(
+        call(&r, "Next").receiver_type,
+        Some(TypeExpr::Deref(Box::new(pointer(named(&["Table"])))))
+    );
+    assert_eq!(argument_types(call(&r, "Node")), [named(&["Slice"])]);
 }

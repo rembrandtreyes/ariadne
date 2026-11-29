@@ -50,6 +50,14 @@ pub const VARIADIC: &str = "variadic";
 pub const DEFAULTS: &str = "defaults:";
 /// Decorator of a function defined inside a class as its friend.
 pub const FRIEND: &str = "friend";
+/// Decorator of a function whose head a macro wrote: `TEST(a, b) { … }`.
+/// It has no return type and is no constructor, so what it defines, and in
+/// which class, cannot be read.
+pub const MACRO_DEFINED: &str = "macro_defined";
+/// Decorator prefix: a macro written among the specifiers of a function
+/// (`local int f()`, `int ZEXPORT f()`). What the macro expands to says
+/// whether the function is `static`.
+pub const SPECIFIER: &str = "specifier:";
 
 /// `TypeExpr::Named` path of a pointer or array; the one argument is what
 /// it points to.
@@ -75,6 +83,45 @@ pub fn callable() -> TypeExpr {
 
 /// How deep a locally inferred type description may nest.
 const MAX_TYPE_DEPTH: usize = 12;
+/// How deep the description of an argument's type may nest.
+const MAX_ARGUMENT_DEPTH: usize = 6;
+
+/// What a call site says about types, as stored in `ParsedCall::receiver_type`:
+/// the receiver's type alone when no argument's type can be read, otherwise
+/// a tuple of the receiver (an empty tuple when the call has none) and the
+/// type of each argument, `Unknown` where it cannot be read.
+fn call_site(receiver: Option<TypeExpr>, arguments: Vec<TypeExpr>) -> Option<TypeExpr> {
+    let receiver = receiver.filter(|t| t.depth() <= MAX_TYPE_DEPTH);
+    let arguments: Vec<TypeExpr> = arguments
+        .into_iter()
+        .map(|a| {
+            if a.depth() > MAX_ARGUMENT_DEPTH {
+                TypeExpr::Unknown
+            } else {
+                a
+            }
+        })
+        .collect();
+    if arguments.iter().all(TypeExpr::is_unknown) {
+        return receiver;
+    }
+    let mut parts = vec![receiver.unwrap_or(TypeExpr::Tuple(Vec::new()))];
+    parts.extend(arguments);
+    Some(TypeExpr::Tuple(parts))
+}
+
+/// The receiver's type and the argument types of a stored call site: the
+/// inverse of what the parser writes to `ParsedCall::receiver_type`.
+pub fn call_site_parts(stored: Option<&TypeExpr>) -> (Option<&TypeExpr>, &[TypeExpr]) {
+    match stored {
+        Some(TypeExpr::Tuple(parts)) => match parts.split_first() {
+            Some((TypeExpr::Tuple(none), arguments)) if none.is_empty() => (None, arguments),
+            Some((receiver, arguments)) => (Some(receiver), arguments),
+            None => (None, &[]),
+        },
+        other => (other, &[]),
+    }
+}
 
 /// One parser for both: the C++ grammar extends the C grammar, and the two
 /// share the node kinds this module reads.
@@ -109,7 +156,7 @@ impl LanguageParser for CFamilyParser {
         } else {
             parser.set_language(&tree_sitter_c::LANGUAGE.into())?;
         }
-        let (text, tree) = without_attribute_macros(&mut parser, source, file_path)?;
+        let (text, tree, specifiers) = without_attribute_macros(&mut parser, source, file_path)?;
         let root = tree.root_node();
         crate::parse::ensure_walkable(root, file_path)?;
         let mut walker = Walker {
@@ -123,6 +170,7 @@ impl LanguageParser for CFamilyParser {
             scopes: Vec::new(),
             type_params: Vec::new(),
             template_head: None,
+            specifiers,
         };
         walker.visit(root);
         Ok(walker.out)
@@ -150,14 +198,20 @@ fn parse_text(parser: &mut Parser, text: &str, file_path: &str) -> anyhow::Resul
 ///   blanked.
 /// - `int n GUARDED_BY(mu);`, `void f() REQUIRES(mu);`: a second declarator
 ///   after a complete one. `MACRO(args)` is blanked.
+/// - `EXPORT int f();`, `int CALLCONV f();`: three names where a type and a
+///   name are expected. The one written as macros are, without a lowercase
+///   letter, is blanked, and returned as a specifier of the declaration
+///   that follows it.
 ///
 /// A rewrite is kept only when the file then parses with fewer errors (no
 /// more, for the first rule).
+#[allow(clippy::type_complexity)]
 fn without_attribute_macros<'s>(
     parser: &mut Parser,
     source: &'s str,
     file_path: &str,
-) -> anyhow::Result<(Cow<'s, str>, Tree)> {
+) -> anyhow::Result<(Cow<'s, str>, Tree, Vec<(Range<usize>, String)>)> {
+    let mut specifiers = Vec::new();
     let mut text = Cow::Borrowed(source);
     let mut tree = parse_text(parser, source, file_path)?;
     let mut errors = crate::parse::count_syntax_errors(tree.root_node());
@@ -178,22 +232,39 @@ fn without_attribute_macros<'s>(
         if errors == 0 || crate::parse::ensure_walkable(tree.root_node(), file_path).is_err() {
             break;
         }
-        let mut ranges = Vec::new();
-        trailing_annotations(tree.root_node(), &text, None, 0, &mut ranges);
-        if ranges.is_empty() {
+        let mut found = Vec::new();
+        misplaced_macros(tree.root_node(), &text, None, 0, &mut found);
+        if found.is_empty() {
             break;
         }
+        let ranges: Vec<Range<usize>> = found.iter().map(|m| m.range.clone()).collect();
         let candidate = blank(&text, &ranges);
         let reparsed = parse_text(parser, &candidate, file_path)?;
         let remaining = crate::parse::count_syntax_errors(reparsed.root_node());
         if remaining >= errors {
             break;
         }
+        for misplaced in found.into_iter().filter(|m| m.specifier) {
+            let name = text
+                .get(misplaced.range.clone())
+                .unwrap_or_default()
+                .to_string();
+            specifiers.push((misplaced.range, name));
+        }
         text = Cow::Owned(candidate);
         tree = reparsed;
         errors = remaining;
     }
-    Ok((text, tree))
+    specifiers.sort_by_key(|(range, _)| range.start);
+    Ok((text, tree, specifiers))
+}
+
+/// A macro found where the grammar allows no name.
+struct Misplaced {
+    range: Range<usize>,
+    /// It stands among the specifiers of a declaration (`EXPORT int f()`),
+    /// not after its declarator (`int n GUARDED_BY(mu)`).
+    specifier: bool,
 }
 
 /// `text` with the given byte ranges replaced by spaces; line breaks stay.
@@ -347,9 +418,11 @@ fn class_key_macros(source: &str) -> Vec<Range<usize>> {
         if matches!(text(second), "final" | "const" | "volatile") {
             continue;
         }
-        let opens = tokens
-            .get(next + 1)
-            .is_some_and(|t| matches!(text(t), "{" | ":" | "final"));
+        let after = tokens.get(next + 1).map(text).unwrap_or_default();
+        // `struct stat info;` declares a variable; `class EXPORT Name;`
+        // differs from it only in how the first name is written.
+        let opens =
+            matches!(after, "{" | ":" | "final") || (after == ";" && macro_like(text(first)));
         if opens {
             out.push(first.start..end);
         }
@@ -406,10 +479,10 @@ fn plainly_named(declarator: Node) -> Option<(Node, Range<usize>)> {
         .then(|| (name, name.start_byte()..parameters.end_byte()))
 }
 
-/// True when a function declarator of this declaration has an error between
-/// its name and its parameters: `MACRO type name(params)` read with `type`
-/// as the name.
-fn name_after_error(node: Node) -> bool {
+/// What the grammar read as the name of a function declarator when an error
+/// stands between it and the parameters: in `A B name(params)` it reads `B`
+/// as the name and strands the name.
+fn misread_name(node: Node) -> Option<Node> {
     let mut cursor = node.walk();
     for child in node.children_by_field_name("declarator", &mut cursor) {
         let mut current = child;
@@ -422,7 +495,7 @@ fn name_after_error(node: Node) -> bool {
                         .children(&mut inner)
                         .take_while(|c| Some(*c) != parameters)
                         .any(|c| c.is_error());
-                    return found;
+                    return current.child_by_field_name("declarator").filter(|_| found);
                 }
                 "pointer_declarator" | "init_declarator" => {
                     match current.child_by_field_name("declarator") {
@@ -438,7 +511,7 @@ fn name_after_error(node: Node) -> bool {
             }
         }
     }
-    false
+    None
 }
 
 fn last_named_child(node: Node) -> Option<Node> {
@@ -447,19 +520,25 @@ fn last_named_child(node: Node) -> Option<Node> {
         .and_then(|last| node.named_child(last))
 }
 
-/// Collect `MACRO(args)` annotations written after a complete declarator,
-/// in the declarations of a namespace or class body.
-fn trailing_annotations(
+/// Collect the macros that stand where a declaration of a namespace or
+/// class body allows no name: see [`without_attribute_macros`].
+fn misplaced_macros(
     scope: Node,
     text: &str,
     class_name: Option<&str>,
     depth: usize,
-    out: &mut Vec<Range<usize>>,
+    out: &mut Vec<Misplaced>,
 ) {
     if depth > 64 {
         return;
     }
     let node_text = |n: Node| n.utf8_text(text.as_bytes()).unwrap_or_default();
+    let plain = |n: Node| {
+        matches!(
+            n.kind(),
+            "identifier" | "field_identifier" | "type_identifier"
+        )
+    };
     let mut cursor = scope.walk();
     let children: Vec<Node> = scope.named_children(&mut cursor).collect();
     let mut previous: Option<Node> = None;
@@ -477,11 +556,11 @@ fn trailing_annotations(
             | "preproc_ifdef"
             | "preproc_else"
             | "preproc_elif"
-            | "preproc_elifdef" => trailing_annotations(child, text, class_name, depth + 1, out),
+            | "preproc_elifdef" => misplaced_macros(child, text, class_name, depth + 1, out),
             "class_specifier" | "struct_specifier" | "union_specifier" => {
                 if let Some(body) = child.child_by_field_name("body") {
                     let name = child.child_by_field_name("name").map(node_text);
-                    trailing_annotations(body, text, name, depth + 1, out);
+                    misplaced_macros(body, text, name, depth + 1, out);
                 }
             }
             "declaration" | "field_declaration" | "function_definition" => {
@@ -494,34 +573,53 @@ fn trailing_annotations(
                         .child_by_field_name("type")
                         .and_then(|t| t.child_by_field_name("name"))
                         .map(node_text);
-                    trailing_annotations(body, text, name, depth + 1, out);
+                    misplaced_macros(body, text, name, depth + 1, out);
                 }
-                let named = plainly_named;
+                let specifier = |node: Node| Misplaced {
+                    range: node.byte_range(),
+                    specifier: true,
+                };
+                let annotation = |range: Range<usize>| Misplaced {
+                    range,
+                    specifier: false,
+                };
                 // A type written as macros are: `MACRO type name(params)`.
                 let leading = child
                     .child_by_field_name("type")
                     .filter(|t| t.kind() == "type_identifier" && macro_like(node_text(*t)));
-                let after_error = declarator_after_error(child)
-                    .and_then(|(declarator, stranded)| Some((named(declarator)?, stranded)));
-                if let Some(((name, range), stranded)) = after_error {
-                    // Three names where the language allows two. Either the
-                    // real declarator is stranded in an error and a macro is
-                    // read as the declarator (`T name MACRO(args)`), or a
-                    // macro is read as the type and the type is stranded
-                    // (`MACRO T name(params)`).
-                    let second_declarator =
-                        matches!(stranded.kind(), "function_declarator" | "init_declarator");
-                    let stranded_name =
-                        matches!(stranded.kind(), "identifier" | "field_identifier");
-                    if second_declarator
-                        || (stranded_name && macro_like(node_text(name)) && leading.is_none())
-                    {
-                        out.push(range);
+                if let Some((declarator, stranded)) = declarator_after_error(child) {
+                    // Three names where the language allows two; the grammar
+                    // strands the second in an error. `T name MACRO(args)`,
+                    // `MACRO T name(params)` and `T MACRO name(params)` have
+                    // this shape. A second declarator settles it; otherwise
+                    // the name written as macros are is the macro.
+                    let second = plainly_named(declarator);
+                    if matches!(stranded.kind(), "function_declarator" | "init_declarator") {
+                        if let Some((_, range)) = second {
+                            out.push(annotation(range));
+                        }
                     } else if let Some(macro_type) = leading {
-                        out.push(macro_type.byte_range());
+                        out.push(specifier(macro_type));
+                    } else if plain(stranded) {
+                        match second {
+                            Some((name, range)) if macro_like(node_text(name)) => {
+                                out.push(annotation(range))
+                            }
+                            _ if macro_like(node_text(stranded)) => out.push(specifier(stranded)),
+                            _ => {}
+                        }
                     }
-                } else if let Some(macro_type) = leading.filter(|_| name_after_error(child)) {
-                    out.push(macro_type.byte_range());
+                } else if let Some(misread) = misread_name(child) {
+                    // `A B name(params)` read with `B` as the name.
+                    if let Some(macro_type) = leading {
+                        out.push(specifier(macro_type));
+                    } else if plain(misread) && macro_like(node_text(misread)) {
+                        out.push(specifier(misread));
+                    }
+                } else if let Some(macro_type) = leading.filter(|_| ends_without_semicolon(child)) {
+                    // `MACRO A B name(params)` read as two declarations,
+                    // `MACRO A` and `B name(params)`.
+                    out.push(specifier(macro_type));
                 } else if child.child_by_field_name("type").is_none() {
                     // `T name(params) MACRO(args) {…}`: the declaration ends
                     // without `;` and the macro starts a function of its own.
@@ -532,10 +630,10 @@ fn trailing_annotations(
                     let own = child
                         .child_by_field_name("declarator")
                         .filter(|d| d.kind() == "function_declarator")
-                        .and_then(named);
+                        .and_then(plainly_named);
                     if let (true, Some((name, range))) = (cut_short, own) {
                         if Some(node_text(name)) != class_name {
-                            out.push(range);
+                            out.push(annotation(range));
                         }
                     }
                 }
@@ -585,6 +683,14 @@ struct Head<'t> {
     returns_callable: bool,
 }
 
+/// The type a declaration states, and the name written beside it that is
+/// not its type (`local int f()`).
+#[derive(Default)]
+struct Base {
+    ty: Option<TypeExpr>,
+    specifier: Option<String>,
+}
+
 struct Params<'t> {
     types: Vec<TypeExpr>,
     bindings: Vec<(String, TypeExpr)>,
@@ -622,6 +728,8 @@ struct Walker<'a> {
     /// Parameters of the `template<…>` whose declaration is being read,
     /// until that declaration takes them.
     template_head: Option<Vec<String>>,
+    /// Macros blanked among the specifiers of a declaration, by position.
+    specifiers: Vec<(Range<usize>, String)>,
 }
 
 fn line_of(node: Node) -> u32 {
@@ -700,8 +808,7 @@ impl<'a> Walker<'a> {
     fn internal(&self) -> bool {
         self.defs.iter().any(|d| {
             d.kind == DefKind::Function
-                || (d.kind == DefKind::Namespace
-                    && d.path.iter().any(|p| p == ANONYMOUS_NAMESPACE))
+                || (d.kind == DefKind::Namespace && d.path.iter().any(|p| p == ANONYMOUS_NAMESPACE))
         })
     }
 
@@ -844,6 +951,15 @@ impl<'a> Walker<'a> {
         if let Some(parameters) = parameters {
             decorators.push(FUNCTION_LIKE.to_string());
             signature.push_str(&compact(self.text(parameters), 120));
+        }
+        // `#define local static`: a function declared `local` is static.
+        let expands_to_static = node.child_by_field_name("value").is_some_and(|value| {
+            self.text(value)
+                .split(|c: char| !c.is_alphanumeric() && c != '_')
+                .any(|word| word == "static")
+        });
+        if expands_to_static {
+            decorators.push(STATIC.to_string());
         }
         // The node ends after the line break that ends the directive.
         let end = node.end_position();
@@ -1048,9 +1164,7 @@ impl<'a> Walker<'a> {
                     "type_parameter_declaration" | "variadic_type_parameter_declaration" => {
                         last_named_child(parameter)
                     }
-                    "optional_type_parameter_declaration" => {
-                        parameter.child_by_field_name("name")
-                    }
+                    "optional_type_parameter_declaration" => parameter.child_by_field_name("name"),
                     "template_template_parameter_declaration" => last_named_child(parameter)
                         .and_then(|inner| match inner.kind() {
                             "type_parameter_declaration" => last_named_child(inner),
@@ -1066,7 +1180,12 @@ impl<'a> Walker<'a> {
         let mut cursor = node.walk();
         let inner = node
             .named_children(&mut cursor)
-            .filter(|c| !matches!(c.kind(), "template_parameter_list" | "requires_clause" | "comment"))
+            .filter(|c| {
+                !matches!(
+                    c.kind(),
+                    "template_parameter_list" | "requires_clause" | "comment"
+                )
+            })
             .last();
         self.type_params.push(names.clone());
         self.template_head = Some(names);
@@ -1235,7 +1354,10 @@ impl<'a> Walker<'a> {
             let mut cursor = clause.walk();
             let bases: Vec<Node> = clause.named_children(&mut cursor).collect();
             for base in bases {
-                if matches!(base.kind(), "access_specifier" | "virtual" | "attribute_declaration") {
+                if matches!(
+                    base.kind(),
+                    "access_specifier" | "virtual" | "attribute_declaration"
+                ) {
                     continue;
                 }
                 let parent = self.type_expr(base);
@@ -1372,7 +1494,12 @@ impl<'a> Walker<'a> {
             .take_while(|c| Some(*c) != parameters)
             .filter(|c| c.is_error())
             .filter_map(last_named_child)
-            .filter(|n| matches!(n.kind(), "identifier" | "field_identifier" | "type_identifier"))
+            .filter(|n| {
+                matches!(
+                    n.kind(),
+                    "identifier" | "field_identifier" | "type_identifier"
+                )
+            })
             .last();
         if let Some(name) = stranded {
             return Some(Head {
@@ -1489,14 +1616,47 @@ impl<'a> Walker<'a> {
         out
     }
 
-    /// The type a declaration states before its declarators. When a macro
-    /// stands before it (`MACRO int f();`) the grammar reads the macro as
-    /// the type and leaves the type in an error.
-    fn declared_base(&self, node: Node, head: Option<&Head>) -> Option<TypeExpr> {
-        if let Some(misread) = head.and_then(|h| h.misread_type) {
-            return Some(self.type_expr(misread));
+    /// The type a declaration states before its declarators. When another
+    /// name stands beside it (`local int f();`) the grammar reads that name
+    /// as the type and leaves the type in an error, or reads the type as
+    /// the function's name.
+    fn declared_base(&self, node: Node, head: Option<&Head>) -> Base {
+        let Some(type_node) = node.child_by_field_name("type") else {
+            return Base::default();
+        };
+        // `local unsigned f()`: only `int`, `char` and the like can follow
+        // `unsigned`, so the name read as its type is a specifier.
+        if let Some(inner) = type_node
+            .child_by_field_name("type")
+            .filter(|t| type_node.kind() == "sized_type_specifier" && t.kind() == "type_identifier")
+        {
+            let specifier = self.text(inner);
+            let rest: Vec<&str> = self
+                .text(type_node)
+                .split_whitespace()
+                .filter(|word| *word != specifier)
+                .collect();
+            return Base {
+                ty: Some(TypeExpr::named(&rest.join(" "))),
+                specifier: Some(specifier.to_string()),
+            };
         }
-        let type_node = node.child_by_field_name("type")?;
+        let named = type_node.kind() == "type_identifier";
+        if let Some(misread) = head.and_then(|h| h.misread_type) {
+            // `A B name(…)` read with `B` as the name: `A` is a specifier
+            // when it is a plain name, and the type when it is `int`.
+            return if named {
+                Base {
+                    ty: Some(self.type_expr(misread)),
+                    specifier: Some(self.text(type_node).to_string()),
+                }
+            } else {
+                Base {
+                    ty: Some(self.type_expr(type_node)),
+                    specifier: Some(self.text(misread).to_string()),
+                }
+            };
+        }
         let mut cursor = node.walk();
         let displaced = node
             .children(&mut cursor)
@@ -1506,15 +1666,48 @@ impl<'a> Walker<'a> {
                     .then(|| error.named_child(0))
                     .flatten()
                     .filter(|n| {
-                        matches!(n.kind(), "identifier" | "type_identifier" | "primitive_type")
+                        matches!(
+                            n.kind(),
+                            "identifier" | "type_identifier" | "primitive_type"
+                        )
                     })
             });
         match displaced {
-            Some(real) if type_node.kind() == "type_identifier" => {
-                Some(TypeExpr::named(self.text(real)))
-            }
-            _ => Some(self.type_expr(type_node)),
+            Some(real) if named => Base {
+                ty: Some(TypeExpr::named(self.text(real))),
+                specifier: Some(self.text(type_node).to_string()),
+            },
+            Some(extra) => Base {
+                ty: Some(self.type_expr(type_node)),
+                specifier: Some(self.text(extra).to_string()),
+            },
+            None => Base {
+                ty: Some(self.type_expr(type_node)),
+                specifier: None,
+            },
         }
+    }
+
+    /// Macros blanked among the specifiers of the declaration at `node`:
+    /// inside it, or before it with nothing between.
+    fn blanked_specifiers(&self, outer: Node, node: Node) -> Vec<String> {
+        let start = outer.start_byte().min(node.start_byte());
+        let end = node
+            .child_by_field_name("declarator")
+            .map(|d| d.end_byte())
+            .unwrap_or(node.end_byte());
+        self.specifiers
+            .iter()
+            .filter(|(range, _)| {
+                (range.start >= start && range.start < end)
+                    || (range.end <= start
+                        && self
+                            .src
+                            .get(range.end..start)
+                            .is_some_and(|between| between.trim().is_empty()))
+            })
+            .map(|(_, name)| name.clone())
+            .collect()
     }
 
     /// Record a function, method, constructor, destructor or operator.
@@ -1540,10 +1733,11 @@ impl<'a> Walker<'a> {
         };
         let (qualified_name, parent_name) = self.qualified(&scope, &head.name);
 
+        let base = self.declared_base(node, Some(head));
         let declared_type = match &head.conversion {
             Some(target) => Some(target.clone()),
             None if head.returns_callable => Some(callable()),
-            None => self.declared_base(node, Some(head)).map(|mut ty| {
+            None => base.ty.map(|mut ty| {
                 for _ in 0..head.pointers {
                     ty = pointer(ty);
                 }
@@ -1571,6 +1765,16 @@ impl<'a> Walker<'a> {
         }
         if params.variadic {
             decorators.push(VARIADIC.to_string());
+        }
+        if self.written_by_macro(node, head) {
+            decorators.push(MACRO_DEFINED.to_string());
+        }
+        for specifier in self
+            .blanked_specifiers(outer, node)
+            .into_iter()
+            .chain(base.specifier)
+        {
+            decorators.push(format!("{SPECIFIER}{specifier}"));
         }
 
         let end = node.child_by_field_name("body").map(|b| b.start_byte());
@@ -1611,6 +1815,24 @@ impl<'a> Walker<'a> {
         self.out.symbols.len() - 1
     }
 
+    /// A function without a return type that is no constructor, destructor
+    /// or conversion: `TEST(a, b) { … }`. A macro wrote its head.
+    fn written_by_macro(&self, node: Node, head: &Head) -> bool {
+        if node.child_by_field_name("type").is_some()
+            || head.conversion.is_some()
+            || !head.qualifier.is_empty()
+            || head.name.starts_with('~')
+            || head.name.starts_with("operator")
+        {
+            return false;
+        }
+        let class = match self.defs.last() {
+            Some(def) if def.kind == DefKind::Class => def.path.last(),
+            _ => None,
+        };
+        class != Some(&head.name)
+    }
+
     /// A function with a body, or with `= default` or `= delete`.
     fn function(&mut self, node: Node, outer: Node, friend: bool) {
         let head = node
@@ -1624,12 +1846,18 @@ impl<'a> Walker<'a> {
         };
         let params = self.parameters(head.parameters);
         let specifiers = self.specifiers(node);
-        let index =
-            self.function_symbol(node, outer, &head, specifiers, Body::Defined, friend, &params);
+        let index = self.function_symbol(
+            node,
+            outer,
+            &head,
+            specifiers,
+            Body::Defined,
+            friend,
+            &params,
+        );
 
         let scopes = std::mem::take(&mut self.scopes);
-        self.scopes
-            .push(params.bindings.iter().cloned().collect());
+        self.scopes.push(params.bindings.iter().cloned().collect());
         self.defs.push(Def {
             kind: DefKind::Function,
             index: Some(index),
@@ -1665,13 +1893,13 @@ impl<'a> Walker<'a> {
             };
             let arguments = item.named_child(1);
             let slot = self.out.calls.len();
-            let count = self.arguments(arguments);
+            let passed = self.arguments(arguments);
             let Some((name, qualifier, at)) = self.declared_name(name_node) else {
                 continue;
             };
             if arguments.is_some_and(|a| a.kind() == "argument_list") {
                 let qualifier = (!qualifier.is_empty()).then(|| qualifier.join("::"));
-                self.emit(slot, at, name, CallForm::New, qualifier, None, None, count);
+                self.emit(slot, at, name, CallForm::New, qualifier, None, None, passed);
             }
         }
     }
@@ -1753,17 +1981,26 @@ impl<'a> Walker<'a> {
                 if path.is_empty() || self.is_type_param(&path[0]) {
                     return TypeExpr::Unknown;
                 }
+                // The arguments of the last template on the path:
+                // `std::vector<Node*>::iterator` is known by them.
+                let mut args = Vec::new();
                 let mut last = node;
-                while let Some(name) = last
-                    .child_by_field_name("name")
-                    .filter(|_| last.kind() == "qualified_identifier")
-                {
-                    last = name;
+                loop {
+                    for part in [last.child_by_field_name("scope"), Some(last)] {
+                        let own = part
+                            .filter(|p| p.kind() != "qualified_identifier")
+                            .map(|p| self.template_arguments(p))
+                            .unwrap_or_default();
+                        if !own.is_empty() {
+                            args = own;
+                        }
+                    }
+                    match last.child_by_field_name("name") {
+                        Some(name) if last.kind() == "qualified_identifier" => last = name,
+                        _ => break,
+                    }
                 }
-                TypeExpr::Named {
-                    path,
-                    args: self.template_arguments(last),
-                }
+                TypeExpr::Named { path, args }
             }
             kind if is_record(kind) => match node.child_by_field_name("name") {
                 Some(name) => self.type_expr(name),
@@ -1826,6 +2063,10 @@ impl<'a> Walker<'a> {
             let Some(inner) = inner else { continue };
             if let Some(head) = self.function_head(inner) {
                 declares_function = true;
+                if self.written_by_macro(node, &head) && !specifiers.is_extern {
+                    // `DISALLOW_COPY(Name);` declares nothing by that name.
+                    continue;
+                }
                 let params = self.parameters(head.parameters);
                 let written = value.map(|v| self.text(v).trim());
                 let body = if is_zero(self, default_value) || is_zero(self, value) {
@@ -1843,6 +2084,7 @@ impl<'a> Walker<'a> {
             }
             let base = self
                 .declared_base(node, None)
+                .ty
                 .unwrap_or(TypeExpr::Unknown);
             let (name, ty) = self.declared(inner, base);
             if let Some(name) = name {
@@ -1936,17 +2178,15 @@ impl<'a> Walker<'a> {
                     // In C, and in C++ after `extern` or `void`, this is a
                     // prototype. Otherwise C++ reads `Slice key(GetKey(x));`
                     // this way: a variable with constructor arguments.
-                    let prototype = !self.cpp
-                        || specifiers.is_extern
-                        || base == TypeExpr::named("void");
+                    let prototype =
+                        !self.cpp || specifiers.is_extern || base == TypeExpr::named("void");
                     let name = declarator
                         .child_by_field_name("declarator")
                         .filter(|n| n.kind() == "identifier");
                     match name {
                         Some(name) if !prototype => {
                             self.bind(self.text(name), base.clone());
-                            if let Some(parameters) = declarator.child_by_field_name("parameters")
-                            {
+                            if let Some(parameters) = declarator.child_by_field_name("parameters") {
                                 self.arguments_read_as_parameters(parameters);
                             }
                         }
@@ -1997,7 +2237,8 @@ impl<'a> Walker<'a> {
             ) else {
                 continue;
             };
-            if name.kind() != "type_identifier" || declarator.kind() != "abstract_function_declarator"
+            if name.kind() != "type_identifier"
+                || declarator.kind() != "abstract_function_declarator"
             {
                 continue;
             }
@@ -2013,7 +2254,16 @@ impl<'a> Walker<'a> {
             self.arguments_read_as_parameters(inner);
             let text = self.text(name).to_string();
             let held = self.lookup(&text).cloned();
-            self.emit(slot, name, text, CallForm::Free, None, None, held, count);
+            self.emit(
+                slot,
+                name,
+                text,
+                CallForm::Free,
+                None,
+                None,
+                held,
+                (count, Vec::new()),
+            );
         }
     }
 
@@ -2083,7 +2333,7 @@ impl<'a> Walker<'a> {
         qualifier: Option<String>,
         receiver: Option<&str>,
         receiver_type: Option<TypeExpr>,
-        arg_count: u32,
+        arguments: (u32, Vec<TypeExpr>),
     ) {
         let position = name_node.start_position();
         let caller_index = self.caller();
@@ -2098,10 +2348,10 @@ impl<'a> Walker<'a> {
             form,
             qualifier,
             receiver: receiver.map(|r| compact(r, 120)),
-            receiver_type: receiver_type.filter(|t| t.depth() <= MAX_TYPE_DEPTH),
+            receiver_type: call_site(receiver_type, arguments.1),
             caller_index,
             module: self.namespace_path(),
-            arg_count: Some(arg_count),
+            arg_count: Some(arguments.0),
         };
         // Calls are kept in the order their names are written: a call comes
         // before the calls in its arguments.
@@ -2109,18 +2359,28 @@ impl<'a> Walker<'a> {
         self.out.calls.insert(slot, call);
     }
 
-    /// Read the arguments of a call; returns how many there are.
-    fn arguments(&mut self, arguments: Option<Node>) -> u32 {
-        let Some(arguments) = arguments else { return 0 };
+    /// Read the arguments of a call; returns how many there are and the
+    /// type of each, as far as it can be read.
+    fn arguments(&mut self, arguments: Option<Node>) -> (u32, Vec<TypeExpr>) {
+        let Some(arguments) = arguments else {
+            return (0, Vec::new());
+        };
         let mut cursor = arguments.walk();
         let items: Vec<Node> = arguments
             .named_children(&mut cursor)
             .filter(|c| c.kind() != "comment")
             .collect();
+        let mut types = Vec::with_capacity(items.len());
         for item in &items {
-            self.visit(*item);
+            types.push(match item.kind() {
+                "compound_statement" => {
+                    self.visit(*item);
+                    TypeExpr::Unknown
+                }
+                _ => self.expr(*item),
+            });
         }
-        items.len() as u32
+        (items.len() as u32, types)
     }
 
     fn is_arrow(&self, node: Node) -> bool {
@@ -2282,11 +2542,14 @@ impl<'a> Walker<'a> {
                 self.lambda(node);
                 callable()
             }
-            "field_identifier" | "type_identifier" | "primitive_type" | "true" | "false"
-            | "null" | "nullptr" | "string_literal" | "raw_string_literal" | "char_literal"
-            | "number_literal" | "concatenated_string" | "type_descriptor" | "comment" => {
-                TypeExpr::Unknown
+            "number_literal" => TypeExpr::named("int"),
+            "char_literal" => TypeExpr::named("char"),
+            "true" | "false" => TypeExpr::named("bool"),
+            "string_literal" | "raw_string_literal" | "concatenated_string" => {
+                pointer(TypeExpr::named("char"))
             }
+            "field_identifier" | "type_identifier" | "primitive_type" | "null" | "nullptr"
+            | "type_descriptor" | "comment" => TypeExpr::Unknown,
             _ => {
                 self.visit_children(node);
                 TypeExpr::Unknown
@@ -2328,12 +2591,14 @@ impl<'a> Walker<'a> {
         }
         let arguments = node.child_by_field_name("arguments");
         let slot = self.out.calls.len();
-        let count = self.arguments(arguments);
+        let passed = self.arguments(arguments);
         if array.is_none() {
             if let Some((name, qualifier, at)) = self.declared_name(type_node) {
-                if !self.is_type_param(&name) && !qualifier.first().is_some_and(|q| self.is_type_param(q)) {
+                if !self.is_type_param(&name)
+                    && !qualifier.first().is_some_and(|q| self.is_type_param(q))
+                {
                     let qualifier = (!qualifier.is_empty()).then(|| qualifier.join("::"));
-                    self.emit(slot, at, name, CallForm::New, qualifier, None, None, count);
+                    self.emit(slot, at, name, CallForm::New, qualifier, None, None, passed);
                 }
             }
         }
@@ -2374,7 +2639,7 @@ impl<'a> Walker<'a> {
                 let name = self.text(function).to_string();
                 let held = self.lookup(&name).cloned();
                 let slot = self.out.calls.len();
-                let count = self.arguments(arguments);
+                let passed = self.arguments(arguments);
                 self.emit(
                     slot,
                     function,
@@ -2383,7 +2648,7 @@ impl<'a> Walker<'a> {
                     None,
                     None,
                     held.clone(),
-                    count,
+                    passed,
                 );
                 match held {
                     Some(held) => TypeExpr::Call {
@@ -2416,7 +2681,7 @@ impl<'a> Walker<'a> {
                     return first.unwrap_or(TypeExpr::Unknown);
                 }
                 let slot = self.out.calls.len();
-                let count = self.arguments(arguments);
+                let passed = self.arguments(arguments);
                 self.emit(
                     slot,
                     name_node,
@@ -2425,7 +2690,7 @@ impl<'a> Walker<'a> {
                     None,
                     None,
                     None,
-                    count,
+                    passed,
                 );
                 made_by(&name, first).unwrap_or(TypeExpr::Call {
                     form: CallForm::Free,
@@ -2449,7 +2714,7 @@ impl<'a> Walker<'a> {
                 }
                 let first = self.template_arguments(last).into_iter().next();
                 let slot = self.out.calls.len();
-                let count = self.arguments(arguments);
+                let passed = self.arguments(arguments);
                 let written = if global {
                     format!("::{}", qualifier.join("::"))
                 } else {
@@ -2463,7 +2728,7 @@ impl<'a> Walker<'a> {
                     Some(written),
                     None,
                     None,
-                    count,
+                    passed,
                 );
                 let made = (qualifier.len() == 1 && qualifier[0] == "std")
                     .then(|| made_by(&name, first))
@@ -2495,7 +2760,7 @@ impl<'a> Walker<'a> {
                     return TypeExpr::Unknown;
                 };
                 let slot = self.out.calls.len();
-                let count = self.arguments(arguments);
+                let passed = self.arguments(arguments);
                 // `p->Base::f()` names the class whose `f` is meant.
                 let qualifier = (!qualifier.is_empty()).then(|| qualifier.join("::"));
                 self.emit(
@@ -2506,7 +2771,7 @@ impl<'a> Walker<'a> {
                     qualifier,
                     Some(self.text(argument)),
                     Some(receiver.clone()),
-                    count,
+                    passed,
                 );
                 TypeExpr::Call {
                     form: CallForm::Method,

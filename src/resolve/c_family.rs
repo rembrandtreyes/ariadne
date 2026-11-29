@@ -7,7 +7,8 @@
 //!
 //! - a function with internal linkage (`static`, an anonymous namespace) is
 //!   visible only in its own file and in files that include it;
-//! - overloads are told apart by the number of arguments;
+//! - overloads are told apart by the number of arguments, and by the types
+//!   of the arguments where declarations tell them;
 //! - when several definitions remain (two platforms, two branches of an
 //!   `#if`), the files the caller includes decide, and when they do not,
 //!   the call is `ambiguous`;
@@ -22,8 +23,8 @@ use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 
 use crate::parse::c_family::{
-    ANONYMOUS_NAMESPACE, CALLABLE, DECLARATION, DEFAULTS, MACRO, POINTER, PURE_VIRTUAL, SELF_TYPE,
-    VARIADIC,
+    call_site_parts, ANONYMOUS_NAMESPACE, CALLABLE, DECLARATION, DEFAULTS, MACRO, MACRO_DEFINED,
+    POINTER, PURE_VIRTUAL, SELF_TYPE, SPECIFIER, STATIC, VARIADIC,
 };
 use crate::parse::types::{BindingKind, CallForm, Language, TypeExpr};
 
@@ -42,12 +43,9 @@ enum Ty {
     /// An object of a class defined in the repository.
     Object(SymId),
     Pointer(Box<Ty>),
-    /// A type of the standard library or of another library, with its
-    /// template arguments.
+    /// A type the repository does not define, with its template arguments:
+    /// `std::vector<Node*>`, or a bare `string` or `FILE`.
     External(Vec<String>, Vec<Ty>),
-    /// A type name the repository does not define. Most often a library
-    /// type; possibly one the declarations read here do not show.
-    Unseen(String),
     /// What `begin()` of a library container gives: a position at an
     /// element of this type.
     Iterator(Box<Ty>),
@@ -70,6 +68,9 @@ struct Ctx {
     class: Option<SymId>,
     /// C rules: no overloading, no classes.
     c: bool,
+    /// The enclosing definition was written through a macro
+    /// (`TEST(a, b) { … }`): the class it belongs to cannot be read.
+    opaque: bool,
 }
 
 /// A `using`-directive, `using`-declaration or namespace alias.
@@ -127,6 +128,16 @@ enum Pick {
     Undefined(Vec<SymId>),
     /// Every candidate is internal to a file this one does not include.
     Hidden(Vec<SymId>),
+    /// No overload takes this many arguments.
+    Mismatch(Vec<SymId>),
+}
+
+/// What a call passes: how many arguments, and their types where the
+/// parser could describe them.
+#[derive(Clone, Copy)]
+struct Passed<'c> {
+    count: Option<u32>,
+    types: &'c [TypeExpr],
 }
 
 /// Files a file includes, directly or not.
@@ -135,6 +146,8 @@ struct Closure {
     /// False when an `#include "…"` on the way names no file of the
     /// repository: something may be visible that is not seen here.
     complete: bool,
+    /// The `using`s written in those files.
+    usings: Vec<(FileIdx, usize)>,
 }
 
 pub struct CFamilyResolver<'m> {
@@ -142,14 +155,15 @@ pub struct CFamilyResolver<'m> {
     includes: HashMap<FileIdx, Vec<FileIdx>>,
     /// Files with a quoted include that names no file of the repository.
     broken_includes: HashSet<FileIdx>,
+    /// Files some other file includes: headers.
+    included: HashSet<FileIdx>,
     /// Include closure of the file whose calls are being resolved.
     closure: RefCell<Option<(FileIdx, Closure)>>,
     namespaces: HashSet<Vec<String>>,
     /// Functions, classes, aliases and enums by namespace and name.
     scope: HashMap<Vec<String>, HashMap<String, Vec<SymId>>>,
-    /// File-level variables by namespace and name, with their file.
-    variables: HashMap<Vec<String>, HashMap<String, Vec<FileIdx>>>,
-    variable_types: HashMap<(Vec<String>, String), Vec<(FileIdx, TypeExpr)>>,
+    /// File-level variables by namespace and name, with file and type.
+    variables: HashMap<Vec<String>, HashMap<String, Vec<(FileIdx, TypeExpr)>>>,
     macros: HashMap<String, Vec<SymId>>,
     classes: HashMap<Vec<String>, Vec<SymId>>,
     class_path: HashMap<SymId, Vec<String>>,
@@ -164,6 +178,12 @@ pub struct CFamilyResolver<'m> {
     /// Functions at namespace level and member functions, by name.
     free_functions: HashMap<String, Vec<SymId>>,
     member_functions: HashMap<String, Vec<SymId>>,
+    /// Functions a macro makes `static`: `local int f()` after
+    /// `#define local static`.
+    internal: HashSet<SymId>,
+    /// Names of the classes, aliases, enums and namespaces of the
+    /// repository, wherever they are declared.
+    scope_names: HashSet<String>,
 }
 
 fn is_c_family(language: Option<Language>) -> bool {
@@ -238,6 +258,55 @@ fn is_primitive(name: &str) -> bool {
     })
 }
 
+/// Types of the standard library that are commonly written without
+/// `std::`, after a `using`.
+fn is_standard_type(name: &str) -> bool {
+    matches!(
+        name,
+        "string"
+            | "wstring"
+            | "string_view"
+            | "vector"
+            | "deque"
+            | "list"
+            | "forward_list"
+            | "array"
+            | "map"
+            | "multimap"
+            | "unordered_map"
+            | "set"
+            | "multiset"
+            | "unordered_set"
+            | "queue"
+            | "priority_queue"
+            | "stack"
+            | "pair"
+            | "tuple"
+            | "optional"
+            | "variant"
+            | "unique_ptr"
+            | "shared_ptr"
+            | "weak_ptr"
+            | "function"
+            | "atomic"
+            | "mutex"
+            | "thread"
+            | "condition_variable"
+            | "bitset"
+            | "ostream"
+            | "istream"
+            | "iostream"
+            | "ostringstream"
+            | "istringstream"
+            | "stringstream"
+            | "ofstream"
+            | "ifstream"
+            | "fstream"
+            | "exception"
+            | "FILE"
+    )
+}
+
 /// A key that is the same for a parameter type however it is qualified:
 /// `const leveldb::Slice&` and `Slice` agree.
 fn type_key(ty: &TypeExpr) -> String {
@@ -258,17 +327,44 @@ fn type_key(ty: &TypeExpr) -> String {
     }
 }
 
+/// Are these the same type, as far as both can be read? `None` when one
+/// of them cannot.
+fn same_type(a: &Ty, b: &Ty) -> Option<bool> {
+    match (a, b) {
+        (Ty::Unknown, _) | (_, Ty::Unknown) => None,
+        (Ty::Object(x), Ty::Object(y)) => Some(x == y),
+        (Ty::Pointer(x), Ty::Pointer(y)) | (Ty::Iterator(x), Ty::Iterator(y)) => same_type(x, y),
+        (Ty::External(x, xs), Ty::External(y, ys)) => {
+            if x.last() != y.last() || xs.len() != ys.len() {
+                return Some(false);
+            }
+            let mut all = Some(true);
+            for (p, q) in xs.iter().zip(ys) {
+                match same_type(p, q) {
+                    Some(true) => {}
+                    Some(false) => return Some(false),
+                    None => all = None,
+                }
+            }
+            all
+        }
+        // `int` and `long` are not told apart here.
+        (Ty::Primitive, Ty::Primitive) | (Ty::Callable, Ty::Callable) => None,
+        _ => Some(false),
+    }
+}
+
 impl<'m> CFamilyResolver<'m> {
     pub fn new(model: &'m Model) -> Self {
         let mut resolver = Self {
             m: model,
             includes: HashMap::new(),
             broken_includes: HashSet::new(),
+            included: HashSet::new(),
             closure: RefCell::new(None),
             namespaces: HashSet::new(),
             scope: HashMap::new(),
             variables: HashMap::new(),
-            variable_types: HashMap::new(),
             macros: HashMap::new(),
             classes: HashMap::new(),
             class_path: HashMap::new(),
@@ -279,6 +375,8 @@ impl<'m> CFamilyResolver<'m> {
             usings: HashMap::new(),
             free_functions: HashMap::new(),
             member_functions: HashMap::new(),
+            internal: HashSet::new(),
+            scope_names: HashSet::new(),
         };
         let files: Vec<FileIdx> = (0..model.files.len())
             .filter(|&f| is_c_family(model.files[f].language))
@@ -308,9 +406,11 @@ impl<'m> CFamilyResolver<'m> {
                         resolver.namespaces.insert(path);
                     }
                     Kind::Class | Kind::Enum | Kind::TypeAlias | Kind::Function | Kind::Method => {
-                        let class_parent = s
-                            .parent
-                            .filter(|&p| model.symbols[p].kind == Kind::Class);
+                        let class_parent =
+                            s.parent.filter(|&p| model.symbols[p].kind == Kind::Class);
+                        if is_type(s.kind) {
+                            resolver.scope_names.insert(s.name.clone());
+                        }
                         if s.facts.owner.is_some() {
                             qualified.push(sym);
                         } else if let Some(parent) = class_parent {
@@ -328,6 +428,8 @@ impl<'m> CFamilyResolver<'m> {
                 }
             }
         }
+        let segments: Vec<String> = resolver.namespaces.iter().flatten().cloned().collect();
+        resolver.scope_names.extend(segments);
         // Classes nested in classes: their paths follow their parents'.
         for &file in &files {
             for &sym in &model.files[file].symbols {
@@ -348,6 +450,7 @@ impl<'m> CFamilyResolver<'m> {
                 break;
             }
         }
+        resolver.read_specifiers(&files);
 
         for &file in &files {
             let info = &model.files[file];
@@ -362,17 +465,11 @@ impl<'m> CFamilyResolver<'m> {
                             .or_insert_with(|| field.ty.clone());
                     }
                     None => {
-                        let ns = without_anonymous(&field.module);
                         resolver
                             .variables
-                            .entry(ns.clone())
+                            .entry(without_anonymous(&field.module))
                             .or_default()
                             .entry(field.name.clone())
-                            .or_default()
-                            .push(file);
-                        resolver
-                            .variable_types
-                            .entry((ns, field.name.clone()))
                             .or_default()
                             .push((file, field.ty.clone()));
                     }
@@ -427,10 +524,10 @@ impl<'m> CFamilyResolver<'m> {
     fn add_member(&mut self, class: SymId, sym: SymId) {
         let s = &self.m.symbols[sym];
         if s.kind.is_callable() {
-            self.member_functions
-                .entry(s.name.clone())
-                .or_default()
-                .push(sym);
+            let list = self.member_functions.entry(s.name.clone()).or_default();
+            if !list.contains(&sym) {
+                list.push(sym);
+            }
         }
         let list = self
             .members
@@ -479,7 +576,10 @@ impl<'m> CFamilyResolver<'m> {
     /// up from the namespace the definition is written in, outwards.
     fn place_qualified(&mut self, sym: SymId) -> bool {
         let s = &self.m.symbols[sym];
-        let Some(TypeExpr::Named { path: qualifier, .. }) = &s.facts.owner else {
+        let Some(TypeExpr::Named {
+            path: qualifier, ..
+        }) = &s.facts.owner
+        else {
             return true;
         };
         let ns = without_anonymous(&s.facts.module);
@@ -504,6 +604,31 @@ impl<'m> CFamilyResolver<'m> {
             }
         }
         false
+    }
+
+    /// A function declared with a macro among its specifiers is `static`
+    /// when every definition of that macro expands to `static`.
+    fn read_specifiers(&mut self, files: &[FileIdx]) {
+        for &file in files {
+            for &sym in &self.m.files[file].symbols {
+                let s = &self.m.symbols[sym];
+                if !s.kind.is_callable() {
+                    continue;
+                }
+                let made_static = s
+                    .decorators
+                    .iter()
+                    .filter_map(|d| d.strip_prefix(SPECIFIER))
+                    .any(|name| {
+                        self.macros.get(name).is_some_and(|definitions| {
+                            definitions.iter().all(|&m| has(&self.m.symbols[m], STATIC))
+                        })
+                    });
+                if made_static {
+                    self.internal.insert(sym);
+                }
+            }
+        }
     }
 
     fn read_includes(&mut self, files: &[FileIdx]) {
@@ -531,6 +656,7 @@ impl<'m> CFamilyResolver<'m> {
                     }
                 }
             }
+            self.included.extend(found.iter().copied());
             self.includes.insert(file, found);
         }
     }
@@ -593,17 +719,26 @@ impl<'m> CFamilyResolver<'m> {
     fn compute_closure(&self, root: FileIdx) -> Closure {
         let mut files = HashSet::new();
         let mut complete = true;
+        let mut usings = Vec::new();
         let mut pending = vec![root];
         while let Some(file) = pending.pop() {
             if !files.insert(file) {
                 continue;
             }
             complete &= !self.broken_includes.contains(&file);
+            if let Some(list) = self.usings.get(&file) {
+                usings.extend((0..list.len()).map(|i| (file, i)));
+            }
             if let Some(next) = self.includes.get(&file) {
                 pending.extend(next.iter().copied());
             }
         }
-        Closure { files, complete }
+        usings.sort_unstable();
+        Closure {
+            files,
+            complete,
+            usings,
+        }
     }
 
     fn with_closure<R>(&self, root: FileIdx, read: impl FnOnce(&Closure) -> R) -> R {
@@ -624,15 +759,18 @@ impl<'m> CFamilyResolver<'m> {
         root == file || self.with_closure(root, |closure| closure.files.contains(&file))
     }
 
-    fn includes_resolved(&self, root: FileIdx) -> bool {
-        self.with_closure(root, |closure| closure.complete)
+    /// Is everything this file can see known? Not when one of its includes
+    /// could not be found, and not for a header, which also sees what the
+    /// files including it declare before it.
+    fn sees_all_it_can(&self, root: FileIdx) -> bool {
+        !self.included.contains(&root) && self.with_closure(root, |closure| closure.complete)
     }
 
     /// May a call in `ctx` name this definition at all? One with internal
     /// linkage is visible only where its file is included.
     fn linked_in(&self, sym: SymId, ctx: &Ctx) -> bool {
         let s = &self.m.symbols[sym];
-        s.exported || self.sees(ctx.root, s.file)
+        (s.exported && !self.internal.contains(&sym)) || self.sees(ctx.root, s.file)
     }
 
     fn path(&self, file: FileIdx) -> &str {
@@ -684,12 +822,21 @@ impl<'m> CFamilyResolver<'m> {
                 self.class_of(caller, call.file)
             }
         });
+        // A lambda or a local class sits inside the definition the macro wrote.
+        let mut opaque = false;
+        let mut current = call.caller;
+        for _ in 0..32 {
+            let Some(sym) = current else { break };
+            opaque |= has(&self.m.symbols[sym], MACRO_DEFINED);
+            current = self.m.symbols[sym].parent;
+        }
         Ctx {
             root: call.file,
             file: call.file,
             ns: without_anonymous(&call.module),
             class,
             c: self.m.files[call.file].language == Some(Language::C),
+            opaque,
         }
     }
 
@@ -707,6 +854,7 @@ impl<'m> CFamilyResolver<'m> {
                 self.class_of(sym, from.root)
             },
             c: from.c,
+            opaque: false,
         }
     }
 
@@ -723,6 +871,34 @@ impl<'m> CFamilyResolver<'m> {
         self.one_of(outer, root)
     }
 
+    /// Is this name a template parameter where the call is written?
+    fn is_type_parameter(&self, name: &str, call: &CallRow, ctx: &Ctx) -> bool {
+        let declares = |sym: SymId| {
+            self.m.symbols[sym]
+                .facts
+                .type_params
+                .iter()
+                .any(|(param, _)| param == name)
+        };
+        let mut current = call.caller;
+        for _ in 0..32 {
+            let Some(sym) = current else { break };
+            if declares(sym) {
+                return true;
+            }
+            current = self.m.symbols[sym].parent;
+        }
+        let mut class = ctx.class;
+        for _ in 0..16 {
+            let Some(current) = class else { break };
+            if declares(current) {
+                return true;
+            }
+            class = self.enclosing_class(current, ctx.root);
+        }
+        false
+    }
+
     // ------------------------------------------------------------------
     // Names
     // ------------------------------------------------------------------
@@ -735,18 +911,41 @@ impl<'m> CFamilyResolver<'m> {
             .find(|path| self.namespaces.contains(path))
     }
 
-    fn usings_at<'s>(&'s self, ctx: &Ctx, level: &'s [String]) -> impl Iterator<Item = &'s Using> {
-        let own = self.usings.get(&ctx.file);
-        let root = self.usings.get(&ctx.root).filter(|_| ctx.root != ctx.file);
-        own.into_iter()
-            .chain(root)
-            .flatten()
-            .filter(move |u| u.level == level)
+    /// The `using`s in effect in one namespace: those written there in the
+    /// file being read and in the files the caller includes.
+    fn usings_at(&self, ctx: &Ctx, level: &[String]) -> Vec<&Using> {
+        let at_level = |file: FileIdx, index: usize| {
+            self.usings
+                .get(&file)
+                .and_then(|list| list.get(index))
+                .filter(|using| using.level == level)
+        };
+        let mut pairs: Vec<(FileIdx, usize)> = self.with_closure(ctx.root, |closure| {
+            closure
+                .usings
+                .iter()
+                .copied()
+                .filter(|&(file, index)| at_level(file, index).is_some())
+                .collect()
+        });
+        if !self.sees(ctx.root, ctx.file) {
+            let own = self.usings.get(&ctx.file).map_or(0, Vec::len);
+            pairs.extend((0..own).map(|index| (ctx.file, index)));
+        }
+        pairs
+            .into_iter()
+            .filter_map(|(file, index)| at_level(file, index))
+            .collect()
     }
 
     /// Symbols of this name declared in one namespace, and those made
     /// visible there by `using`.
-    fn at_level(&self, level: &[String], name: &str, ctx: &Ctx) -> (Vec<SymId>, Option<Vec<String>>) {
+    fn at_level(
+        &self,
+        level: &[String],
+        name: &str,
+        ctx: &Ctx,
+    ) -> (Vec<SymId>, Option<Vec<String>>) {
         let mut found: Vec<SymId> = self
             .scope
             .get(level)
@@ -784,6 +983,13 @@ impl<'m> CFamilyResolver<'m> {
         (found, outside)
     }
 
+    fn variable_at(&self, level: &[String], name: &str, ctx: &Ctx) -> bool {
+        self.variables
+            .get(level)
+            .and_then(|names| names.get(name))
+            .is_some_and(|declared| declared.iter().any(|(file, _)| self.sees(ctx.root, *file)))
+    }
+
     /// An unqualified name, looked up from the innermost namespace out.
     fn lookup_name(&self, name: &str, ctx: &Ctx) -> Named {
         for end in (0..=ctx.ns.len()).rev() {
@@ -792,12 +998,7 @@ impl<'m> CFamilyResolver<'m> {
             if !found.is_empty() {
                 return Named::Symbols(found);
             }
-            let variable = self
-                .variables
-                .get(level)
-                .and_then(|names| names.get(name))
-                .is_some_and(|files| files.iter().any(|&f| self.sees(ctx.root, f)));
-            if variable {
+            if self.variable_at(level, name, ctx) {
                 return Named::Variable;
             }
             if let Some(path) = outside {
@@ -867,6 +1068,26 @@ impl<'m> CFamilyResolver<'m> {
         }
     }
 
+    /// Is `class` the class `base` or derived from it?
+    fn derives_from(&self, class: SymId, base: SymId, ctx: &Ctx, depth: u32) -> bool {
+        if class == base {
+            return true;
+        }
+        if depth > 8 {
+            return false;
+        }
+        let Some(bases) = self.bases.get(&class) else {
+            return false;
+        };
+        let inside = self.ctx_of(class, ctx);
+        bases
+            .iter()
+            .any(|parent| match self.eval(parent, &inside, depth + 1) {
+                Ty::Object(p) => self.derives_from(p, base, ctx, depth + 1),
+                _ => false,
+            })
+    }
+
     // ------------------------------------------------------------------
     // Types
     // ------------------------------------------------------------------
@@ -875,6 +1096,13 @@ impl<'m> CFamilyResolver<'m> {
         syms.iter()
             .copied()
             .filter(|&s| is_type(self.m.symbols[s].kind))
+            .collect()
+    }
+
+    fn functions_in(&self, syms: &[SymId]) -> Vec<SymId> {
+        syms.iter()
+            .copied()
+            .filter(|&s| self.m.symbols[s].kind.is_callable())
             .collect()
     }
 
@@ -965,7 +1193,8 @@ impl<'m> CFamilyResolver<'m> {
             return ScopeRef::Namespace(Vec::new());
         };
         let mut scope = self.lookup_first(first, ctx, depth);
-        if matches!(scope, ScopeRef::Missing) && !rest.is_empty() {
+        let unknown_here = matches!(scope, ScopeRef::Missing);
+        if unknown_here && !rest.is_empty() && !self.scope_names.contains(first) {
             // `std::…`, `testing::…`: the first name is no namespace or
             // class of the repository.
             return ScopeRef::External(path.to_vec());
@@ -1058,22 +1287,31 @@ impl<'m> CFamilyResolver<'m> {
                 _ => {}
             }
         }
-        match self.lookup_type(path, ctx, depth) {
-            TypeRef::Class(class) => Ty::Object(class),
-            TypeRef::Alias(alias) => self.alias_target(alias, ctx, depth),
-            TypeRef::Enum => Ty::Primitive,
-            TypeRef::Ambiguous(_) => Ty::Unknown,
-            TypeRef::External(path) => {
-                if path.last().is_some_and(|name| name == "function") {
-                    return Ty::Callable;
-                }
-                let args = args.iter().map(|a| self.eval(a, ctx, depth + 1)).collect();
-                Ty::External(path, args)
-            }
+        let outside = match self.lookup_type(path, ctx, depth) {
+            TypeRef::Class(class) => return Ty::Object(class),
+            TypeRef::Alias(alias) => return self.alias_target(alias, ctx, depth),
+            TypeRef::Enum => return Ty::Primitive,
+            TypeRef::Ambiguous(_) => return Ty::Unknown,
+            TypeRef::External(path) => path,
             TypeRef::Missing => match path {
-                [only] => Ty::Unseen(only.clone()),
-                _ => Ty::Unknown,
+                // A class of that name exists, out of scope here: which
+                // type this is cannot be told.
+                [only] if !self.scope_names.contains(only) => vec![only.clone()],
+                _ => return Ty::Unknown,
             },
+        };
+        let args: Vec<Ty> = args.iter().map(|a| self.eval(a, ctx, depth + 1)).collect();
+        match outside.last().map(String::as_str) {
+            Some("function") => Ty::Callable,
+            Some("iterator" | "const_iterator" | "reverse_iterator" | "const_reverse_iterator")
+                if outside.len() >= 2 =>
+            {
+                match iterated(&outside[..outside.len() - 1], &args) {
+                    Ty::Unknown => Ty::External(outside, args),
+                    element => Ty::Iterator(Box::new(element)),
+                }
+            }
+            _ => Ty::External(outside, args),
         }
     }
 
@@ -1124,8 +1362,7 @@ impl<'m> CFamilyResolver<'m> {
     }
 
     fn variable_type(&self, namespace: &[String], name: &str, ctx: &Ctx, depth: u32) -> Ty {
-        let key = (namespace.to_vec(), name.to_string());
-        let Some(declared) = self.variable_types.get(&key) else {
+        let Some(declared) = self.variables.get(namespace).and_then(|n| n.get(name)) else {
             return Ty::Unknown;
         };
         let mut result: Option<Ty> = None;
@@ -1139,6 +1376,7 @@ impl<'m> CFamilyResolver<'m> {
                 ns: namespace.to_vec(),
                 class: None,
                 c: ctx.c,
+                opaque: false,
             };
             let ty = self.eval(ty, &inside, depth + 1);
             match &result {
@@ -1260,7 +1498,7 @@ impl<'m> CFamilyResolver<'m> {
                 let found = self.member(*class, name, ctx, depth + 1);
                 self.result_of(&found.methods, ctx, depth)
             }
-            // `begin(array)`-like access on a plain array.
+            // What a range-based `for` over a plain array starts from.
             Ty::Pointer(_) if name == "begin" => receiver.clone(),
             Ty::External(path, args) => library_method(path, args, name),
             _ => Ty::Unknown,
@@ -1294,11 +1532,7 @@ impl<'m> CFamilyResolver<'m> {
     }
 
     fn result_of_named(&self, syms: &[SymId], ctx: &Ctx, depth: u32) -> Ty {
-        let functions: Vec<SymId> = syms
-            .iter()
-            .copied()
-            .filter(|&s| self.m.symbols[s].kind.is_callable())
-            .collect();
+        let functions = self.functions_in(syms);
         if !functions.is_empty() {
             return self.result_of(&functions, ctx, depth);
         }
@@ -1357,7 +1591,9 @@ impl<'m> CFamilyResolver<'m> {
         // is only declared and one other is only defined, they are one.
         let defined = |members: &[SymId]| members.iter().any(|&f| has_body(&self.m.symbols[f]));
         let declared = |members: &[SymId]| members.iter().any(|&f| !has_body(&self.m.symbols[f]));
-        let arities: HashSet<usize> = groups.iter().map(|(arity, _, _)| *arity).collect();
+        let mut arities: Vec<usize> = groups.iter().map(|(arity, _, _)| *arity).collect();
+        arities.sort_unstable();
+        arities.dedup();
         for arity in arities {
             let only_declared: Vec<usize> = (0..groups.len())
                 .filter(|&i| groups[i].0 == arity && !defined(&groups[i].2))
@@ -1365,7 +1601,8 @@ impl<'m> CFamilyResolver<'m> {
             let only_defined: Vec<usize> = (0..groups.len())
                 .filter(|&i| groups[i].0 == arity && !declared(&groups[i].2))
                 .collect();
-            if let ([declaration], [definition]) = (only_declared.as_slice(), only_defined.as_slice())
+            if let ([declaration], [definition]) =
+                (only_declared.as_slice(), only_defined.as_slice())
             {
                 let moved = std::mem::take(&mut groups[*definition].2);
                 groups[*declaration].2.extend(moved);
@@ -1397,8 +1634,64 @@ impl<'m> CFamilyResolver<'m> {
         arguments + defaults >= parameters && (variadic || arguments <= parameters)
     }
 
+    /// The parameter types of an overload, read where it is declared.
+    fn parameter_types(&self, overload: &[SymId], ctx: &Ctx) -> Vec<Ty> {
+        let Some(&function) = overload.first() else {
+            return Vec::new();
+        };
+        let inside = self.ctx_of(function, ctx);
+        self.m.symbols[function]
+            .facts
+            .params
+            .iter()
+            .map(|p| self.eval(p, &inside, 1))
+            .collect()
+    }
+
+    /// Drop the overloads an argument's type rules out. Where one overload
+    /// takes exactly the type passed, the language prefers it to any that
+    /// would need a conversion; an argument or parameter whose type cannot
+    /// be read rules nothing out.
+    fn by_argument_types(
+        &self,
+        overloads: Vec<Vec<SymId>>,
+        passed: Passed,
+        ctx: &Ctx,
+    ) -> Vec<Vec<SymId>> {
+        if overloads.len() < 2 || passed.types.is_empty() {
+            return overloads;
+        }
+        let arguments: Vec<Ty> = passed.types.iter().map(|a| self.eval(a, ctx, 1)).collect();
+        if arguments.iter().all(|a| *a == Ty::Unknown) {
+            return overloads;
+        }
+        let parameters: Vec<Vec<Ty>> = overloads
+            .iter()
+            .map(|o| self.parameter_types(o, ctx))
+            .collect();
+        let mut keep = vec![true; overloads.len()];
+        for (index, argument) in arguments.iter().enumerate() {
+            let fits: Vec<Option<bool>> = parameters
+                .iter()
+                .map(|p| p.get(index).and_then(|p| same_type(argument, p)))
+                .collect();
+            if fits.contains(&Some(true)) {
+                for (overload, fit) in fits.iter().enumerate() {
+                    if *fit == Some(false) {
+                        keep[overload] = false;
+                    }
+                }
+            }
+        }
+        overloads
+            .into_iter()
+            .zip(keep)
+            .filter_map(|(overload, kept)| kept.then_some(overload))
+            .collect()
+    }
+
     /// The definition a call of these same-named functions runs.
-    fn pick(&self, functions: &[SymId], arguments: Option<u32>, ctx: &Ctx) -> Pick {
+    fn pick(&self, functions: &[SymId], passed: Passed, ctx: &Ctx) -> Pick {
         let linked: Vec<SymId> = functions
             .iter()
             .copied()
@@ -1413,15 +1706,12 @@ impl<'m> CFamilyResolver<'m> {
         } else {
             self.overloads(&linked)
         };
-        if let (Some(arguments), false) = (arguments, ctx.c) {
-            let fitting: Vec<Vec<SymId>> = overloads
-                .iter()
-                .filter(|o| self.accepts(o, arguments))
-                .cloned()
-                .collect();
-            if !fitting.is_empty() {
-                overloads = fitting;
+        if let (Some(count), false) = (passed.count, ctx.c) {
+            overloads.retain(|o| self.accepts(o, count));
+            if overloads.is_empty() {
+                return Pick::Mismatch(functions.to_vec());
             }
+            overloads = self.by_argument_types(overloads, passed, ctx);
         }
         let definitions = |overload: &[SymId]| -> Vec<SymId> {
             let bodies: Vec<SymId> = overload
@@ -1506,7 +1796,10 @@ impl<'m> CFamilyResolver<'m> {
         if self.sees(ctx.root, file) {
             return (
                 Label::Import,
-                format!("`{name}` is defined in `{}`, which this file includes", self.path(file)),
+                format!(
+                    "`{name}` is defined in `{}`, which this file includes",
+                    self.path(file)
+                ),
             );
         }
         let header = group
@@ -1546,6 +1839,10 @@ impl<'m> CFamilyResolver<'m> {
         out
     }
 
+    fn is_function_name(&self, name: &str) -> bool {
+        self.free_functions.contains_key(name) || self.member_functions.contains_key(name)
+    }
+
     fn unknown(&self, name: &str, why: impl Into<String>) -> Decision {
         let mut decision = Decision::unlinked(Label::Unknown, why);
         decision.candidates = self.same_named(name);
@@ -1569,90 +1866,155 @@ impl<'m> CFamilyResolver<'m> {
     /// Every candidate has internal linkage in a file this one does not
     /// include.
     fn hidden(&self, name: &str, candidates: &[SymId], ctx: &Ctx) -> Decision {
-        if self.includes_resolved(ctx.root) {
+        if self.sees_all_it_can(ctx.root) {
             Self::external(format!(
                 "`{name}` is defined in the repository only with internal linkage, in files this one does not include"
             ))
         } else {
             let mut decision = Decision::unlinked(
                 Label::Unknown,
-                format!("`{name}` has internal linkage elsewhere, and not every include of this file could be read"),
+                format!(
+                    "`{name}` has internal linkage elsewhere, and what this file can see is not fully known"
+                ),
             );
             decision.candidates = candidates.iter().copied().take(MAX_CANDIDATES).collect();
             decision
         }
     }
 
-    /// A call of functions found by scope rules.
-    fn function_decision(
-        &self,
-        functions: &[SymId],
-        call: &CallRow,
-        ctx: &Ctx,
-        qualified: bool,
-    ) -> Decision {
-        let name = &call.callee_name;
-        match self.pick(functions, call.arg_count, ctx) {
-            Pick::One(target) => {
-                let (label, why) = self.file_label(target, functions, ctx);
-                if qualified {
-                    let qualifier = call.qualifier.as_deref().unwrap_or_default();
-                    Decision::linked(
-                        target,
-                        Label::Qualified,
-                        format!("`{qualifier}::{name}` names it"),
-                    )
-                } else {
-                    Decision::linked(target, label, why)
-                }
-            }
+    /// The verdict on a call whose functions were found but not decided.
+    fn unpicked(&self, pick: Pick, name: &str, ctx: &Ctx) -> Decision {
+        match pick {
+            Pick::One(_) => self.unknown(name, format!("`{name}` was found and not linked")),
             Pick::Several(candidates) => Decision::ambiguous(
                 candidates,
                 format!("several definitions of `{name}` fit this call"),
             ),
             Pick::Undefined(declarations) => self.undefined(&declarations, name),
             Pick::Hidden(candidates) => self.hidden(name, &candidates, ctx),
+            Pick::Mismatch(candidates) => {
+                let mut decision = Decision::unlinked(
+                    Label::Unknown,
+                    format!("no declaration of `{name}` in scope takes this many arguments"),
+                );
+                decision.candidates = candidates
+                    .into_iter()
+                    .filter(|&f| has_body(&self.m.symbols[f]))
+                    .take(MAX_CANDIDATES)
+                    .collect();
+                decision
+            }
+        }
+    }
+
+    /// A call of functions found by scope rules. `why` says how they were
+    /// found when it was not by plain lookup.
+    fn function_decision(
+        &self,
+        functions: &[SymId],
+        call: &CallRow,
+        passed: Passed,
+        ctx: &Ctx,
+        why: Option<String>,
+    ) -> Decision {
+        match self.pick(functions, passed, ctx) {
+            Pick::One(target) => {
+                let (label, found) = self.file_label(target, functions, ctx);
+                match why {
+                    Some(why) if call.form == CallForm::Path || call.qualifier.is_some() => {
+                        Decision::linked(target, Label::Qualified, why)
+                    }
+                    Some(why) => Decision::linked(target, Label::Scope, why),
+                    None => Decision::linked(target, label, found),
+                }
+            }
+            other => self.unpicked(other, &call.callee_name, ctx),
         }
     }
 
     /// A call of member functions found in the receiver's class.
-    fn method_decision(&self, methods: &[SymId], call: &CallRow, ctx: &Ctx, why: &str) -> Decision {
-        let name = &call.callee_name;
-        match self.pick(methods, call.arg_count, ctx) {
+    fn method_decision(
+        &self,
+        methods: &[SymId],
+        call: &CallRow,
+        passed: Passed,
+        ctx: &Ctx,
+        why: &str,
+    ) -> Decision {
+        match self.pick(methods, passed, ctx) {
             Pick::One(target) => {
-                let label = if call.form == CallForm::Path {
+                let label = if call.form == CallForm::Path || call.qualifier.is_some() {
                     Label::Qualified
                 } else {
                     Label::ReceiverType
                 };
                 Decision::linked(target, label, why)
             }
-            Pick::Several(candidates) => Decision::ambiguous(
-                candidates,
-                format!("several definitions of `{name}` fit this call"),
-            ),
-            Pick::Undefined(declarations) => self.undefined(&declarations, name),
-            Pick::Hidden(candidates) => self.hidden(name, &candidates, ctx),
+            other => self.unpicked(other, &call.callee_name, ctx),
+        }
+    }
+
+    /// The constructor a call selects, when that can be told. A class
+    /// always has a copy constructor, declared or not: a single argument
+    /// selects a declared constructor only when its type is known not to
+    /// be the class itself.
+    fn constructor(&self, class: SymId, passed: Passed, ctx: &Ctx) -> Option<SymId> {
+        let class_name = &self.m.symbols[class].name;
+        let constructors: Vec<SymId> = self
+            .members
+            .get(&class)
+            .and_then(|m| m.get(class_name))
+            .map(|syms| self.functions_in(syms))
+            .unwrap_or_default();
+        if constructors.is_empty() {
+            return None;
+        }
+        let mut candidates = constructors;
+        if passed.count == Some(1) {
+            let argument = passed
+                .types
+                .first()
+                .map(|a| self.eval(a, ctx, 1))
+                .unwrap_or(Ty::Unknown);
+            let copies = match argument {
+                Ty::Unknown => return None,
+                Ty::Object(other) => self.derives_from(other, class, ctx, 0),
+                _ => false,
+            };
+            if copies {
+                // A declared copy constructor takes the class itself.
+                candidates.retain(|&c| {
+                    let params = self.parameter_types(&[c], ctx);
+                    params.len() == 1 && params[0] == Ty::Object(class)
+                });
+                if candidates.is_empty() {
+                    return None;
+                }
+            }
+        }
+        match self.pick(&candidates, passed, ctx) {
+            Pick::One(target) => Some(target),
+            _ => None,
         }
     }
 
     /// `Name(args)` or `new Name(args)` where `Name` is a type. The call
     /// runs the constructor the arguments select; when that cannot be
     /// told, or the class declares none, what is constructed is the class.
-    fn construct(&self, types: &[SymId], call: &CallRow, ctx: &Ctx, qualified: bool) -> Decision {
+    fn construct(&self, types: &[SymId], call: &CallRow, passed: Passed, ctx: &Ctx) -> Decision {
         let name = &call.callee_name;
         let class = match self.choose(types, ctx) {
             TypeRef::Class(class) => class,
             TypeRef::Alias(alias) => match self.alias_target(alias, ctx, 0) {
                 Ty::Object(class) => class,
                 Ty::Unknown => {
-                    return self.unknown(name, format!("what the alias `{name}` names is not known"))
+                    return self
+                        .unknown(name, format!("what the alias `{name}` names is not known"))
                 }
                 _ => {
-                    return Decision::unlinked(
-                        Label::External,
-                        format!("`{name}` is an alias of a type outside the repository"),
-                    )
+                    return Self::external(format!(
+                        "`{name}` is an alias of a type outside the repository"
+                    ))
                 }
             },
             TypeRef::Ambiguous(candidates) => {
@@ -1668,43 +2030,75 @@ impl<'m> CFamilyResolver<'m> {
                 )
             }
         };
-        let class_name = &self.m.symbols[class].name;
-        let constructors: Vec<SymId> = self
-            .members
-            .get(&class)
-            .and_then(|m| m.get(class_name))
-            .map(|syms| {
-                syms.iter()
-                    .copied()
-                    .filter(|&s| self.m.symbols[s].kind.is_callable())
-                    .collect()
-            })
-            .unwrap_or_default();
-        let (target, what) = match self.pick(&constructors, call.arg_count, ctx) {
-            Pick::One(constructor) if !constructors.is_empty() => (constructor, "constructor"),
-            _ => (class, "class"),
+        let (target, what) = match self.constructor(class, passed, ctx) {
+            Some(constructor) => (constructor, "its constructor"),
+            None => (class, "the class"),
         };
-        if qualified {
-            let qualifier = call.qualifier.as_deref().unwrap_or_default();
+        if let Some(qualifier) = call.qualifier.as_deref() {
             return Decision::linked(
                 target,
                 Label::Qualified,
-                format!("`{qualifier}::{name}` names the {what}"),
+                format!("`{qualifier}::{name}` names {what}"),
             );
         }
         let (label, why) = self.file_label(class, &[class], ctx);
-        Decision::linked(target, label, format!("{why}; the call constructs it"))
+        Decision::linked(target, label, format!("{why}; the call runs {what}"))
+    }
+
+    /// The namespaces of the classes passed as arguments: a function
+    /// declared beside the class of an argument is found through it.
+    fn argument_namespaces(&self, passed: Passed, ctx: &Ctx) -> Vec<Vec<String>> {
+        let mut out: Vec<Vec<String>> = Vec::new();
+        for argument in passed.types {
+            let mut ty = self.eval(argument, ctx, 1);
+            while let Ty::Pointer(inner) = ty {
+                ty = *inner;
+            }
+            let Ty::Object(class) = ty else { continue };
+            let namespace = without_anonymous(&self.m.symbols[class].facts.module);
+            if !out.contains(&namespace) {
+                out.push(namespace);
+            }
+        }
+        out
     }
 
     /// A name that scope rules do not reach.
-    fn unreached(&self, name: &str, open_base: bool, ctx: &Ctx) -> Decision {
+    fn unreached(&self, call: &CallRow, passed: Passed, open_base: bool, ctx: &Ctx) -> Decision {
+        let name = call.callee_name.as_str();
+        if !ctx.c {
+            // Argument-dependent lookup.
+            let mut found: Vec<SymId> = Vec::new();
+            let mut through = String::new();
+            for namespace in self.argument_namespaces(passed, ctx) {
+                let functions = self.functions_in(&self.at_level(&namespace, name, ctx).0);
+                if !functions.is_empty() && through.is_empty() {
+                    through = namespace.join("::");
+                }
+                for function in functions {
+                    if !found.contains(&function) {
+                        found.push(function);
+                    }
+                }
+            }
+            if !found.is_empty() {
+                let why = format!(
+                    "`{name}` is declared in `{through}`, the namespace of an argument's type"
+                );
+                return self.function_decision(&found, call, passed, ctx, Some(why));
+            }
+        }
         if self.macros.contains_key(name) {
             return Decision::unlinked(Label::Macro, format!("`{name}` is a macro"));
         }
         if name.starts_with("__builtin_") {
             return Decision::unlinked(Label::Builtin, format!("`{name}` is a compiler built-in"));
         }
-        let functions = self.free_functions.get(name).map(Vec::as_slice).unwrap_or_default();
+        let functions = self
+            .free_functions
+            .get(name)
+            .map(Vec::as_slice)
+            .unwrap_or_default();
         let reachable: Vec<SymId> = functions
             .iter()
             .copied()
@@ -1720,11 +2114,13 @@ impl<'m> CFamilyResolver<'m> {
             decision.candidates = reachable.into_iter().take(MAX_CANDIDATES).collect();
             return decision;
         }
-        if open_base && self.member_functions.contains_key(name) {
-            return self.unknown(
-                name,
-                format!("`{name}` may be inherited from a base class that could not be read"),
-            );
+        if (open_base || ctx.opaque) && self.member_functions.contains_key(name) {
+            let why = if ctx.opaque {
+                format!("`{name}` may be a member of the class a macro puts this definition in")
+            } else {
+                format!("`{name}` may be inherited from a base class that could not be read")
+            };
+            return self.unknown(name, why);
         }
         if !functions.is_empty() {
             return self.hidden(name, functions, ctx);
@@ -1734,7 +2130,12 @@ impl<'m> CFamilyResolver<'m> {
 
     fn resolve_free(&self, call: &CallRow, ctx: &Ctx) -> Decision {
         let name = &call.callee_name;
-        if call.receiver_type.is_some() {
+        let (held, types) = call_site_parts(call.receiver_type.as_ref());
+        let passed = Passed {
+            count: call.arg_count,
+            types,
+        };
+        if held.is_some() {
             return Decision::unlinked(
                 Label::Local,
                 format!("`{name}` is a local variable: the call goes through the value it holds"),
@@ -1751,6 +2152,7 @@ impl<'m> CFamilyResolver<'m> {
                 return self.method_decision(
                     &found.methods,
                     call,
+                    passed,
                     ctx,
                     &format!("`{class_name}`, the class this is written in, provides `{name}`"),
                 );
@@ -1762,7 +2164,7 @@ impl<'m> CFamilyResolver<'m> {
                 );
             }
             if !found.types.is_empty() {
-                return self.construct(&found.types, call, ctx, false);
+                return self.construct(&found.types, call, passed, ctx);
             }
             open_base |= found.open;
             class = self.enclosing_class(current, ctx.root);
@@ -1773,15 +2175,11 @@ impl<'m> CFamilyResolver<'m> {
         }
         match self.lookup_name(name, ctx) {
             Named::Symbols(syms) => {
-                let functions: Vec<SymId> = syms
-                    .iter()
-                    .copied()
-                    .filter(|&s| self.m.symbols[s].kind.is_callable())
-                    .collect();
+                let functions = self.functions_in(&syms);
                 if functions.is_empty() {
-                    self.construct(&self.types_in(&syms), call, ctx, false)
+                    self.construct(&self.types_in(&syms), call, passed, ctx)
                 } else {
-                    self.function_decision(&functions, call, ctx, false)
+                    self.function_decision(&functions, call, passed, ctx, None)
                 }
             }
             Named::Variable => Decision::unlinked(
@@ -1791,12 +2189,17 @@ impl<'m> CFamilyResolver<'m> {
             Named::External(path) => {
                 Self::external(format!("`{}` is outside the repository", path.join("::")))
             }
-            Named::None => self.unreached(name, open_base, ctx),
+            Named::None => self.unreached(call, passed, open_base, ctx),
         }
     }
 
     fn resolve_path(&self, call: &CallRow, ctx: &Ctx) -> Decision {
         let name = &call.callee_name;
+        let (_, types) = call_site_parts(call.receiver_type.as_ref());
+        let passed = Passed {
+            count: call.arg_count,
+            types,
+        };
         let written = call.qualifier.as_deref().unwrap_or_default();
         let absolute = written.starts_with("::");
         let qualifier: Vec<String> = written
@@ -1810,34 +2213,31 @@ impl<'m> CFamilyResolver<'m> {
             ..ctx.clone()
         };
         let from = if absolute { &global } else { ctx };
+        let named = format!("`{}::{name}` names it", written.trim_start_matches("::"));
         match self.lookup_scope(&qualifier, from, 0) {
             ScopeRef::Namespace(namespace) => {
                 let (found, _) = self.at_level(&namespace, name, ctx);
-                let functions: Vec<SymId> = found
-                    .iter()
-                    .copied()
-                    .filter(|&s| self.m.symbols[s].kind.is_callable())
-                    .collect();
+                let functions = self.functions_in(&found);
                 if !functions.is_empty() {
-                    return self.function_decision(&functions, call, ctx, true);
+                    return self.function_decision(&functions, call, passed, ctx, Some(named));
                 }
                 let types = self.types_in(&found);
                 if !types.is_empty() {
-                    return self.construct(&types, call, ctx, true);
+                    return self.construct(&types, call, passed, ctx);
                 }
-                let variable = self
-                    .variables
-                    .get(&namespace)
-                    .is_some_and(|names| names.contains_key(name.as_str()));
-                if variable {
+                if self.variable_at(&namespace, name, ctx) {
                     return Decision::unlinked(
                         Label::Local,
-                        format!("`{written}::{name}` is a variable: the call goes through its value"),
+                        format!(
+                            "`{written}::{name}` is a variable: the call goes through its value"
+                        ),
                     );
                 }
                 self.unknown(
                     name,
-                    format!("the namespace `{written}` declares no `{name}` that this file can name"),
+                    format!(
+                        "the namespace `{written}` declares no `{name}` that this file can name"
+                    ),
                 )
             }
             ScopeRef::Types(types) => {
@@ -1846,20 +2246,17 @@ impl<'m> CFamilyResolver<'m> {
                 };
                 let found = self.member(class, name, ctx, 0);
                 if !found.methods.is_empty() {
-                    return self.method_decision(
-                        &found.methods,
-                        call,
-                        ctx,
-                        &format!("`{written}::{name}` names it"),
-                    );
+                    return self.method_decision(&found.methods, call, passed, ctx, &named);
                 }
                 if !found.types.is_empty() {
-                    return self.construct(&found.types, call, ctx, true);
+                    return self.construct(&found.types, call, passed, ctx);
                 }
                 if found.field.is_some() {
                     return Decision::unlinked(
                         Label::Local,
-                        format!("`{written}::{name}` is a data member: the call goes through its value"),
+                        format!(
+                            "`{written}::{name}` is a data member: the call goes through its value"
+                        ),
                     );
                 }
                 self.absent(class, name, found.open)
@@ -1869,13 +2266,14 @@ impl<'m> CFamilyResolver<'m> {
                 path.join("::")
             )),
             ScopeRef::Missing => {
-                if self.free_functions.contains_key(name.as_str())
-                    || self.member_functions.contains_key(name.as_str())
-                {
-                    self.unknown(name, format!("what `{written}` names is not known"))
+                let first = qualifier.first().map(String::as_str).unwrap_or_default();
+                if self.is_type_parameter(first, call, ctx) {
+                    self.unknown(name, format!("`{first}` is a template parameter"))
+                } else if self.scope_names.contains(first) && self.is_function_name(name) {
+                    self.unknown(name, format!("what `{written}` names is not in scope here"))
                 } else {
                     Self::external(format!(
-                        "the repository declares no `{written}` and no function `{name}`"
+                        "`{written}` is no namespace or class of the repository"
                     ))
                 }
             }
@@ -1898,10 +2296,14 @@ impl<'m> CFamilyResolver<'m> {
 
     fn resolve_new(&self, call: &CallRow, ctx: &Ctx) -> Decision {
         let name = &call.callee_name;
-        let qualified = call.qualifier.is_some();
+        let (_, types) = call_site_parts(call.receiver_type.as_ref());
+        let passed = Passed {
+            count: call.arg_count,
+            types,
+        };
         // In a constructor's initialiser list a data member is written like
         // a base class: `: Base(1), member_(2)`.
-        if let (false, Some(class)) = (qualified, ctx.class) {
+        if let (None, Some(class)) = (&call.qualifier, ctx.class) {
             let found = self.member(class, name, ctx, 0);
             if found.field.is_some() {
                 return Decision::unlinked(
@@ -1920,31 +2322,29 @@ impl<'m> CFamilyResolver<'m> {
             .collect();
         path.push(name.clone());
         match self.lookup_scope(&path, ctx, 0) {
-            ScopeRef::Types(types) => self.construct(&types, call, ctx, qualified),
+            ScopeRef::Types(types) => self.construct(&types, call, passed, ctx),
             ScopeRef::External(path) => Self::external(format!(
                 "`{}` is a type outside the repository",
                 path.join("::")
             )),
             _ => {
-                let known = self
+                let mut candidates: Vec<SymId> = self
                     .classes
-                    .keys()
-                    .any(|path| path.last().is_some_and(|last| last == name));
-                if known {
+                    .iter()
+                    .filter(|(path, _)| path.last().is_some_and(|last| last == name))
+                    .flat_map(|(_, classes)| classes.iter().copied())
+                    .collect();
+                if candidates.is_empty() && !self.scope_names.contains(name) {
+                    Self::external(format!("the repository defines no type `{name}`"))
+                } else {
                     let mut decision = Decision::unlinked(
                         Label::Unknown,
                         format!("no type `{name}` is in scope here"),
                     );
-                    decision.candidates = self
-                        .classes
-                        .iter()
-                        .filter(|(path, _)| path.last().is_some_and(|last| last == name))
-                        .flat_map(|(_, classes)| classes.iter().copied())
-                        .take(MAX_CANDIDATES)
-                        .collect();
+                    candidates.sort_unstable();
+                    candidates.truncate(MAX_CANDIDATES);
+                    decision.candidates = candidates;
                     decision
-                } else {
-                    Self::external(format!("the repository defines no type `{name}`"))
                 }
             }
         }
@@ -1963,9 +2363,12 @@ impl<'m> CFamilyResolver<'m> {
             // `p->Base::f()` says whose `f` it is.
             return self.resolve_path(call, ctx);
         }
-        let receiver = call
-            .receiver_type
-            .as_ref()
+        let (receiver, types) = call_site_parts(call.receiver_type.as_ref());
+        let passed = Passed {
+            count: call.arg_count,
+            types,
+        };
+        let receiver = receiver
             .map(|r| self.eval(r, ctx, 0))
             .unwrap_or(Ty::Unknown);
         match receiver {
@@ -1982,6 +2385,7 @@ impl<'m> CFamilyResolver<'m> {
                     return self.method_decision(
                         &found.methods,
                         call,
+                        passed,
                         ctx,
                         &format!("the receiver is a `{class_name}`"),
                     );
@@ -1991,6 +2395,7 @@ impl<'m> CFamilyResolver<'m> {
                     return self.method_decision(
                         &found.methods,
                         call,
+                        passed,
                         ctx,
                         &format!("the receiver is a `{class_name}`, which provides `{name}`"),
                     );
@@ -1998,28 +2403,32 @@ impl<'m> CFamilyResolver<'m> {
                 if found.field.is_some() {
                     return Decision::unlinked(
                         Label::Local,
-                        format!("`{name}` is a data member of `{class_name}`: the call goes through its value"),
+                        format!(
+                            "`{name}` is a data member of `{class_name}`: the call goes through its value"
+                        ),
                     );
                 }
                 self.absent(class, name, found.open)
             }
-            Ty::External(path, _) => Self::external(format!(
-                "the receiver is a `{}`, a type outside the repository",
-                path.join("::")
-            )),
-            Ty::Iterator(_) => Self::external("the receiver is an iterator of a library container"),
-            Ty::Unseen(type_name) => {
-                if self.member_functions.contains_key(name.as_str()) {
+            Ty::External(path, _) => {
+                let written = path.join("::");
+                // A bare name the repository does not define is a library
+                // type, unless what defines it was not read.
+                let certain = path.len() > 1
+                    || path.first().is_some_and(|only| is_standard_type(only))
+                    || !self.member_functions.contains_key(name.as_str());
+                if certain {
+                    Self::external(format!(
+                        "the receiver is a `{written}`, a type outside the repository"
+                    ))
+                } else {
                     self.unknown(
                         name,
-                        format!("the receiver's type `{type_name}` is not defined in the repository"),
+                        format!("the receiver's type `{written}` is not defined in the repository"),
                     )
-                } else {
-                    Self::external(format!(
-                        "the receiver's type `{type_name}` is not defined in the repository, and no class of it has a `{name}`"
-                    ))
                 }
             }
+            Ty::Iterator(_) => Self::external("the receiver is an iterator of a library container"),
             Ty::Pointer(_) | Ty::Callable | Ty::Primitive | Ty::Unknown => {
                 self.unknown(name, "the receiver's type could not be read")
             }
@@ -2050,13 +2459,13 @@ fn element_of(path: &[String], args: &[Ty]) -> Ty {
 /// What iterating a library container yields.
 fn iterated(path: &[String], args: &[Ty]) -> Ty {
     match path.last().map(String::as_str) {
-        Some("map" | "unordered_map" | "multimap") => Ty::External(
+        Some("map" | "unordered_map" | "multimap") if args.len() >= 2 => Ty::External(
             vec!["std".to_string(), "pair".to_string()],
             args.iter().take(2).cloned().collect(),
         ),
         Some(
             "vector" | "deque" | "list" | "forward_list" | "array" | "set" | "multiset"
-            | "unordered_set" | "span" | "initializer_list",
+            | "unordered_set" | "span" | "initializer_list" | "queue" | "stack",
         ) => args.first().cloned().unwrap_or(Ty::Unknown),
         _ => Ty::Unknown,
     }
@@ -2064,7 +2473,7 @@ fn iterated(path: &[String], args: &[Ty]) -> Ty {
 
 fn mentions_repository(ty: &Ty) -> bool {
     match ty {
-        Ty::Object(_) | Ty::Unknown | Ty::Unseen(_) => true,
+        Ty::Object(_) | Ty::Unknown => true,
         Ty::Pointer(inner) | Ty::Iterator(inner) => mentions_repository(inner),
         Ty::External(_, args) => args.iter().any(mentions_repository),
         Ty::Callable | Ty::Primitive => false,
@@ -2096,7 +2505,7 @@ fn library_method(path: &[String], args: &[Ty], name: &str) -> Ty {
         // Anything else of a library type that holds no type of the
         // repository returns a library value.
         _ if !args.iter().any(mentions_repository) => {
-            Ty::External(vec!["a library value".to_string()], Vec::new())
+            Ty::External(vec![path.join("::"), format!("{name}()")], Vec::new())
         }
         _ => Ty::Unknown,
     }
