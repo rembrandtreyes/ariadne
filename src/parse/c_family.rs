@@ -64,6 +64,22 @@ pub const SPECIFIER: &str = "specifier:";
 /// whose name is the second segment, may define a function of that name.
 pub const MACRO_ARGUMENT: &str = "#macro";
 
+/// First segment of the target of a binding that records one branch of a
+/// preprocessor conditional. The binding's name is its lines
+/// (`"12-40"`, from the directive that opens the branch to the one that
+/// ends it); the other segments are the tests that hold in the branch, as
+/// written (`defined(X)`, `!defined(X)`). An include guard is none.
+pub const CONDITIONAL: &str = "#if";
+
+/// First segment of the target of a binding that records an `#include`
+/// written in one branch of a conditional whose other branches include
+/// something else. The binding's name is what is included; the other
+/// segments are the includes of the other branches, all as written with
+/// their brackets or quotes, then an empty segment, then the test of the
+/// branch the include stands in (for `#else`, the contrary of each test
+/// before it).
+pub const ALTERNATIVE: &str = "#unless";
+
 /// `TypeExpr::Named` path of a pointer or array; the one argument is what
 /// it points to.
 pub const POINTER: &str = "*";
@@ -166,6 +182,8 @@ impl LanguageParser for CFamilyParser {
             tree,
             specifiers,
             mut passed,
+            branches,
+            unless,
         } = without_attribute_macros(&mut parser, source, file_path)?;
         let root = tree.root_node();
         crate::parse::ensure_walkable(root, file_path)?;
@@ -189,14 +207,23 @@ impl LanguageParser for CFamilyParser {
                 passed.push(found);
             }
         }
+        let note = |name: String, marker: &str, rest: Vec<String>| ParsedBinding {
+            module: Vec::new(),
+            name,
+            target: std::iter::once(marker.to_string()).chain(rest).collect(),
+            kind: BindingKind::Item,
+            is_public: false,
+        };
         for (macro_name, name) in passed {
-            out.bindings.push(ParsedBinding {
-                module: Vec::new(),
-                name,
-                target: vec![MACRO_ARGUMENT.to_string(), macro_name],
-                kind: BindingKind::Item,
-                is_public: false,
-            });
+            out.bindings
+                .push(note(name, MACRO_ARGUMENT, vec![macro_name]));
+        }
+        for (first, last, tests) in branches {
+            out.bindings
+                .push(note(format!("{first}-{last}"), CONDITIONAL, tests));
+        }
+        for (path, others) in unless {
+            out.bindings.push(note(path, ALTERNATIVE, others));
         }
         Ok(out)
     }
@@ -254,22 +281,27 @@ fn without_attribute_macros<'s>(
     let mut text = Cow::Borrowed(source);
     let mut tree = parse_text(parser, source, file_path)?;
     let mut errors = crate::parse::count_syntax_errors(tree.root_node());
+    let surplus = conditionals(source);
+    let line_of = line_numbers(source);
+    let branches = surplus
+        .branches
+        .iter()
+        .map(|(span, tests)| (line_of(span.start), line_of(span.end), tests.clone()))
+        .collect();
+    let unless = surplus.unless.clone();
 
     // A file that does not parse cleanly is read once more without its
     // preprocessor conditionals: every branch as plain text. That is kept
     // when it leaves fewer syntax errors, or braces closer to balanced.
-    if errors > 0 {
-        let surplus = conditionals(source);
-        if !surplus.is_empty() {
-            let candidate = surplus.removed_from(source);
-            let reparsed = parse_text(parser, &candidate, file_path)?;
-            let remaining = crate::parse::count_syntax_errors(reparsed.root_node());
-            let balance = conditionals(&candidate).balance;
-            if remaining < errors || balance.abs() < surplus.balance.abs() {
-                text = Cow::Owned(candidate);
-                tree = reparsed;
-                errors = remaining;
-            }
+    if errors > 0 && !surplus.is_empty() {
+        let candidate = surplus.removed_from(source);
+        let reparsed = parse_text(parser, &candidate, file_path)?;
+        let remaining = crate::parse::count_syntax_errors(reparsed.root_node());
+        let balance = conditionals(&candidate).balance;
+        if remaining < errors || balance.abs() < surplus.balance.abs() {
+            text = Cow::Owned(candidate);
+            tree = reparsed;
+            errors = remaining;
         }
     }
 
@@ -299,31 +331,66 @@ fn without_attribute_macros<'s>(
         }
     }
 
-    for _ in 0..4 {
-        if crate::parse::ensure_walkable(tree.root_node(), file_path).is_err() {
-            break;
-        }
-        let mut found = Vec::new();
-        misplaced_macros(tree.root_node(), &text, None, 0, &mut found);
-        if found.is_empty() {
-            break;
-        }
-        let ranges: Vec<Range<usize>> = found.iter().map(|m| m.range.clone()).collect();
-        let candidate = blank(&text, &ranges);
+    // Macros written around the return type or after the parameters.
+    if !invocations.beside.is_empty() {
+        let candidate = blank(&text, &invocations.beside);
         let reparsed = parse_text(parser, &candidate, file_path)?;
         let remaining = crate::parse::count_syntax_errors(reparsed.root_node());
-        // A shape the language does not have is no syntax error to the
-        // grammar: removing it need not lower the count.
-        let impossible = found.iter().any(|m| m.impossible);
-        if remaining > errors || (remaining == errors && !impossible) {
+        if remaining <= errors {
+            text = Cow::Owned(candidate);
+            tree = reparsed;
+            errors = remaining;
+        }
+    }
+
+    // Macros among the specifiers, then the parentheses around declared
+    // names, then the macros that only show without those.
+    for pass in 0..2 {
+        for _ in 0..4 {
+            if crate::parse::ensure_walkable(tree.root_node(), file_path).is_err() {
+                break;
+            }
+            let mut found = Vec::new();
+            misplaced_macros(tree.root_node(), &text, None, 0, &mut found);
+            if found.is_empty() {
+                break;
+            }
+            let ranges: Vec<Range<usize>> = found.iter().map(|m| m.range.clone()).collect();
+            let candidate = blank(&text, &ranges);
+            let reparsed = parse_text(parser, &candidate, file_path)?;
+            let remaining = crate::parse::count_syntax_errors(reparsed.root_node());
+            // A shape the language does not have is no syntax error to the
+            // grammar: removing it need not lower the count.
+            let impossible = found.iter().any(|m| m.impossible);
+            if remaining > errors || (remaining == errors && !impossible) {
+                break;
+            }
+            for misplaced in found.into_iter().filter(|m| m.specifier) {
+                let name = text
+                    .get(misplaced.range.clone())
+                    .unwrap_or_default()
+                    .to_string();
+                specifiers.push((misplaced.range, name));
+            }
+            text = Cow::Owned(candidate);
+            tree = reparsed;
+            errors = remaining;
+        }
+        if pass > 0 {
             break;
         }
-        for misplaced in found.into_iter().filter(|m| m.specifier) {
-            let name = text
-                .get(misplaced.range.clone())
-                .unwrap_or_default()
-                .to_string();
-            specifiers.push((misplaced.range, name));
+        // `Number (version) (State *L);`: parentheses around the name keep
+        // a macro of that name from expanding, and make the grammar read a
+        // call of a call. Without them it is the same declaration.
+        let wrapped = macro_invocations(tree.root_node(), &text).wrapped;
+        if wrapped.is_empty() {
+            break;
+        }
+        let candidate = blank(&text, &wrapped);
+        let reparsed = parse_text(parser, &candidate, file_path)?;
+        let remaining = crate::parse::count_syntax_errors(reparsed.root_node());
+        if remaining > errors {
+            break;
         }
         text = Cow::Owned(candidate);
         tree = reparsed;
@@ -335,7 +402,17 @@ fn without_attribute_macros<'s>(
         tree,
         specifiers,
         passed,
+        branches,
+        unless,
     })
+}
+
+/// The 1-based line of a byte offset of `source`.
+fn line_numbers(source: &str) -> impl Fn(usize) -> u32 {
+    let starts: Vec<usize> = std::iter::once(0)
+        .chain(source.match_indices('\n').map(|(at, _)| at + 1))
+        .collect();
+    move |offset: usize| starts.partition_point(|&start| start <= offset) as u32
 }
 
 /// A file as it is read: see [`without_attribute_macros`].
@@ -348,6 +425,11 @@ struct Prepared<'s> {
     /// `(macro, name)` for the names passed to macros where declarations
     /// stand, before any of those macros was taken out.
     passed: Vec<(String, String)>,
+    /// The branches of the preprocessor conditionals: first line, last
+    /// line, and the tests that hold there.
+    branches: Vec<(u32, u32, Vec<String>)>,
+    /// See [`ALTERNATIVE`].
+    unless: Vec<(String, Vec<String>)>,
 }
 
 /// A macro found where the grammar allows no name.
@@ -480,6 +562,13 @@ struct Branch {
     closes: Vec<usize>,
     /// `{` that are still open where the branch ends.
     opens: Vec<usize>,
+    /// Where the directive that opens it begins.
+    from: usize,
+    /// The tests that hold in it: its own, and for `#elif` and `#else`
+    /// the contrary of those before it.
+    tests: Vec<String>,
+    /// What it includes, as written, with brackets or quotes.
+    includes: Vec<String>,
 }
 
 /// A preprocessor conditional: its directive lines and its branches.
@@ -487,6 +576,68 @@ struct Branch {
 struct Conditional {
     directives: Vec<Range<usize>>,
     branches: Vec<Branch>,
+    /// The tests of the branches so far.
+    tested: Vec<String>,
+    /// `#ifndef NAME` with nothing after it yet: the name.
+    guards: Option<String>,
+    /// `#ifndef NAME` followed by `#define NAME`: an include guard.
+    guard: bool,
+}
+
+/// A test of `#if`, `#ifdef` and the like, written one way: `#ifdef X`,
+/// `#if defined X` and `#if defined(X)` are the same test.
+fn condition_key(word: &str, condition: &str) -> String {
+    let name: String = condition
+        .chars()
+        .take_while(|c| c.is_alphanumeric() || *c == '_')
+        .collect();
+    match word {
+        "ifdef" | "elifdef" => return format!("defined({name})"),
+        "ifndef" | "elifndef" => return format!("!defined({name})"),
+        _ => {}
+    }
+    let mut out = String::new();
+    let mut rest = condition;
+    while let Some(at) = rest.find("defined") {
+        let (before, after) = rest.split_at(at);
+        out.push_str(before);
+        out.push_str("defined");
+        let after = &after["defined".len()..];
+        let bare = after.trim_start();
+        let word_ends = before
+            .chars()
+            .next_back()
+            .is_none_or(|c| !(c.is_alphanumeric() || c == '_'));
+        let name: String = bare
+            .chars()
+            .take_while(|c| c.is_alphanumeric() || *c == '_')
+            .collect();
+        if word_ends && !name.is_empty() && bare.len() < after.len() {
+            out.push_str(&format!("({name})"));
+            rest = &bare[name.len()..];
+        } else {
+            rest = after;
+        }
+    }
+    out.push_str(rest);
+    out.chars().filter(|c| !c.is_whitespace()).collect()
+}
+
+/// The contrary of a test, written so that the contrary of `!defined(X)`
+/// is `defined(X)`.
+fn contrary(test: &str) -> String {
+    let simple = |test: &str| {
+        test.strip_prefix("defined(")
+            .and_then(|rest| rest.strip_suffix(')'))
+            .unwrap_or(test)
+            .chars()
+            .all(|c| c.is_alphanumeric() || c == '_')
+    };
+    match test.strip_prefix('!') {
+        Some(rest) if simple(rest) => rest.to_string(),
+        _ if simple(test) => format!("!{test}"),
+        _ => format!("!({test})"),
+    }
 }
 
 /// What to take out of a file to read it without its preprocessor
@@ -499,6 +650,12 @@ struct Surplus {
     opens: Vec<usize>,
     /// Opening minus closing braces of the whole file.
     balance: i64,
+    /// The branches of the conditionals, an include guard apart: where
+    /// each begins and ends, and the tests that hold in it.
+    branches: Vec<(Range<usize>, Vec<String>)>,
+    /// Includes written in a branch whose sister branches include
+    /// something else: the include, and what the others include.
+    unless: Vec<(String, Vec<String>)>,
 }
 
 impl Surplus {
@@ -578,23 +735,53 @@ fn conditionals(source: &str) -> Surplus {
                 .and_then(|rest| rest.split("/*").next())
                 .unwrap_or_default()
                 .trim();
-            let branch = |never: bool| Branch {
+            let branch = |never: bool, tests: Vec<String>| Branch {
                 never,
                 span: i..i,
+                from: hash,
+                tests,
                 ..Branch::default()
             };
+            // `#ifndef NAME` and then `#define NAME` is an include guard.
+            if let Some(enclosing) = open.last_mut() {
+                let guarded = enclosing.guards.take();
+                let defined: String = condition
+                    .chars()
+                    .take_while(|c| c.is_alphanumeric() || *c == '_')
+                    .collect();
+                enclosing.guard |= word == "define" && guarded == Some(defined);
+            }
             match word.as_str() {
-                "if" | "ifdef" | "ifndef" => open.push(Conditional {
-                    directives: std::iter::once(hash..i).collect(),
-                    branches: vec![branch(word == "if" && condition == "0")],
-                }),
+                "if" | "ifdef" | "ifndef" => {
+                    let test = condition_key(&word, condition);
+                    let name = test
+                        .strip_prefix("!defined(")
+                        .map(|n| n.trim_end_matches(')'));
+                    open.push(Conditional {
+                        directives: std::iter::once(hash..i).collect(),
+                        branches: vec![branch(
+                            word == "if" && condition == "0",
+                            vec![test.clone()],
+                        )],
+                        guards: name.filter(|_| word == "ifndef").map(str::to_string),
+                        tested: vec![test],
+                        guard: false,
+                    })
+                }
                 "elif" | "else" | "elifdef" | "elifndef" => {
                     if let Some(conditional) = open.last_mut() {
                         if let Some(previous) = conditional.branches.last_mut() {
                             previous.span.end = hash;
                         }
+                        let mut tests: Vec<String> =
+                            conditional.tested.iter().map(|t| contrary(t)).collect();
+                        if word != "else" {
+                            let test = condition_key(&word, condition);
+                            tests.push(test.clone());
+                            conditional.tested.push(test);
+                        }
                         conditional.directives.push(hash..i);
-                        conditional.branches.push(branch(false));
+                        conditional.branches.push(branch(false, tests));
                     }
                 }
                 "endif" => {
@@ -603,8 +790,59 @@ fn conditionals(source: &str) -> Surplus {
                             previous.span.end = hash;
                         }
                         conditional.directives.push(hash..i);
-                        let parent = open.last_mut().and_then(|c| c.branches.last_mut());
+                        let mut included: Vec<String> = Vec::new();
+                        for (nth, branch) in conditional.branches.iter().enumerate() {
+                            if !conditional.guard {
+                                surplus
+                                    .branches
+                                    .push((branch.from..branch.span.end, branch.tests.clone()));
+                            }
+                            let others: Vec<String> = conditional
+                                .branches
+                                .iter()
+                                .enumerate()
+                                .filter(|(other, _)| *other != nth)
+                                .flat_map(|(_, b)| b.includes.iter().cloned())
+                                .collect();
+                            for include in &branch.includes {
+                                let mut others: Vec<String> =
+                                    others.iter().filter(|o| *o != include).cloned().collect();
+                                others.dedup();
+                                if !others.is_empty() && !conditional.guard {
+                                    let own = match conditional.tested.get(nth) {
+                                        Some(test) => vec![test.clone()],
+                                        None => branch.tests.clone(),
+                                    };
+                                    others.push(String::new());
+                                    others.extend(own);
+                                    surplus.unless.push((include.clone(), others));
+                                }
+                            }
+                            included.extend(branch.includes.iter().cloned());
+                        }
+                        let mut parent = open.last_mut().and_then(|c| c.branches.last_mut());
+                        if let (Some(parent), false) = (parent.as_mut(), conditional.guard) {
+                            parent.includes.extend(included);
+                        }
                         settle(conditional, parent, &mut surplus);
+                    }
+                }
+                "include" => {
+                    let written: String = match condition.chars().next() {
+                        Some('<') => condition
+                            .split_inclusive('>')
+                            .next()
+                            .unwrap_or_default()
+                            .into(),
+                        Some('"') => {
+                            let inner = condition[1..].split('"').next().unwrap_or_default();
+                            format!("\"{inner}\"")
+                        }
+                        _ => String::new(),
+                    };
+                    let branch = open.last_mut().and_then(|c| c.branches.last_mut());
+                    if let (Some(branch), false) = (branch, written.is_empty()) {
+                        branch.includes.push(written);
                     }
                 }
                 _ => {}
@@ -862,6 +1100,44 @@ fn misread_name(node: Node) -> Option<Node> {
     None
 }
 
+/// The scope and the name of a function declarator read as `scope::name`
+/// where no `::` is written: the grammar supplies it when two names stand
+/// in a row.
+fn scope_without_colons(node: Node) -> Option<(Node, Node)> {
+    let mut cursor = node.walk();
+    for child in node.children_by_field_name("declarator", &mut cursor) {
+        let mut current = child;
+        for _ in 0..16 {
+            match current.kind() {
+                "function_declarator" | "pointer_declarator" | "init_declarator" => {
+                    match current.child_by_field_name("declarator") {
+                        Some(inner) => current = inner,
+                        None => break,
+                    }
+                }
+                "reference_declarator" => match last_named_child(current) {
+                    Some(inner) => current = inner,
+                    None => break,
+                },
+                "qualified_identifier" => {
+                    let mut inner = current.walk();
+                    let missing = current
+                        .children(&mut inner)
+                        .any(|c| c.is_missing() && c.kind() == "::");
+                    let scope = current.child_by_field_name("scope");
+                    let name = current.child_by_field_name("name");
+                    return match (missing, scope, name) {
+                        (true, Some(scope), Some(name)) => Some((scope, name)),
+                        _ => None,
+                    };
+                }
+                _ => break,
+            }
+        }
+    }
+    None
+}
+
 fn last_named_child(node: Node) -> Option<Node> {
     node.named_child_count()
         .checked_sub(1)
@@ -937,7 +1213,28 @@ fn misplaced_macros(
                 let leading = child
                     .child_by_field_name("type")
                     .filter(|t| t.kind() == "type_identifier" && macro_like(node_text(*t)));
-                if let Some(macro_type) = leading.filter(|_| returns_function(child)) {
+                if let Some((scope, name)) = scope_without_colons(child) {
+                    // Three names, read as `type scope::name` with the
+                    // `::` missing. Before `*` or `&` the second is the
+                    // type and the first a macro; otherwise the one that
+                    // is no type, or is written as macros are, is.
+                    let first = child
+                        .child_by_field_name("type")
+                        .filter(|t| t.kind() == "type_identifier");
+                    let pointed = name.kind().ends_with("_declarator");
+                    let second = macro_like(node_text(scope));
+                    match first {
+                        None => out.push(specifier(scope)),
+                        Some(first) if pointed && !second => out.push(specifier(first)),
+                        Some(first) if macro_like(node_text(first)) && !second => {
+                            out.push(specifier(first))
+                        }
+                        Some(first) if second && !macro_like(node_text(first)) => {
+                            out.push(specifier(scope))
+                        }
+                        Some(_) => {}
+                    }
+                } else if let Some(macro_type) = leading.filter(|_| returns_function(child)) {
                     // `MACRO type (name) (params)`, read as a function
                     // `type` that returns a function.
                     out.push(Misplaced {
@@ -1069,6 +1366,25 @@ fn declaration_tokens<'t>(root: Node<'t>, text: &'t str) -> Vec<Piece<'t>> {
                 enter = true;
                 None
             }
+            // Where the grammar expects an expression it reads these as
+            // names; they are the words of a type wherever they stand.
+            _ if matches!(
+                word,
+                "void"
+                    | "int"
+                    | "char"
+                    | "short"
+                    | "long"
+                    | "float"
+                    | "double"
+                    | "unsigned"
+                    | "signed"
+                    | "bool"
+                    | "_Bool"
+            ) =>
+            {
+                Some(Tok::Type)
+            }
             "identifier" | "type_identifier" | "field_identifier" | "namespace_identifier" => {
                 Some(Tok::Name)
             }
@@ -1175,6 +1491,121 @@ struct Invocations {
     names: Vec<(String, String)>,
     /// Those that stand alone, without `;`, before the next declaration.
     alone: Vec<Range<usize>>,
+    /// The parentheses of `(name)` in `type (name) (parameters)`.
+    wrapped: Vec<Range<usize>>,
+    /// What stands for no part of a declaration the grammar knows: the
+    /// arguments of a macro written where the return type is
+    /// (`EXTERN(int) name(parameters)`), and a macro with its arguments
+    /// after the parameters (`int name(parameters) FORMAT(2, 3);`).
+    beside: Vec<Range<usize>>,
+}
+
+/// Whether the tokens are a type as an argument of a macro states one:
+/// built-in words, one name, or `struct` and a name, with `const` and the
+/// like anywhere and `*` after. `int16_t a` is a parameter, not a type.
+fn type_written(written: &[Piece]) -> bool {
+    let mut rest = written
+        .iter()
+        .filter(|t| t.kind != Tok::Specifier)
+        .peekable();
+    let (mut words, mut tagged, mut named) = (0, false, false);
+    while let Some(piece) = rest.peek() {
+        match piece.kind {
+            Tok::Type if !named => {
+                tagged = matches!(piece.word, "struct" | "union" | "enum" | "class");
+            }
+            Tok::Name if !named && (words == 0 || tagged) => named = true,
+            _ => break,
+        }
+        words += 1;
+        rest.next();
+    }
+    words > 0 && rest.all(|t| t.kind == Tok::Other && t.word == "*")
+}
+
+/// `MACRO(type) name(parameters)`, with `*`, `&` or `const` before the
+/// name: the macro stands for the return type. `open` is its `(`. Returns
+/// the range of `(type)` and of what follows the parameters, and the
+/// index of the last token read.
+fn around_type(tokens: &[Piece], open: usize) -> Option<(Vec<Range<usize>>, usize)> {
+    let kind = |at: usize| tokens.get(at).map(|token| token.kind);
+    let starred = |t: &Piece| t.kind == Tok::Other && matches!(t.word, "*" | "&");
+    let close = closing(tokens, open, &[Tok::Open], Tok::Close);
+    let a_type = type_written(tokens.get(open + 1..close)?);
+    let mut name = close + 1;
+    while tokens
+        .get(name)
+        .is_some_and(|t| t.kind == Tok::Specifier || starred(t))
+    {
+        name += 1;
+    }
+    if !a_type || kind(name) != Some(Tok::Name) || kind(name + 1) != Some(Tok::Open) {
+        return None;
+    }
+    let parameters = closing(tokens, name + 1, &[Tok::Open], Tok::Close);
+    if !parameters_declared(tokens.get(name + 2..parameters)?) {
+        return None;
+    }
+    let around = tokens[open].range.start..tokens.get(close)?.range.end;
+    let (annotations, last) = after_parameters(tokens, parameters);
+    Some((std::iter::once(around).chain(annotations).collect(), last))
+}
+
+/// The macros with arguments that follow a parameter list closed at
+/// `close`, up to the `;` or the body: `… FORMAT(2, 3) NONNULL(1);`.
+/// Returns their ranges and the index of the last token read.
+fn after_parameters(tokens: &[Piece], mut close: usize) -> (Vec<Range<usize>>, usize) {
+    let kind = |at: usize| tokens.get(at).map(|token| token.kind);
+    let mut found = Vec::new();
+    while kind(close + 1) == Some(Tok::Name) && kind(close + 2) == Some(Tok::Open) {
+        let end = closing(tokens, close + 2, &[Tok::Open], Tok::Close);
+        let (Some(first), Some(last)) = (tokens.get(close + 1), tokens.get(end)) else {
+            break;
+        };
+        found.push(first.range.start..last.range.end);
+        close = end;
+    }
+    if kind(close + 1) == Some(Tok::End) {
+        (found, close)
+    } else {
+        (Vec::new(), close)
+    }
+}
+
+/// Whether the tokens between a pair of parentheses are parameters as a
+/// declaration writes them, not arguments: nothing, a word only a type
+/// starts with, or two names with at most `*` and `&` between them.
+fn parameters_declared(inside: &[Piece]) -> bool {
+    let mut previous: Option<&Piece> = None;
+    let mut since_name = false;
+    for piece in inside {
+        match piece.kind {
+            Tok::Type => return true,
+            Tok::Name if since_name => return true,
+            Tok::Name => since_name = true,
+            Tok::Other if matches!(piece.word, "*" | "&" | "&&") && previous.is_some() => {}
+            Tok::Specifier => {}
+            _ => since_name = false,
+        }
+        previous = Some(piece);
+    }
+    inside.is_empty()
+}
+
+/// `( name ) ( parameters )` at `open`: the two parentheses around the
+/// name, when what follows them declares parameters.
+fn wrapped_name(tokens: &[Piece], open: usize) -> Option<[Range<usize>; 2]> {
+    let kind = |at: usize| tokens.get(at).map(|token| token.kind);
+    if kind(open + 1) != Some(Tok::Name)
+        || kind(open + 2) != Some(Tok::Close)
+        || kind(open + 3) != Some(Tok::Open)
+    {
+        return None;
+    }
+    let close = closing(tokens, open + 3, &[Tok::Open], Tok::Close);
+    let inside = tokens.get(open + 4..close)?;
+    parameters_declared(inside)
+        .then(|| [tokens[open].range.clone(), tokens[open + 2].range.clone()])
 }
 
 /// The macro invocations that stand where a declaration starts, outside
@@ -1197,11 +1628,37 @@ fn macro_invocations(root: Node, text: &str) -> Invocations {
     let mut seen: HashSet<(&str, &str)> = HashSet::new();
     let mut classes: Vec<&str> = Vec::new();
     let mut at_start = true;
+    // After `=` an initialiser is written: expressions, not declarators.
+    let mut value = false;
+    // The parameters of a declarator that has its type before it have
+    // just been closed.
+    let mut declared = false;
     let mut at = 0;
     while at < tokens.len() {
         let token = &tokens[at];
         let next = tokens.get(at + 1).map(|token| token.kind);
+        let before = at.checked_sub(1).map(|at| &tokens[at]);
+        let typed = before.is_some_and(|b| {
+            matches!(b.kind, Tok::Name | Tok::Type | Tok::Specifier)
+                || (b.kind == Tok::Other && matches!(b.word, "*" | "&"))
+        });
         match token.kind {
+            // `type (name) (parameters)`, the type being the token before
+            // or, in `Number (version) (State *L)`, this one.
+            Tok::Open if typed && !value && wrapped_name(&tokens, at).is_some() => {
+                found
+                    .wrapped
+                    .extend(wrapped_name(&tokens, at).into_iter().flatten());
+                at = closing(&tokens, at + 3, &[Tok::Open], Tok::Close);
+                at_start = true;
+            }
+            Tok::Name
+                if at_start
+                    && next == Some(Tok::Open)
+                    && wrapped_name(&tokens, at + 1).is_some() =>
+            {
+                at_start = false;
+            }
             Tok::Scope => {
                 classes.push(token.word);
                 at_start = true;
@@ -1214,8 +1671,15 @@ fn macro_invocations(root: Node, text: &str) -> Invocations {
                 classes.pop();
                 at_start = true;
             }
-            Tok::End => at_start = true,
+            Tok::End => {
+                at_start = true;
+                value = false;
+            }
             Tok::Specifier => {}
+            Tok::Other if token.word == "=" => {
+                value = true;
+                at_start = false;
+            }
             Tok::Access if next == Some(Tok::Colon) => {
                 at += 1;
                 at_start = true;
@@ -1243,8 +1707,17 @@ fn macro_invocations(root: Node, text: &str) -> Invocations {
                     }
                 }
                 let closed = tokens.get(close).map(|last| last.range.end);
+                let ends = tokens.get(close + 1).map(|t| t.kind) == Some(Tok::End);
                 if let (false, Some(end)) = (constructor, closed) {
-                    if declaration_starts(&tokens, close + 1) {
+                    if declared && ends && (inside.is_empty() || !parameters_declared(inside)) {
+                        // `int name(parameters) FORMAT(2, 3);`
+                        found.beside.push(token.range.start..end);
+                    } else if let Some((ranges, last)) = around_type(&tokens, at + 1) {
+                        found.beside.extend(ranges);
+                        at = last + 1;
+                        at_start = true;
+                        continue;
+                    } else if declaration_starts(&tokens, close + 1) {
                         found.alone.push(token.range.start..end);
                     }
                 }
@@ -1252,11 +1725,24 @@ fn macro_invocations(root: Node, text: &str) -> Invocations {
                 at_start = true;
             }
             Tok::Open => {
+                let named = before.is_some_and(|b| b.kind == Tok::Name) && !value;
+                // `BEGIN_DECL EXTERN(int) name(parameters);`: what looks
+                // like a name and its parameters is a macro and a type.
+                if let Some((ranges, last)) = around_type(&tokens, at).filter(|_| named) {
+                    found.beside.extend(ranges);
+                    at = last + 1;
+                    at_start = true;
+                    continue;
+                }
                 at = closing(&tokens, at, &[Tok::Open], Tok::Close);
                 at_start = true;
+                declared = named;
+                at += 1;
+                continue;
             }
             _ => at_start = false,
         }
+        declared = false;
         at += 1;
     }
     found
@@ -2869,6 +3355,9 @@ impl<'a> Walker<'a> {
             .map(|t| self.type_expr(t))
             .unwrap_or(TypeExpr::Unknown);
         let specifiers = self.specifiers(node);
+        // `if (Edge* e = node->in_edge())`: the declaration of a condition
+        // has its value beside its declarator.
+        let condition_value = node.child_by_field_name("value").map(|v| self.expr(v));
         let mut cursor = node.walk();
         let declarators: Vec<Node> = node
             .children_by_field_name("declarator", &mut cursor)
@@ -2944,6 +3433,10 @@ impl<'a> Walker<'a> {
                     self.sizes(declarator);
                     let (name, ty) = self.declared(declarator, base.clone());
                     if let Some(name) = name {
+                        let ty = match &condition_value {
+                            Some(value) if inferred => value.clone(),
+                            _ => ty,
+                        };
                         self.bind(self.text(name), ty);
                     }
                 }

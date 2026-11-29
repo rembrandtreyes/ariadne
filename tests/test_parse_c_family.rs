@@ -2,8 +2,8 @@
 //! every call with what the resolver needs to decide it.
 
 use ariadne::parse::c_family::{
-    call_site_parts, callable, pointer, ANONYMOUS_NAMESPACE, DECLARATION, FUNCTION_LIKE, MACRO,
-    MACRO_ARGUMENT, MACRO_DEFINED, PURE_VIRTUAL, STATIC,
+    call_site_parts, callable, pointer, ALTERNATIVE, ANONYMOUS_NAMESPACE, CONDITIONAL, DECLARATION,
+    FUNCTION_LIKE, MACRO, MACRO_ARGUMENT, MACRO_DEFINED, PURE_VIRTUAL, STATIC,
 };
 use ariadne::parse::types::{
     BindingKind, CallForm, Language, ParseResult, ParsedCall, ParsedSymbol, SymbolKind, TypeExpr,
@@ -1223,4 +1223,207 @@ fn c_names_passed_to_macros_written_without_a_semicolon_are_recorded() {
         assert!(passed.iter().any(|(n, _)| *n == name), "{name}: {passed:?}");
     }
     assert!(symbols(&r, "user").len() == 1, "{:?}", r.symbols);
+}
+
+#[test]
+fn cpp_declaration_in_a_condition_has_its_calls() {
+    let r = cpp("struct Edge {};\n\
+                 struct Node { Edge* in_link(); };\n\
+                 int Count();\n\
+                 void f(Node* v) {\n\
+                 \x20 if (Edge* e = v->in_link()) { use(e); }\n\
+                 \x20 switch (int n = Count()) { case 0: break; }\n\
+                 \x20 while (Edge* w = v->in_link()) { use(w); }\n\
+                 \x20 if (auto made = v->in_link()) { made->touch(); }\n\
+                 }\n");
+    let lines = |name: &str| -> Vec<u32> {
+        r.calls
+            .iter()
+            .filter(|c| c.callee_name.rsplit(['.', '>']).next() == Some(name))
+            .map(|c| c.line)
+            .collect()
+    };
+    assert_eq!(lines("in_link"), [5, 7, 8]);
+    assert_eq!(lines("Count"), [6]);
+    // The name declared in the condition has the type of its value.
+    let touch = call(&r, "touch");
+    assert!(receiver(touch).is_some(), "{touch:?}");
+}
+
+#[test]
+fn cpp_macro_between_type_and_name_in_a_declaration() {
+    // The C++ grammar reads `void INTERNAL name(…)` as `INTERNAL::name`
+    // with the `::` missing.
+    let r = cpp("void INTERNAL tr_init(state *s);\n\
+                 int INTERNAL tr_tally(state *s, unsigned dist);\n\
+                 namespace store {\n\
+                 class EXPORT Policy {};\n\
+                 EXPORT const Policy* NewPolicy(int bits);\n\
+                 }\n\
+                 EXPORT comparator_t* comparator_create(\n\
+                 \x20   void* state, void (*destructor)(void*),\n\
+                 \x20   const char* (*name)(void*));\n");
+    for (name, qualified, specifier) in [
+        ("tr_init", "tr_init", "specifier:INTERNAL"),
+        ("tr_tally", "tr_tally", "specifier:INTERNAL"),
+        ("NewPolicy", "store::NewPolicy", "specifier:EXPORT"),
+        ("comparator_create", "comparator_create", "specifier:EXPORT"),
+    ] {
+        let s = symbol(&r, name);
+        assert_eq!(s.kind, SymbolKind::Function, "{name}");
+        assert_eq!(s.qualified_name, qualified);
+        assert!(has(s, DECLARATION), "{name}: {:?}", s.decorators);
+        assert!(has(s, specifier), "{name}: {:?}", s.decorators);
+    }
+    assert_eq!(r.syntax_error_count, 0);
+}
+
+#[test]
+fn c_parenthesized_names_after_a_typedef_are_declarations() {
+    // `Number (version) (State *L);` reads as a call of a call: outside a
+    // function it can only be a declaration.
+    let r = c("typedef struct S State;\n\
+               typedef double Number;\n\
+               typedef int (*Alloc)(int);\n\
+               API void (close) (State *L);\n\
+               API State *(newthread) (State *L);\n\
+               API Alloc (getallocf) (State *L, void **ud);\n\
+               API Number (version) (State *L);\n\
+               Number (plain) (State *L);\n\
+               State *(pointer) (State *L);\n");
+    for (name, line) in [
+        ("close", 4),
+        ("newthread", 5),
+        ("getallocf", 6),
+        ("version", 7),
+        ("plain", 8),
+        ("pointer", 9),
+    ] {
+        let s = symbol(&r, name);
+        assert_eq!(
+            (s.kind, s.line_start),
+            (SymbolKind::Function, line),
+            "{name}"
+        );
+        assert!(has(s, DECLARATION), "{name}: {:?}", s.decorators);
+    }
+    assert!(r.calls.is_empty(), "{:?}", r.calls);
+    assert_eq!(r.syntax_error_count, 0);
+
+    // Inside an include guard the grammar reads `(void)` as an argument.
+    let r = c("#ifndef lib_h\n\
+               #define lib_h\n\
+               typedef struct S State;\n\
+               API int (ref) (State *L, int t);\n\
+               API State *(newstate) (void);\n\
+               #endif\n");
+    assert!(has(symbol(&r, "newstate"), DECLARATION));
+    assert!(r.calls.is_empty(), "{:?}", r.calls);
+}
+
+#[test]
+fn c_conditional_branches_and_alternative_includes_are_recorded() {
+    let r = c("#ifndef GUARD_H\n\
+               #define GUARD_H\n\
+               #ifdef SOLO\n\
+               static int open_file(void) { return 1; }\n\
+               #else\n\
+               int other(void);\n\
+               #endif\n\
+               #if defined(_WIN32) || defined (_AIX)\n\
+               #include \"getopt.h\"\n\
+               #else\n\
+               #include <getopt.h>\n\
+               #endif\n\
+               #include \"always.h\"\n\
+               #endif\n");
+    let marked = |marker: &str| -> Vec<(String, Vec<String>)> {
+        r.bindings
+            .iter()
+            .filter(|b| b.target.first().map(String::as_str) == Some(marker))
+            .map(|b| (b.name.clone(), b.target[1..].to_vec()))
+            .collect()
+    };
+    // The include guard is no condition; an `#else` holds where the test
+    // before it does not.
+    let branches = marked(CONDITIONAL);
+    let of = |lines: &str| -> Vec<String> {
+        let found = branches.iter().find(|(name, _)| name == lines);
+        found
+            .map(|(_, atoms)| atoms.clone())
+            .unwrap_or_else(|| panic!("{lines}: {branches:?}"))
+    };
+    assert_eq!(of("3-5"), ["defined(SOLO)"]);
+    assert_eq!(of("5-7"), ["!defined(SOLO)"]);
+    assert_eq!(of("8-10"), ["defined(_WIN32)||defined(_AIX)"]);
+    assert_eq!(of("10-12"), ["!(defined(_WIN32)||defined(_AIX))"]);
+    assert_eq!(branches.len(), 4, "{branches:?}");
+    assert_eq!(
+        marked(ALTERNATIVE),
+        [
+            (
+                "\"getopt.h\"".to_string(),
+                vec![
+                    "<getopt.h>".to_string(),
+                    String::new(),
+                    "defined(_WIN32)||defined(_AIX)".to_string()
+                ]
+            ),
+            (
+                "<getopt.h>".to_string(),
+                vec![
+                    "\"getopt.h\"".to_string(),
+                    String::new(),
+                    "!(defined(_WIN32)||defined(_AIX))".to_string()
+                ]
+            ),
+        ]
+    );
+}
+
+#[test]
+fn c_macro_around_the_return_type_and_macro_after_the_parameters() {
+    // `EXTERN(int)` stands where the type does; what type it gives is not
+    // read. `FORMAT(2, 3)` after the parameters is an annotation.
+    let r = c("BEGIN_DECL\n\
+               EXTERN(void) error_clear(void);\n\
+               END_DECL\n\
+               EXTERN(void) error_set(int error_class, const char *fmt, ...)\n\
+               \tFORMAT(2, 3);\n\
+               EXTERN(int) commit_lookup(\n\
+               \tcommit **out, repository *repo);\n\
+               int str_printf(str *s, const char *format, ...) FORMAT(2, 3);\n\
+               INLINE(int) after_callback(int code, const char *action)\n\
+               {\n\
+               \treturn check(code);\n\
+               }\n\
+               static STACK_OF(entry) *entries_of(table *t) NONNULL(1);\n\
+               static INLINE int16_t reduce(int16_t a)\n\
+               contract(ensures(result > -HALF && result < HALF))\n\
+               {\n\
+               \treturn a;\n\
+               }\n");
+    for (name, line) in [
+        ("error_clear", 2),
+        ("error_set", 4),
+        ("commit_lookup", 6),
+        ("str_printf", 8),
+        ("entries_of", 13),
+    ] {
+        let s = symbol(&r, name);
+        assert_eq!(
+            (s.kind, s.line_start),
+            (SymbolKind::Function, line),
+            "{name}"
+        );
+        assert!(has(s, DECLARATION), "{name}: {:?}", s.decorators);
+    }
+    let defined = symbol(&r, "after_callback");
+    assert_eq!((defined.line_start, defined.line_end), (9, 12));
+    assert!(!has(defined, DECLARATION) && !has(defined, MACRO_DEFINED));
+    assert_eq!(caller(&r, call(&r, "check")), "after_callback");
+    // `(int16_t a)` is a parameter list, not a type a macro is given.
+    let reduce = symbol(&r, "reduce");
+    assert!(!has(reduce, DECLARATION), "{:?}", reduce.decorators);
+    assert_eq!(reduce.line_start, 14);
 }
