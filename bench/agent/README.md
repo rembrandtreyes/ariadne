@@ -420,6 +420,108 @@ was set with the interval's lower end, -0.018, in view. A reader who wants
 a test fixed in advance has one: the original check, which the same
 command without `--criterion` still evaluates, and which is not met.
 
+## The edit track
+
+The tracks above ask questions. This one asks for a change, and measures
+what a pre-edit hook is for: **when an agent renames a function, does it
+leave callers behind, and does telling it the callers at the moment of the
+edit help?**
+
+This section was written and committed before any run of the track.
+
+### Tasks
+
+Eight renames, in the four Rust repositories that have compiler-keyed
+`callers` tasks: axum, impeccable, tauri and uv. The targets are the first
+two such tasks of each repository in `tasks.json`, a rule fixed before
+anything was run. Each target is an inherent method or a free function
+whose name other functions share, so finding its callers by name alone
+finds the wrong ones too.
+
+| Task | Rename | References | Sites of namesakes |
+|---|---|---|---|
+| axum-callers-typed-1 | `Router::into_make_service_with_connect_info` | 9 | 13 |
+| axum-callers-typed-2 | `Router::nest_service` | 14 | 2 |
+| impeccable-callers-hard-1 | `read_json` (crate `context`) | 28 | 44 |
+| impeccable-callers-hard-2 | `num` (crate `comp-verbs`) | 32 | 127 |
+| tauri-callers-hard-1 | `Window::label` | 9 | 219 |
+| tauri-callers-hard-2 | `Webview::label` | 11 | 216 |
+| uv-callers-hard-1 | `ProjectWorkspace::workspace` | 22 | 925 |
+| uv-callers-hard-2 | `DistExtension::from_path` | 25 | 93 |
+
+`python3 bench/agent/edits.py tasks` prints the table from the compiler
+index.
+
+The agent is told: rename the function defined at this file and line to
+`<name>_renamed`, update every place that refers to it, leave other
+functions of the same name and the code that refers to them alone, change
+nothing else, build and run nothing. It has `Read`, `Grep`, `Glob` and
+`Edit`, and no shell.
+
+### Arms
+
+Two, the same but for one thing.
+
+| Arm | What the agent has |
+|---|---|
+| `hook-off` | The built-in tools and Ariadne's four MCP tools. |
+| `hook-on` | The same, and the pre-edit hook that `ariadne install` writes: before each edit, `ariadne hook pre-edit` is given the edit and may add the callers of the functions it touches to the agent's context. |
+
+Each run works in its own copy of the pinned checkout, indexed beforehand
+by the binary under test. Both model tiers run every task in both arms:
+8 x 2 x 2 = 32 runs. A probe of at most four runs comes first, to see that
+the hook runs in a headless session and that a diff is scored; it is kept
+under its own run id and is not part of the gate.
+
+### Key and scoring
+
+The key is the compiler's: rust-analyzer's index of the pinned checkout,
+read by `edits.py`. Of every place the target's name is written:
+
+- a **reference** is one the compiler resolves to the target, other than
+  its definition;
+- a **namesake site** is one it resolves to anything else.
+
+A line holding both is not judged (7 lines, all in tauri).
+
+After a run, `git diff -U0` of the agent's copy is read. A line counts as
+renamed when the diff replaces it with a line that holds the new name;
+within a hunk that keeps its length, lines pair in order, and a hunk that
+changes its length is read whole.
+
+- **Missed**: a reference whose line was not renamed. With the definition
+  renamed, each is a compile error.
+- **Wrong**: a namesake site whose line was renamed.
+
+### Gate
+
+Fixed before the run:
+
+```bash
+python3 bench/agent/edits.py gate --run-id edit-1
+```
+
+exits 0 when, over the task-and-tier pairs that finished in both arms,
+**the hook-on arm misses fewer references in total than the hook-off
+arm**. Equal is not fewer.
+
+Printed beside it and not part of the verdict: how many pairs went each
+way, a two-sided sign-flip permutation test on the paired differences,
+wrongly renamed namesakes per arm, and in how many runs the hook had
+anything to say. Every pair counts, whether or not the hook spoke in it.
+With 16 pairs and one run per combination, a difference can pass the gate
+and still not be distinguishable from chance; the p-value is there so a
+reader can tell.
+
+### Limits of this track
+
+- Scoring is by line, from the diff. Nothing is compiled, so a rename done
+  some other valid way (a re-export under the old name, say) is scored as
+  misses.
+- References the compiler index does not hold, such as code behind a
+  feature that is off, are not counted for or against either arm.
+- Rust only, eight tasks, one run per combination.
+
 ## What is recorded
 
 Per run (`results/<run>/runs.json`): the score and how it was judged, the
