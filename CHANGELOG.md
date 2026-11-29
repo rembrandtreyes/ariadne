@@ -179,6 +179,13 @@ touching the repository, and reports what the change did:
 - `--format markdown` (default), `json` or `sarif`; the exit code is 1 on
   BLOCK, and on WARN with `--fail-on warn`
 
+**A pre-edit hook** — `ariadne install` adds a hook to the project's
+`.claude/settings.json` that runs before Claude Code edits a file. When
+the edit touches a function other functions call, the agent is told which,
+with file and line, in at most 1,500 characters; otherwise the hook says
+nothing. It never blocks an edit, never builds an index, and exits 0 on
+input it does not understand. The plugin ships the same hook.
+
 **A GitHub Action for it** — `uses: rembrandtreyes/ariadne@<ref>` runs
 `ariadne check` on a pull request, writes the report to the job summary,
 posts it as one comment that is rewritten on each push, and fails the job

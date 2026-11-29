@@ -109,8 +109,51 @@ fn install_writes_each_agents_configuration_and_instructions() {
 fn install_for_one_agent_touches_nothing_of_the_others() {
     let dirs = Dirs::new();
     install(&dirs, &[Agent::Claude]);
-    assert_eq!(files(dirs.project.path()), [".mcp.json", "CLAUDE.md"]);
+    assert_eq!(
+        files(dirs.project.path()),
+        [".claude/settings.json", ".mcp.json", "CLAUDE.md"]
+    );
     assert!(files(dirs.home.path()).is_empty());
+}
+
+#[test]
+fn install_adds_the_pre_edit_hook_for_claude_code_and_keeps_other_settings() {
+    let dirs = Dirs::new();
+    let settings = dirs.project.path().join(".claude/settings.json");
+    fs::create_dir_all(settings.parent().unwrap()).unwrap();
+    fs::write(
+        &settings,
+        r#"{"permissions": {"allow": ["Bash(ls)"]},
+            "hooks": {"PreToolUse": [{"matcher": "Bash", "hooks": [{"type": "command", "command": "echo hi"}]}]}}"#,
+    )
+    .unwrap();
+
+    install(&dirs, &[Agent::Claude]);
+    let written = read_json(&settings);
+    assert_eq!(written["permissions"]["allow"][0], "Bash(ls)");
+    let groups = written["hooks"]["PreToolUse"].as_array().expect("groups");
+    assert_eq!(
+        groups.len(),
+        2,
+        "the hook that was there, and ours: {written}"
+    );
+    assert_eq!(groups[0]["hooks"][0]["command"], "echo hi");
+    assert_eq!(groups[1]["matcher"], "Edit|Write|MultiEdit");
+    assert_eq!(groups[1]["hooks"][0]["type"], "command");
+    assert_eq!(groups[1]["hooks"][0]["command"], "ariadne hook pre-edit");
+    assert!(groups[1]["hooks"][0]["timeout"].as_u64().is_some());
+
+    // Again: nothing to do, and no second copy of the hook.
+    assert!(install::plan_install(&dirs.env(), &[Agent::Claude])
+        .unwrap()
+        .is_empty());
+
+    uninstall(&dirs, &[Agent::Claude]);
+    let left = read_json(&settings);
+    assert_eq!(left["permissions"]["allow"][0], "Bash(ls)");
+    let groups = left["hooks"]["PreToolUse"].as_array().expect("groups");
+    assert_eq!(groups.len(), 1, "only ours is gone: {left}");
+    assert_eq!(groups[0]["hooks"][0]["command"], "echo hi");
 }
 
 #[test]

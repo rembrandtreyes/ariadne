@@ -10,6 +10,18 @@
           }
         ]
       }
+    ],
+    "PreToolUse": [
+      {
+        "matcher": "Edit|Write|MultiEdit",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "ariadne hook pre-edit",
+            "timeout": 10
+          }
+        ]
+      }
     ]
   }
 }

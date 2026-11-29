@@ -835,6 +835,60 @@ fn check_fails_on_warn_only_when_asked() {
     assert_eq!(out.status.code(), Some(1));
 }
 
+/// The pre-edit hook, the way the agent runs it: the edit as JSON on stdin,
+/// the project named in the environment, context for the model on stdout.
+#[test]
+fn the_pre_edit_hook_names_the_callers_of_what_an_edit_touches() {
+    let repo = repo(STORE_REPO);
+    index(repo.path());
+    let hook = |input: &str| -> (Option<i32>, String) {
+        let mut child = Command::new(bin())
+            .args(["hook", "pre-edit"])
+            // The agent need not run a hook in the project directory.
+            .current_dir(std::env::temp_dir())
+            .env("CLAUDE_PROJECT_DIR", repo.path())
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .expect("failed to spawn ariadne");
+        child
+            .stdin
+            .take()
+            .expect("stdin")
+            .write_all(input.as_bytes())
+            .expect("write");
+        let out = child.wait_with_output().expect("wait");
+        (
+            out.status.code(),
+            String::from_utf8_lossy(&out.stdout).to_string(),
+        )
+    };
+
+    let edit = json!({
+        "hook_event_name": "PreToolUse",
+        "tool_name": "Edit",
+        "tool_input": {
+            "file_path": repo.path().join("src/lib.rs"),
+            "old_string": "pub fn get(&self) -> u32 { 1 }",
+            "new_string": "pub fn get(&self, scale: u32) -> u32 { scale }",
+        },
+    });
+    let (code, printed) = hook(&edit.to_string());
+    assert_eq!(code, Some(0));
+    let output: Value = serde_json::from_str(printed.trim()).expect("one JSON object");
+    assert_eq!(output["hookSpecificOutput"]["hookEventName"], "PreToolUse");
+    let context = output["hookSpecificOutput"]["additionalContext"]
+        .as_str()
+        .expect("context for the model");
+    assert!(context.contains("`get`"), "{context}");
+    assert!(context.contains("direct (src/lib.rs:5)"), "{context}");
+
+    // Nothing to say, or nothing it understands: silence, and still exit 0.
+    assert_eq!(hook("not json"), (Some(0), String::new()));
+    assert_eq!(hook(""), (Some(0), String::new()));
+}
+
 #[cfg(unix)]
 #[test]
 fn baseline_script_reports_edge_counts_for_the_built_binary() {

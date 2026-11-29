@@ -37,7 +37,8 @@ configuration.";
 /// A coding agent the installer knows how to configure.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, clap::ValueEnum)]
 pub enum Agent {
-    /// Claude Code: `.mcp.json` and `CLAUDE.md` in the project.
+    /// Claude Code: `.mcp.json`, `CLAUDE.md` and the pre-edit hook in
+    /// `.claude/settings.json`, all in the project.
     Claude,
     /// Cursor: `.cursor/mcp.json` and `AGENTS.md` in the project.
     Cursor,
@@ -253,6 +254,109 @@ fn json_without_server(path: &Path, before: &str) -> anyhow::Result<Option<Strin
 }
 
 // ---------------------------------------------------------------------------
+// Claude Code settings: the pre-edit hook
+// ---------------------------------------------------------------------------
+
+const HOOK_MATCHER: &str = "Edit|Write|MultiEdit";
+const HOOK_ARGS: &str = "hook pre-edit";
+
+/// The command line of the hook. A path with a space in it is quoted.
+fn hook_command(command: &str) -> String {
+    if command.contains(' ') {
+        format!("\"{command}\" {HOOK_ARGS}")
+    } else {
+        format!("{command} {HOOK_ARGS}")
+    }
+}
+
+/// Is this hook entry one an install wrote?
+fn is_our_hook(hook: &Value) -> bool {
+    hook.get("command")
+        .and_then(Value::as_str)
+        .is_some_and(|c| c.ends_with(HOOK_ARGS) && c.to_lowercase().contains(SERVER))
+}
+
+/// The matcher groups of `PreToolUse` without the hooks an install wrote;
+/// a group left with no hook goes too.
+fn without_our_hooks(groups: &[Value]) -> Vec<Value> {
+    groups
+        .iter()
+        .filter_map(|group| {
+            let hooks = group.get("hooks").and_then(Value::as_array)?;
+            let kept: Vec<Value> = hooks.iter().filter(|h| !is_our_hook(h)).cloned().collect();
+            if kept.is_empty() {
+                return None;
+            }
+            let mut group = group.clone();
+            group["hooks"] = Value::Array(kept);
+            Some(group)
+        })
+        .collect()
+}
+
+fn settings_with_hook(path: &Path, before: Option<&str>, command: &str) -> anyhow::Result<String> {
+    let mut root = match before {
+        Some(text) if !text.trim().is_empty() => parse_json(path, text)?,
+        _ => serde_json::Map::new(),
+    };
+    let wanted = json!({
+        "matcher": HOOK_MATCHER,
+        "hooks": [{"type": "command", "command": hook_command(command), "timeout": 10}],
+    });
+    let hooks = root
+        .entry("hooks")
+        .or_insert_with(|| Value::Object(serde_json::Map::new()));
+    let Value::Object(hooks) = hooks else {
+        anyhow::bail!(
+            "`hooks` in {} is not an object; leaving it alone",
+            path.display()
+        );
+    };
+    let groups = hooks
+        .entry("PreToolUse")
+        .or_insert_with(|| Value::Array(Vec::new()));
+    let Value::Array(groups) = groups else {
+        anyhow::bail!(
+            "`hooks.PreToolUse` in {} is not a list; leaving it alone",
+            path.display()
+        );
+    };
+    if groups.contains(&wanted) {
+        if let Some(text) = before {
+            return Ok(text.to_string());
+        }
+    }
+    let mut kept = without_our_hooks(groups);
+    kept.push(wanted);
+    *groups = kept;
+    Ok(to_text(root))
+}
+
+/// The settings without the hook; `None` when nothing else is in them.
+fn settings_without_hook(path: &Path, before: &str) -> anyhow::Result<Option<String>> {
+    let mut root = parse_json(path, before)?;
+    let Some(Value::Object(hooks)) = root.get_mut("hooks") else {
+        return Ok(Some(before.to_string()));
+    };
+    let Some(Value::Array(groups)) = hooks.get("PreToolUse") else {
+        return Ok(Some(before.to_string()));
+    };
+    let kept = without_our_hooks(groups);
+    if kept.len() == groups.len() && kept == *groups {
+        return Ok(Some(before.to_string()));
+    }
+    if kept.is_empty() {
+        hooks.remove("PreToolUse");
+    } else {
+        hooks.insert("PreToolUse".to_string(), Value::Array(kept));
+    }
+    if hooks.is_empty() {
+        root.remove("hooks");
+    }
+    Ok((!root.is_empty()).then(|| to_text(root)))
+}
+
+// ---------------------------------------------------------------------------
 // Marked blocks in text files
 // ---------------------------------------------------------------------------
 
@@ -321,6 +425,10 @@ fn codex_config(env: &Env) -> PathBuf {
     env.home.join(".codex").join("config.toml")
 }
 
+fn claude_settings(env: &Env) -> PathBuf {
+    env.project.join(".claude").join("settings.json")
+}
+
 /// The instruction files the chosen agents read, each once.
 fn instruction_files(env: &Env, agents: &[Agent]) -> Vec<PathBuf> {
     let mut files = Vec::new();
@@ -362,6 +470,13 @@ pub fn plan_install(env: &Env, agents: &[Agent]) -> anyhow::Result<Vec<Change>> 
             }
         }
     }
+    if agents.contains(&Agent::Claude) {
+        // Before an edit, the callers of what it touches.
+        let path = claude_settings(env);
+        let before = read(&path)?;
+        let after = settings_with_hook(&path, before.as_deref(), &env.command)?;
+        changed(path, before, Some(after), &mut changes);
+    }
     for path in instruction_files(env, agents) {
         let before = read(&path)?;
         let after = with_block(before.as_deref(), MD_START, MD_END, INSTRUCTIONS);
@@ -385,6 +500,13 @@ pub fn plan_uninstall(env: &Env, agents: &[Agent]) -> anyhow::Result<Vec<Change>
                 let after = without_block(&before, TOML_START, TOML_END);
                 changed(path, Some(before), after, &mut changes);
             }
+        }
+    }
+    if agents.contains(&Agent::Claude) {
+        let path = claude_settings(env);
+        if let Some(before) = read(&path)? {
+            let after = settings_without_hook(&path, &before)?;
+            changed(path, Some(before), after, &mut changes);
         }
     }
     for path in instruction_files(env, agents) {
@@ -414,9 +536,9 @@ pub fn apply(changes: &[Change]) -> anyhow::Result<()> {
                 // An agent's own directory goes when this left it empty.
                 // Never the project or the home directory.
                 if let Some(parent) = change.path.parent() {
-                    let own = parent
-                        .file_name()
-                        .is_some_and(|name| name == ".cursor" || name == ".codex");
+                    let own = parent.file_name().is_some_and(|name| {
+                        name == ".cursor" || name == ".codex" || name == ".claude"
+                    });
                     if own {
                         // Fails, harmlessly, when anything else is in it.
                         let _ = std::fs::remove_dir(parent);
