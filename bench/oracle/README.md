@@ -69,7 +69,19 @@ rules that differ by language:
 - **A constructor call** may be linked to the class or to the constructor
   the compiler chose; both count as the same definition.
 - **Kotlin and Swift** count `name { … }`, a call with a trailing closure,
-  as a call; `name<T>(…)` counts in all four.
+  as a call; `name<T>(…)` counts in all four. A name written in backticks
+  is the same name without them.
+- **Two things the Kotlin index gets wrong are set aside**, counted in
+  the report as "oracle sites set aside" and as "unverifiable" links.
+  After `super.` the plugin drops the overload number: in kotlinpoet,
+  `override fun addAnnotation(annotation: ClassName) =
+  super.addAnnotation(annotation)` is recorded as a call of the first
+  `addAnnotation`, the one that takes an `AnnotationSpec`. Where the
+  member has numbered overloads such a reference names the family, not a
+  function. And a member an anonymous object inherits is recorded as a
+  local symbol nothing defines. Neither is evidence for or against a
+  link. This rule was added after kotlinpoet's first run, on reading the
+  sites it judged wrong; the figures before and after are below.
 
 The repositories of the two sets were pinned before any of them was
 measured: `breadth` is lua, leveldb, moshi and swift-argument-parser;

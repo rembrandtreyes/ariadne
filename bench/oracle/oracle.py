@@ -309,6 +309,7 @@ class Oracle:
         self._function_like = {}
         self._ranges = {}
         self._defined_names = None
+        self._overloaded = None
 
     def _to_char_columns(self, doc):
         """Rewrite occurrence columns as character indexes.
@@ -462,6 +463,36 @@ class Oracle:
             return False
         owner = symbol[: symbol.rfind("#") + 1]
         return bool(owner) and ("", owner) in self.definitions
+
+    def cannot_say(self, path, occ, key):
+        """Is this a reference the Kotlin index is known to get wrong?
+
+        Two cases, both checked against the source:
+
+        - After `super.` the plugin drops the overload number: a call
+          `super.add(name)` of the second of four `add`s is recorded as the
+          first. Where the member has numbered overloads, the reference
+          names the family and not a function.
+        - A member an anonymous object inherits is recorded as a local
+          symbol that nothing defines.
+
+        Such an occurrence is no evidence for or against a link.
+        """
+        if self.language != "kotlin":
+            return False
+        symbol = key[1]
+        if scip.is_local(symbol):
+            return key not in self.definitions
+        if not symbol.endswith("()."):
+            return False
+        line = self.lines.get(path, [""] * (occ.line + 1))[occ.line]
+        if not re.search(r"\bsuper(?:<[^<>]*>)?\s*\.\s*$", line[: occ.col]):
+            return False
+        if self._overloaded is None:
+            self._overloaded = {
+                k[1][: k[1].rfind("(")] for k in self.definitions if re.search(r"\(\+\d+\)\.$", k[1])
+            }
+        return symbol[:-3] in self._overloaded
 
     def call_position(self, path, occ):
         """Is the occurrence followed by an argument list?"""
@@ -694,7 +725,13 @@ def map_symbols(oracle, ariadne):
                 dline, dcol, dend, key, _enclosing = defs[i]
                 if dline > record["end"] - 1:
                     break
-                if oracle.text(path, dline, dcol, dend) == record["name"]:
+                written = oracle.text(path, dline, dcol, dend)
+                name = record["name"]
+                if oracle.language in ("kotlin", "swift"):
+                    # A name written in backticks is the same name without
+                    # them, whichever way the index under test stores it.
+                    written, name = written.strip("`"), name.strip("`")
+                if written == name:
                     sym_to_key[record["id"]] = key
                     break
     return sym_to_key
@@ -787,7 +824,11 @@ def compare(oracle, ariadne):
             site_verdicts["oracle_contradicts_source"] += 1
             by_resolution[call["resolution"]]["oracle_contradicts_source"] += 1
             continue
-        candidates = [c for c in candidates if not oracle.names_an_inherited_member(c[1])]
+        candidates = [
+            c
+            for c in candidates
+            if not oracle.names_an_inherited_member(c[1]) and not oracle.cannot_say(call["path"], c[3], c[1])
+        ]
         if not candidates:
             site_verdicts["unverifiable"] += 1
             by_resolution[call["resolution"]]["unverifiable"] += 1
@@ -841,6 +882,9 @@ def compare(oracle, ariadne):
             if not oracle.function_like(key) or not oracle.call_position(path, occ):
                 continue
             if not oracle.written_as_itself(path, occ, key):
+                continue
+            if oracle.cannot_say(path, occ, key):
+                contradictions += 1
                 continue
             if oracle.contradicts_source(path, occ, key):
                 contradictions += 1
@@ -934,7 +978,7 @@ def print_report(name, language, report, seconds):
     print(f"  misses without honest label    {report['misses_without_honest_label']}   target 0")
     print(f"  site precision / recall        {pct(report['site_precision'])} / {pct(report['site_recall'])}")
     print(f"  site verdicts                  {report['site_verdicts']}")
-    print(f"  oracle sites set aside         {report['oracle_sites_contradicting_source']}   (compiler symbol contradicts the written name)")
+    print(f"  oracle sites set aside         {report['oracle_sites_contradicting_source']}   (the compiler's symbol cannot be what is written there)")
     print("  linked sites by resolution:")
     for label, counts in report["by_resolution"].items():
         judged = sum(n for verdict, n in counts.items() if verdict not in NOT_JUDGED)
