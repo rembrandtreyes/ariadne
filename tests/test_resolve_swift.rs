@@ -296,6 +296,49 @@ fn a_package_target_is_a_module_and_others_need_an_import() {
     unlinked_in(&rows, "Sources/Other/other.swift", 3, "absent", "external");
 }
 
+#[test]
+fn a_private_definition_is_seen_in_its_own_file_only() {
+    let rows = index(&[
+        (
+            "a.swift",
+            "struct Parser {}\n\
+             private func helper() {}\n\
+             extension Parser {\n\
+             \x20 private func step() {}\n\
+             \x20 func runA() { step(); helper() }\n\
+             }\n",
+        ),
+        (
+            "b.swift",
+            "fileprivate func helper() {}\n\
+             extension Parser {\n\
+             \x20 private func step() {}\n\
+             \x20 func runB() { step(); helper() }\n\
+             }\n",
+        ),
+        (
+            "c.swift",
+            "extension Parser {\n\
+             \x20 func runC() { step(); helper() }\n\
+             }\n",
+        ),
+    ]);
+    // Each file's own, not an ambiguity between the two.
+    let step_a = row(&rows, "a.swift", 5, "step");
+    assert_eq!(step_a.target.as_deref(), Some("Parser.step@4"));
+    assert_eq!(step_a.target_file.as_deref(), Some("a.swift"));
+    let helper_a = row(&rows, "a.swift", 5, "helper");
+    assert_eq!(helper_a.target_file.as_deref(), Some("a.swift"));
+    let step_b = row(&rows, "b.swift", 4, "step");
+    assert_eq!(step_b.target.as_deref(), Some("Parser.step@3"));
+    assert_eq!(step_b.target_file.as_deref(), Some("b.swift"));
+    let helper_b = row(&rows, "b.swift", 4, "helper");
+    assert_eq!(helper_b.target_file.as_deref(), Some("b.swift"));
+    // A third file sees neither.
+    unlinked_in(&rows, "c.swift", 2, "step", "unknown");
+    unlinked_in(&rows, "c.swift", 2, "helper", "unknown");
+}
+
 // ---------------------------------------------------------------------------
 // Receivers
 // ---------------------------------------------------------------------------
@@ -673,6 +716,23 @@ fn overloads_are_told_apart_by_argument_types_where_they_are_readable() {
 }
 
 #[test]
+fn a_type_passed_as_an_argument_is_not_a_value() {
+    let rows = one("protocol Command {}\n\
+         struct Parser {\n\
+         \x20 func stack(for command: Command.Type) {}\n\
+         \x20 func stack(for names: [String]) {}\n\
+         }\n\
+         func use(p: Parser, kind: Command.Type, names: [String], c: Command) {\n\
+         \x20 p.stack(for: kind)\n\
+         \x20 p.stack(for: names)\n\
+         \x20 p.stack(for: type(of: c))\n\
+         }\n");
+    links(&rows, 7, "stack", "Parser.stack@3");
+    links(&rows, 8, "stack", "Parser.stack@4");
+    links(&rows, 9, "stack", "Parser.stack@3");
+}
+
+#[test]
 fn a_function_wrapping_a_library_function_of_its_name_does_not_call_itself() {
     let rows = one("func ioctl(_ a: Int32, _ b: Int32) -> Int32 {\n\
          \x20 ioctl(CInt(a), UInt(b))\n\
@@ -932,7 +992,25 @@ fn extensions_of_library_types_are_reached_through_the_type() {
     links(&rows, 8, "total", "Sequence.total@5");
     links(&rows, 15, "total", "Sequence.total@5");
     // An `Int` is not a `String`.
-    unlinked(&rows, 16, "shout", "external");
+    unlinked(&rows, 16, "shout", "unknown");
+}
+
+#[test]
+fn a_library_call_is_external_only_when_no_extension_could_add_it() {
+    let rows = one("struct Item { func map() {} }\n\
+         extension ArraySlice { func tail() {} }\n\
+         func use(items: [Int]) {\n\
+         \x20 _ = items.map { $0 }\n\
+         \x20 items.dropFirst().tail()\n\
+         \x20 items.vanish()\n\
+         }\n");
+    // Only a type of the repository has a `map`: an array's is the library's.
+    unlinked(&rows, 4, "map", "external");
+    // The index takes `dropFirst()` for an array, and an extension of some
+    // library type does add `tail`: it cannot say the call leaves the
+    // repository.
+    unlinked(&rows, 5, "tail", "unknown");
+    unlinked(&rows, 6, "vanish", "external");
 }
 
 // ---------------------------------------------------------------------------
@@ -980,6 +1058,29 @@ fn enum_payloads_bound_by_a_pattern_have_the_declared_type() {
     links(&rows, 8, "run", "Item.run@1");
     links(&rows, 11, "run", "Item.run@1");
     links(&rows, 13, "run", "Item.run@1");
+}
+
+#[test]
+fn an_optional_matched_with_some_binds_what_it_wraps() {
+    let rows = one("struct Item { func run() {} }\n\
+         func use(maybe: Item?) {\n\
+         \x20 switch maybe {\n\
+         \x20 case .some(let item): item.run()\n\
+         \x20 case .none: break\n\
+         \x20 }\n\
+         }\n");
+    links(&rows, 4, "run", "Item.run@1");
+}
+
+#[test]
+fn elements_of_a_tuple_take_the_types_of_the_tuple_expected() {
+    let rows = one("struct Origin { init(index: Int) {} }\n\
+         func pair() -> (Origin, String) {\n\
+         \x20 return (.init(index: 1), \"x\")\n\
+         }\n\
+         func maybe() -> (Origin, String)? { (.init(index: 2), \"y\") }\n");
+    links(&rows, 3, "init", "Origin.init@1");
+    links(&rows, 5, "init", "Origin.init@1");
 }
 
 #[test]

@@ -567,11 +567,12 @@ impl<'a> Walker<'a> {
                     mods.is_static = true;
                 }
             }
-            "visibility_modifier" => {
-                if matches!(self.text(node), "public" | "open") {
-                    mods.exported = true;
-                }
-            }
+            "visibility_modifier" => match self.text(node) {
+                "public" | "open" => mods.exported = true,
+                // Seen in its own file only; the resolver needs to know.
+                access @ ("private" | "fileprivate") => mods.decorators.push(access.to_string()),
+                _ => {}
+            },
             "member_modifier" | "property_behavior_modifier" => {
                 mods.decorators.push(self.text(node).to_string());
             }
@@ -2027,7 +2028,26 @@ impl<'a> Walker<'a> {
                 if let ([only], false) = (values.as_slice(), labelled) {
                     return self.expr(*only, expected);
                 }
-                TypeExpr::Tuple(values.into_iter().map(|v| self.expr(v, None)).collect())
+                // Each element takes its type from a tuple type expected.
+                let elements: &[TypeExpr] = match expected {
+                    Some(TypeExpr::Tuple(items)) => items,
+                    Some(TypeExpr::Named { path, args })
+                        if path.len() == 1 && path[0] == "Optional" =>
+                    {
+                        match args.first() {
+                            Some(TypeExpr::Tuple(items)) => items,
+                            _ => &[],
+                        }
+                    }
+                    _ => &[],
+                };
+                TypeExpr::Tuple(
+                    values
+                        .into_iter()
+                        .enumerate()
+                        .map(|(i, v)| self.expr(v, elements.get(i)))
+                        .collect(),
+                )
             }
             "lambda_literal" => {
                 self.closure(node, expected);

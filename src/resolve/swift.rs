@@ -614,12 +614,35 @@ impl<'m> SwiftResolver<'m> {
         matches!(key, TypeKey::Repo(sym) if self.m.symbols[*sym].kind == Kind::Interface)
     }
 
-    /// Is the definition in a module the file sees?
+    /// Can code in the file use the definition? It must be in a module
+    /// the file sees, and in the file itself when it is `private` or
+    /// `fileprivate`.
     fn sees(&self, from: FileIdx, sym: SymId) -> bool {
-        let Some(module) = self.module_of.get(&self.m.symbols[sym].file) else {
+        let file = self.m.symbols[sym].file;
+        if file != from
+            && (self.has_decorator(sym, "private") || self.has_decorator(sym, "fileprivate"))
+        {
+            return false;
+        }
+        let Some(module) = self.module_of.get(&file) else {
             return false;
         };
         self.visible.get(&from).is_some_and(|v| v.contains(module))
+    }
+
+    /// What a module declares at its top under a name, as far as the file
+    /// may use it.
+    fn top_level(&self, module: usize, name: &str, from: FileIdx) -> Vec<SymId> {
+        self.modules[module]
+            .top
+            .get(name)
+            .map(|syms| {
+                syms.iter()
+                    .copied()
+                    .filter(|&s| self.sees(from, s))
+                    .collect()
+            })
+            .unwrap_or_default()
     }
 
     fn visible_modules(&self, from: FileIdx) -> &[usize] {
@@ -684,16 +707,11 @@ impl<'m> SwiftResolver<'m> {
         let (first, rest) = path.split_first()?;
         let mut current: Option<SymId> = None;
         for &module in self.visible_modules(file) {
-            let found: Vec<SymId> = self.modules[module]
-                .top
-                .get(first)
-                .map(|syms| {
-                    syms.iter()
-                        .copied()
-                        .filter(|&s| self.m.symbols[s].kind.is_type())
-                        .collect()
-                })
-                .unwrap_or_default();
+            let found: Vec<SymId> = self
+                .top_level(module, first, file)
+                .into_iter()
+                .filter(|&s| self.m.symbols[s].kind.is_type())
+                .collect();
             if let [only] = found.as_slice() {
                 current = Some(*only);
                 break;
@@ -1006,16 +1024,11 @@ impl<'m> SwiftResolver<'m> {
             }
         }
         for &module in self.visible_modules(ctx.file) {
-            let found: Vec<SymId> = self.modules[module]
-                .top
-                .get(name)
-                .map(|syms| {
-                    syms.iter()
-                        .copied()
-                        .filter(|&s| self.m.symbols[s].kind.is_type())
-                        .collect()
-                })
-                .unwrap_or_default();
+            let found: Vec<SymId> = self
+                .top_level(module, name, ctx.file)
+                .into_iter()
+                .filter(|&s| self.m.symbols[s].kind.is_type())
+                .collect();
             if !found.is_empty() {
                 return Some(self.type_of_symbols(&found, args, ctx, depth));
             }
@@ -1252,6 +1265,14 @@ impl<'m> SwiftResolver<'m> {
                     _ => false,
                 }
             }
+            // A type is not a value of a struct, a class or a collection,
+            // and the other way round.
+            (Ty::Meta(_), Ty::Meta(_)) => false,
+            (Ty::Meta(_), other) | (other, Ty::Meta(_)) => match other {
+                Ty::Repo(sym, _) => concrete(sym),
+                Ty::Ext(name, _) => std_swift::is_concrete(name),
+                _ => false,
+            },
             _ => false,
         }
     }
@@ -1436,9 +1457,17 @@ impl<'m> SwiftResolver<'m> {
                 }
                 Some("#payload") => match (path.get(1), path.get(2), args.first()) {
                     (Some(case), Some(index), Some(subject)) => {
-                        let subject = self.eval(subject, ctx, depth + 1).unwrapped();
+                        let subject = self.eval(subject, ctx, depth + 1);
                         let index: usize = index.parse().unwrap_or(0);
-                        self.payload_type(&subject, case, index, depth + 1)
+                        match (&subject, case.as_str()) {
+                            // `case .some(let x)`: what an optional wraps.
+                            (Ty::Ext(name, wrapped), "some")
+                                if name == "Optional" && wrapped.len() == 1 && index == 0 =>
+                            {
+                                wrapped[0].clone()
+                            }
+                            _ => self.payload_type(&subject.unwrapped(), case, index, depth + 1),
+                        }
                     }
                     _ => Ty::Unknown,
                 },
@@ -1930,6 +1959,36 @@ impl<'m> SwiftResolver<'m> {
         decision
     }
 
+    /// A member the repository does not give a type of the standard
+    /// library. It is the library's own, unless an extension somewhere in
+    /// the repository adds that name to a library type: the index describes
+    /// library values approximately and may have the wrong one.
+    fn absent_on_library(&self, name: &str, what: String) -> Decision {
+        let added: Vec<SymId> = self
+            .m
+            .by_name
+            .get(name)
+            .map(|syms| {
+                syms.iter()
+                    .copied()
+                    .filter(|&s| {
+                        self.is_function(s) && matches!(self.home.get(&s), Some(TypeKey::Ext(_)))
+                    })
+                    .take(MAX_CANDIDATES)
+                    .collect()
+            })
+            .unwrap_or_default();
+        if added.is_empty() {
+            return Decision::unlinked(Label::External, what);
+        }
+        let mut decision = Decision::unlinked(
+            Label::Unknown,
+            format!("{what}; an extension in the repository adds `{name}` to a library type"),
+        );
+        decision.candidates = added;
+        decision
+    }
+
     fn call_outcome(
         &self,
         form: CallForm,
@@ -2070,15 +2129,13 @@ impl<'m> SwiftResolver<'m> {
         }
         // The module, then the modules the file imports.
         for &module in self.visible_modules(ctx.file) {
-            if let Some(found) = self.modules[module].top.get(name) {
-                let found: Vec<SymId> = found
-                    .iter()
-                    .copied()
-                    .filter(|&s| self.is_function(s) || self.m.symbols[s].kind.is_type())
-                    .collect();
-                if !found.is_empty() {
-                    return self.call_named(&found, name, args, ctx, "module-level", depth);
-                }
+            let found: Vec<SymId> = self
+                .top_level(module, name, ctx.file)
+                .into_iter()
+                .filter(|&s| self.is_function(s) || self.m.symbols[s].kind.is_type())
+                .collect();
+            if !found.is_empty() {
+                return self.call_named(&found, name, args, ctx, "module-level", depth);
             }
             if self.modules[module].vars.contains_key(name) {
                 return Outcome::unlinked(
@@ -2244,8 +2301,8 @@ impl<'m> SwiftResolver<'m> {
         let certain =
             matches!(receiver, Ty::Ext(type_name, _) if std_swift::is_concrete(type_name));
         let decision = if certain {
-            Decision::unlinked(
-                Label::External,
+            self.absent_on_library(
+                name,
                 format!("`{name}` of `{described}`, a type of the standard library"),
             )
         } else {
@@ -2313,8 +2370,8 @@ impl<'m> SwiftResolver<'m> {
         }
         let certain = matches!(ty, Ty::Ext(type_name, _) if std_swift::is_concrete(type_name));
         let decision = if certain {
-            Decision::unlinked(
-                Label::External,
+            self.absent_on_library(
+                name,
                 format!("`{name}` of `{described}`, a type of the standard library"),
             )
         } else {
@@ -2501,10 +2558,9 @@ impl<'m> SwiftResolver<'m> {
                             format!("initializer of `{described}`, a type of the standard library"),
                         )
                     } else {
-                        Decision::unlinked(
-                            Label::External,
-                            format!("`{described}` is not defined in the repository"),
-                        )
+                        // Outside the repository, unless a type of that name
+                        // is defined where this file does not see it.
+                        self.absent(type_name, format!("no type `{described}` is in scope"))
                     }
                 } else {
                     Decision::unlinked(
@@ -2514,7 +2570,9 @@ impl<'m> SwiftResolver<'m> {
                         ),
                     )
                 };
-                decision.candidates = added;
+                if !added.is_empty() {
+                    decision.candidates = added;
+                }
                 Outcome {
                     decision,
                     value: ty.clone(),
