@@ -165,9 +165,18 @@ callers of the repository's own methods.
 no known type, `path_router` is a field of one struct in the repository and
 of nothing else, so the receiver is typed from that field. The edge's
 evidence says so. A name declared by two types, or by a type and an enum
-variant, decides nothing. Measured with `bench/oracle/run.sh --set bench`
-(axum 0.8.9 against rust-analyzer): recall 77.7% to 78.3% at unchanged
-precision, and 7 more links on the blind repository, all correct.
+variant, decides nothing.
+
+**Rust: awaited values and traits implemented for tuples** — a method
+called on what `.await` gives from a type implementing `IntoFuture` is
+looked up on its `Output`; a method of a repository trait implemented for a
+tuple (`impl IntoResponse for (StatusCode, R)`) is found from a call on a
+tuple whose elements fit, and left `unknown` when none the index holds does.
+
+These four were found by measuring axum 0.8.9 against rust-analyzer
+(`bench/oracle/run.sh --set bench`): recall went from 77.7% to 81.6% at an
+unchanged 98.4% precision, and misses wrongly labelled `external` from 223
+to 25. The other three Rust repositories are unchanged or better.
 
 **`ariadne serve` no longer logs to stdout** — the startup log line was
 written to the MCP protocol stream, ahead of the first JSON-RPC message.

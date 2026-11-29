@@ -124,6 +124,8 @@ pub struct RustResolver<'m> {
     ext_members: HashMap<String, HashMap<String, Vec<SymId>>>,
     /// Fields by owner; the string is the variant name, empty for structs.
     fields: HashMap<(SymId, String), HashMap<String, (TypeExpr, ModId)>>,
+    /// Methods implemented for a tuple (`impl Trait for (A, B)`), by name.
+    tuple_members: HashMap<String, Vec<SymId>>,
     /// Named struct fields declared by one type only: the type, or `None`
     /// once a second type declares the name.
     sole_fields: HashMap<String, Option<SymId>>,
@@ -149,6 +151,7 @@ impl<'m> RustResolver<'m> {
             members: HashMap::new(),
             ext_members: HashMap::new(),
             fields: HashMap::new(),
+            tuple_members: HashMap::new(),
             sole_fields: HashMap::new(),
             variants: HashMap::new(),
             macro_members: HashSet::new(),
@@ -415,6 +418,13 @@ impl<'m> RustResolver<'m> {
                         ([amp], Some(inner)) if amp == "&" => owner = inner,
                         _ => break,
                     }
+                }
+                if matches!(owner, TypeExpr::Tuple(_)) {
+                    self.tuple_members
+                        .entry(s.name.clone())
+                        .or_default()
+                        .push(sym);
+                    continue;
                 }
                 let TypeExpr::Named { path, .. } = owner else {
                     continue;
@@ -1153,6 +1163,73 @@ impl<'m> RustResolver<'m> {
         None
     }
 
+    /// Whether a method implemented for a tuple pattern (`(Status, R)`) is
+    /// implemented for a tuple of these element types: `Some(true)` when
+    /// every element is a generic parameter of the `impl` or names the
+    /// element's type, `Some(false)` when one does not, `None` when an
+    /// element's type is not known.
+    fn tuple_impl_fits(&self, method: SymId, items: &[Ty]) -> Option<bool> {
+        let facts = &self.m.symbols[method].facts;
+        let Some(TypeExpr::Tuple(pattern)) = &facts.owner else {
+            return Some(false);
+        };
+        if pattern.len() != items.len() {
+            return Some(false);
+        }
+        let mut certain = true;
+        for (wanted, item) in pattern.iter().zip(items) {
+            let TypeExpr::Named { path, .. } = wanted else {
+                certain = false;
+                continue;
+            };
+            let is_param =
+                path.len() == 1 && facts.type_params.iter().any(|(name, _)| *name == path[0]);
+            if is_param {
+                continue;
+            }
+            let wanted = path.last().map(String::as_str);
+            let have = match item {
+                Ty::Sym { sym, .. } => Some(self.m.symbols[*sym].name.as_str()),
+                Ty::External { name, .. } => name.rsplit("::").next(),
+                _ => None,
+            };
+            match have {
+                Some(have) if Some(have) == wanted => {}
+                Some(_) => return Some(false),
+                None => certain = false,
+            }
+        }
+        certain.then_some(true)
+    }
+
+    /// What awaiting a value of this type gives: the `Output` of its
+    /// `IntoFuture` or `Future` implementation.
+    fn awaited(&self, ty: SymId, depth: u32) -> Option<Ty> {
+        let supers = self.supers.get(&ty)?;
+        let future = supers.iter().find(|sup| {
+            matches!(
+                &sup.parent,
+                TypeExpr::Named { path, .. }
+                    if matches!(path.last().map(String::as_str), Some("IntoFuture" | "Future"))
+            )
+        })?;
+        let (_, output) = future.assoc_types.iter().find(|(n, _)| n == "Output")?;
+        let ctx = Ctx {
+            module: future.module,
+            func: None,
+            self_ty: Ty::Sym {
+                sym: ty,
+                args: Vec::new(),
+            },
+            subst: Vec::new(),
+            type_params: Vec::new(),
+        };
+        match self.eval(output, &ctx, depth + 1) {
+            Ty::Unknown => None,
+            found => Some(found),
+        }
+    }
+
     fn field_type(&self, base: &Ty, name: &str, depth: u32) -> Ty {
         if depth > MAX_DEPTH {
             return Ty::Unknown;
@@ -1662,6 +1739,15 @@ impl<'m> RustResolver<'m> {
                 if let Some(target) = self.assoc_type(*sym, "Target", depth) {
                     return self.method_lookup(&target, name, depth + 1);
                 }
+                // `.await` is transparent in this model, so a value of a
+                // type that implements `IntoFuture` may be what awaiting it
+                // gives: a method the type lacks is looked up there.
+                if let Some(output) = self.awaited(*sym, depth) {
+                    let found = self.method_lookup(&output, name, depth + 1);
+                    if matches!(found, Callee::Target { .. } | Callee::Ambiguous { .. }) {
+                        return found;
+                    }
+                }
                 if self.macro_members.contains(sym) {
                     return Callee::Unknown(self.maybe_macro_member(type_name, name));
                 }
@@ -1729,7 +1815,28 @@ impl<'m> RustResolver<'m> {
                 name,
                 depth + 1,
             ),
-            Ty::Tuple(_) => Callee::External("tuples are built in".to_string()),
+            Ty::Tuple(items) => {
+                let Some(implemented) = self.tuple_members.get(name) else {
+                    return Callee::External("tuples are built in".to_string());
+                };
+                // Only an implementation every element of which is seen to
+                // fit is linked; one that merely might fit is not.
+                let fitting: Vec<SymId> = implemented
+                    .iter()
+                    .copied()
+                    .filter(|&method| self.tuple_impl_fits(method, items) == Some(true))
+                    .collect();
+                if fitting.is_empty() {
+                    return Callee::Unknown(format!(
+                        "the repository implements `{name}` for tuples, but for none the index \
+                         can match to this one"
+                    ));
+                }
+                self.pick(
+                    fitting,
+                    format!("method `{name}` implemented for this tuple"),
+                )
+            }
             Ty::Unknown => Callee::Unknown("receiver type is not known".to_string()),
         }
     }

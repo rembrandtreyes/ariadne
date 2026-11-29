@@ -716,3 +716,95 @@ fn a_field_name_shared_with_an_enum_variant_types_nothing() {
     )]);
     assert_unlinked(&calls, "src/lib.rs", 12, "show", "unknown");
 }
+
+// ---------------------------------------------------------------------------
+// Awaiting a type that implements `IntoFuture`
+// ---------------------------------------------------------------------------
+
+#[test]
+fn a_method_on_an_awaited_builder_is_looked_up_on_its_output() {
+    // `get()` returns a `Builder`; awaiting it gives a `Response`, through
+    // `IntoFuture`. `text` is a method of `Response`, not of `Builder`: the
+    // call stays inside the repository and must not be labelled external.
+    let calls = index(&[(
+        "src/lib.rs",
+        "use std::future::{ready, IntoFuture, Ready};\n\
+         pub struct Response;\n\
+         impl Response {\n\
+         \x20   pub fn text(&self) -> String { String::new() }\n\
+         }\n\
+         pub struct Builder;\n\
+         impl Builder {\n\
+         \x20   pub fn header(self) -> Self { self }\n\
+         }\n\
+         impl IntoFuture for Builder {\n\
+         \x20   type Output = Response;\n\
+         \x20   type IntoFuture = Ready<Response>;\n\
+         \x20   fn into_future(self) -> Self::IntoFuture { ready(Response) }\n\
+         }\n\
+         pub fn get() -> Builder { Builder }\n\
+         pub async fn run() {\n\
+         \x20   let res = get().header().await;\n\
+         \x20   let _ = res.text();\n\
+         \x20   let _ = res.to_owned();\n\
+         }\n",
+    )]);
+    assert_target(
+        &calls,
+        "src/lib.rs",
+        17,
+        "header",
+        "src/lib.rs:Builder::header",
+    );
+    assert_target(
+        &calls,
+        "src/lib.rs",
+        18,
+        "text",
+        "src/lib.rs:Response::text",
+    );
+    // A method neither type defines still comes from outside.
+    assert_unlinked(&calls, "src/lib.rs", 19, "to_owned", "external");
+}
+
+// ---------------------------------------------------------------------------
+// A trait of the repository implemented for tuples
+// ---------------------------------------------------------------------------
+
+#[test]
+fn a_trait_implemented_for_a_tuple_is_found_from_a_call_on_a_tuple() {
+    let calls = index(&[(
+        "src/lib.rs",
+        "pub struct Status;\n\
+         pub struct Parts;\n\
+         pub trait Reply {\n\
+         \x20   fn reply(self) -> u32;\n\
+         }\n\
+         impl<R> Reply for (Status, R) {\n\
+         \x20   fn reply(self) -> u32 { 1 }\n\
+         }\n\
+         impl<R> Reply for (Parts, R) {\n\
+         \x20   fn reply(self) -> u32 { 2 }\n\
+         }\n\
+         pub fn send(body: String, other: u8) {\n\
+         \x20   let _ = (Status, body).reply();\n\
+         \x20   let _ = (Parts, other).reply();\n\
+         \x20   let _ = (other, other).reply();\n\
+         \x20   let _ = (other, other).clone();\n\
+         }\n",
+    )]);
+    // The first element picks the implementation.
+    assert_eq!(
+        call(&calls, "src/lib.rs", 13, "reply").target.as_deref(),
+        Some("src/lib.rs:(Status, R)::reply"),
+    );
+    assert_eq!(
+        call(&calls, "src/lib.rs", 14, "reply").target.as_deref(),
+        Some("src/lib.rs:(Parts, R)::reply"),
+    );
+    // No implementation the index holds fits `(u8, u8)`; the repository
+    // does implement `reply` for tuples, so this is not a call out of it.
+    assert_unlinked(&calls, "src/lib.rs", 15, "reply", "unknown");
+    // A method no tuple implementation in the repository has is built in.
+    assert_unlinked(&calls, "src/lib.rs", 16, "clone", "external");
+}
