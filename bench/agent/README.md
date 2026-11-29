@@ -626,18 +626,20 @@ the hook on. Read it for what it is:
   gives p = 0.75. With one run per combination, the difference between
   23 and 11 cannot be told from chance.
 - **What the hook did in those three.** In the two runs without it, the
-  agent never looked for callers. In the two matching runs with it, the
-  hook listed the callers after the first edit and the agent went on to
-  rename them all. In the one run it lost, the hook had spoken as well:
-  the agent searched, found some forty `.label()` calls it could not tell
-  apart by text, and stopped, saying the rename was unfinished.
+  agent never looked for callers. Of the two matching runs with it, in
+  one the agent renamed the definition, read the hook's list of callers
+  and went on to rename them; in the other it had set out to update the
+  callers before the hook said anything. In the one run the hook arm
+  lost, the hook had spoken as well: the agent searched, found some forty
+  `.label()` calls it could not tell apart by text, and stopped, saying
+  the rename was unfinished.
 - **The hook costs tokens**: 31% more at the median here, 13% and 15% in
   the two runs before.
 
 Taken together, over 96 runs: with Ariadne's MCP tools at hand, no
 reference was missed with the hook or without it (0 of 600 each way), and
-the hook only added cost. Without the tools, the hook turned two
-one-edit renames into complete ones and failed to in a third.
+the hook only added cost. Without the tools, three runs in 32 left the
+callers behind, two of them without the hook and one with it.
 
 ### Limits of this track
 
