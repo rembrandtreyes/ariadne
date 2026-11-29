@@ -1,0 +1,840 @@
+//! What the C and C++ parser records: definitions, declarations, types and
+//! every call with what the resolver needs to decide it.
+
+use ariadne::parse::c_family::{
+    callable, pointer, ANONYMOUS_NAMESPACE, DECLARATION, FUNCTION_LIKE, MACRO, PURE_VIRTUAL,
+};
+use ariadne::parse::types::{
+    BindingKind, CallForm, Language, ParseResult, ParsedCall, ParsedSymbol, SymbolKind, TypeExpr,
+};
+
+fn parse(language: Language, source: &str) -> ParseResult {
+    ariadne::parse::get_parser(language)
+        .parse_file(source, "fixture")
+        .expect("the fixture parses")
+}
+
+fn c(source: &str) -> ParseResult {
+    parse(Language::C, source)
+}
+
+fn cpp(source: &str) -> ParseResult {
+    parse(Language::Cpp, source)
+}
+
+fn symbols<'a>(result: &'a ParseResult, name: &str) -> Vec<&'a ParsedSymbol> {
+    result.symbols.iter().filter(|s| s.name == name).collect()
+}
+
+/// The one symbol with this name.
+fn symbol<'a>(result: &'a ParseResult, name: &str) -> &'a ParsedSymbol {
+    let found = symbols(result, name);
+    assert_eq!(
+        found.len(),
+        1,
+        "expected one symbol `{name}`, found {found:#?}\nall: {:#?}",
+        result.symbols
+    );
+    found[0]
+}
+
+/// The one call of this name.
+fn call<'a>(result: &'a ParseResult, name: &str) -> &'a ParsedCall {
+    let found: Vec<&ParsedCall> = result
+        .calls
+        .iter()
+        .filter(|c| c.callee_name == name)
+        .collect();
+    assert_eq!(
+        found.len(),
+        1,
+        "expected one call of `{name}`, found {found:#?}\nall: {:#?}",
+        result.calls
+    );
+    found[0]
+}
+
+fn has(symbol: &ParsedSymbol, decorator: &str) -> bool {
+    symbol.decorators.iter().any(|d| d == decorator)
+}
+
+fn named(path: &[&str]) -> TypeExpr {
+    TypeExpr::Named {
+        path: path.iter().map(|s| s.to_string()).collect(),
+        args: Vec::new(),
+    }
+}
+
+fn caller<'a>(result: &'a ParseResult, call: &ParsedCall) -> &'a str {
+    call.caller_index
+        .map(|i| result.symbols[i].qualified_name.as_str())
+        .unwrap_or("<module>")
+}
+
+// ---------------------------------------------------------------------------
+// C
+// ---------------------------------------------------------------------------
+
+#[test]
+fn c_definitions_and_prototypes_are_told_apart() {
+    let r = c("int add(int a, int b);\n\
+               static int twice(int a) {\n\
+               \x20   return add(a, a);\n\
+               }\n\
+               int add(int a, int b) { return a + b; }\n");
+    let adds = symbols(&r, "add");
+    assert_eq!(adds.len(), 2);
+    assert!(has(adds[0], DECLARATION) && adds[0].line_start == 1);
+    assert!(!has(adds[1], DECLARATION) && adds[1].line_start == 5);
+    assert!(adds.iter().all(|s| s.kind == SymbolKind::Function));
+    assert_eq!(adds[1].facts.params, vec![named(&["int"]), named(&["int"])]);
+    assert_eq!(adds[1].facts.declared_type, Some(named(&["int"])));
+
+    let twice = symbol(&r, "twice");
+    assert!(
+        !twice.is_exported,
+        "a static function is internal to its file"
+    );
+    assert!(adds[1].is_exported);
+    assert_eq!((twice.line_start, twice.line_end), (2, 4));
+
+    let add = call(&r, "add");
+    assert_eq!(add.form, CallForm::Free);
+    assert_eq!((add.line, add.col, add.arg_count), (3, Some(11), Some(2)));
+    assert_eq!(caller(&r, add), "twice");
+}
+
+#[test]
+fn c_definitions_behind_macros_keep_their_names() {
+    // `LUA_API` and `l_sinline` are macros the parser cannot expand: two
+    // names stand where the grammar expects one type.
+    let r = c("LUA_API int lua_checkstack (lua_State *L, int n) {\n\
+               \x20 return grow(L, n);\n\
+               }\n\
+               l_sinline StkId index2stack (lua_State *L, int idx) {\n\
+               \x20 return base(L) + idx;\n\
+               }\n\
+               LUA_API lua_CFunction lua_atpanic (lua_State *L, lua_CFunction panicf) {\n\
+               \x20 return swap(L, panicf);\n\
+               }\n\
+               LUA_API lua_State *(lua_newstate) (lua_Alloc f, void *ud);\n\
+               LUAI_FUNC l_noret luaG_typeerror (lua_State *L, const TValue *o,\n\
+               \x20                                               const char *opname);\n");
+    for (name, line) in [
+        ("lua_checkstack", 1),
+        ("index2stack", 4),
+        ("lua_atpanic", 7),
+    ] {
+        let s = symbol(&r, name);
+        assert_eq!(s.line_start, line, "{name}");
+        assert!(!has(s, DECLARATION), "{name} has a body");
+    }
+    assert!(has(symbol(&r, "lua_newstate"), DECLARATION));
+    assert!(has(symbol(&r, "luaG_typeerror"), DECLARATION));
+    assert_eq!(caller(&r, call(&r, "grow")), "lua_checkstack");
+    assert_eq!(caller(&r, call(&r, "base")), "index2stack");
+    assert_eq!(caller(&r, call(&r, "swap")), "lua_atpanic");
+    assert_eq!(
+        symbol(&r, "lua_atpanic").facts.declared_type,
+        Some(named(&["lua_CFunction"]))
+    );
+    assert!(symbols(&r, "lua_CFunction").is_empty());
+}
+
+#[test]
+fn c_calls_through_values_are_not_calls_of_a_name() {
+    let r = c("typedef int (*handler)(int);\n\
+               struct ops { handler run; int (*stop)(void); };\n\
+               static handler table[4];\n\
+               int drive(struct ops *o, handler h, int x) {\n\
+               \x20   int (*local)(int) = h;\n\
+               \x20   (*h)(x);\n\
+               \x20   table[1](x);\n\
+               \x20   o->run(x);\n\
+               \x20   local(x);\n\
+               \x20   return (plain)(x);\n\
+               }\n");
+    // `(*h)(x)` and `table[1](x)` name no function.
+    let names: Vec<&str> = r.calls.iter().map(|c| c.callee_name.as_str()).collect();
+    assert_eq!(names, ["run", "local", "plain"]);
+
+    let run = call(&r, "run");
+    assert_eq!(run.form, CallForm::Method);
+    assert_eq!(run.receiver.as_deref(), Some("o"));
+
+    // A call through a local carries what the local holds.
+    let local = call(&r, "local");
+    assert_eq!(local.form, CallForm::Free);
+    assert_eq!(local.receiver_type, Some(callable()));
+
+    // A parenthesised name is still that name.
+    let plain = call(&r, "plain");
+    assert_eq!((plain.form, plain.col), (CallForm::Free, Some(12)));
+    assert_eq!(plain.receiver_type, None);
+}
+
+#[test]
+fn c_structs_typedefs_and_fields() {
+    let r = c("typedef struct lua_State lua_State;\n\
+               typedef int (*lua_CFunction) (lua_State *L);\n\
+               typedef struct Proto {\n\
+               \x20 int sizek;\n\
+               \x20 struct Proto **p;\n\
+               \x20 lua_CFunction f;\n\
+               \x20 int (*cb)(int);\n\
+               } Proto;\n\
+               typedef struct { int a; } Anon;\n\
+               typedef Proto *ProtoRef;\n\
+               static Proto *current;\n");
+    let proto = symbol(&r, "Proto");
+    assert_eq!(proto.kind, SymbolKind::Class);
+    assert_eq!((proto.line_start, proto.line_end), (3, 8));
+    assert_eq!(symbol(&r, "Anon").kind, SymbolKind::Class);
+    assert!(
+        symbols(&r, "lua_State").is_empty(),
+        "an alias of a tag to itself"
+    );
+
+    let function = symbol(&r, "lua_CFunction");
+    assert_eq!(function.kind, SymbolKind::TypeAlias);
+    assert_eq!(function.facts.declared_type, Some(callable()));
+    assert_eq!(
+        symbol(&r, "ProtoRef").facts.declared_type,
+        Some(pointer(named(&["Proto"])))
+    );
+
+    let field = |owner: &[&str], name: &str| {
+        r.fields
+            .iter()
+            .find(|f| f.name == name && f.owner == owner)
+            .unwrap_or_else(|| panic!("no field {name}: {:#?}", r.fields))
+            .ty
+            .clone()
+    };
+    assert_eq!(field(&["Proto"], "sizek"), named(&["int"]));
+    assert_eq!(field(&["Proto"], "p"), pointer(pointer(named(&["Proto"]))));
+    assert_eq!(field(&["Proto"], "f"), named(&["lua_CFunction"]));
+    assert_eq!(field(&["Proto"], "cb"), callable());
+    assert_eq!(field(&["Anon"], "a"), named(&["int"]));
+    // A file-level variable is a field of no type.
+    assert_eq!(field(&[], "current"), pointer(named(&["Proto"])));
+}
+
+#[test]
+fn c_includes_and_macros() {
+    let r = c("#include \"lua.h\"\n\
+               #include <stdio.h>\n\
+               #define lua_lock(L) ((void) 0)\n\
+               #define MAXSTACK 100\n\
+               void f(lua_State *L) {\n\
+               \x20 lua_lock(L);\n\
+               \x20 api_check(L, valid(L, 1), \"bad\");\n\
+               \x20 int n = cast(int, size(L));\n\
+               }\n");
+    let includes: Vec<(&str, bool)> = r
+        .imports
+        .iter()
+        .map(|i| (i.module_path.as_str(), i.is_external))
+        .collect();
+    assert_eq!(includes, [("lua.h", false), ("stdio.h", true)]);
+
+    let lock = symbol(&r, "lua_lock");
+    assert_eq!(lock.kind, SymbolKind::Constant);
+    assert!(has(lock, MACRO) && has(lock, FUNCTION_LIKE));
+    let max = symbol(&r, "MAXSTACK");
+    assert!(has(max, MACRO) && !has(max, FUNCTION_LIKE));
+
+    // Calls written as macro arguments are calls someone wrote.
+    assert_eq!(caller(&r, call(&r, "valid")), "f");
+    assert_eq!(call(&r, "size").line, 8);
+    assert_eq!(call(&r, "cast").arg_count, Some(2));
+}
+
+#[test]
+fn code_under_if_zero_is_not_read() {
+    let r = c("#if 0\n\
+               int dead(void) { return gone(); }\n\
+               #else\n\
+               int live(void) { return here(); }\n\
+               #endif\n\
+               #if defined(A)\n\
+               int either(void) { return 1; }\n\
+               #else\n\
+               int either(void) { return 2; }\n\
+               #endif\n");
+    assert!(symbols(&r, "dead").is_empty());
+    assert!(r.calls.iter().all(|c| c.callee_name != "gone"));
+    assert_eq!(symbol(&r, "live").line_start, 4);
+    assert_eq!(call(&r, "here").line, 4);
+    // Which branch of any other condition is compiled is not known.
+    assert_eq!(symbols(&r, "either").len(), 2);
+}
+
+#[test]
+fn c_local_prototypes_are_not_variables() {
+    let r = c("int outer(int x) {\n\
+               \x20   extern int helper(int);\n\
+               \x20   int other(int);\n\
+               \x20   return helper(x) + other(x);\n\
+               }\n");
+    assert_eq!(call(&r, "helper").receiver_type, None);
+    assert_eq!(call(&r, "other").receiver_type, None);
+}
+
+// ---------------------------------------------------------------------------
+// C++: definitions
+// ---------------------------------------------------------------------------
+
+#[test]
+fn cpp_class_members_are_named_as_the_compiler_names_them() {
+    let r = cpp("class Env : public Base, private ns::Mixin<int> {\n\
+                 \x20public:\n\
+                 \x20 Env();\n\
+                 \x20 explicit Env(int x) : Base(x), n_(x) {}\n\
+                 \x20 virtual ~Env();\n\
+                 \x20 virtual Iterator* NewIterator() const = 0;\n\
+                 \x20 static Env* Default();\n\
+                 \x20 bool operator==(const Env& o) const { return n_ == o.n_; }\n\
+                 \x20 explicit operator bool() const { return n_ != 0; }\n\
+                 \x20 operator const char*() const;\n\
+                 \x20 Env(const Env&) = delete;\n\
+                 \x20 Env& operator=(const Env&) = default;\n\
+                 \x20 int Get(int k, int fallback = 0, ...) const;\n\
+                 \x20private:\n\
+                 \x20 int n_;\n\
+                 };\n");
+    let class_index = r
+        .symbols
+        .iter()
+        .position(|s| s.name == "Env" && s.kind == SymbolKind::Class)
+        .expect("the class");
+    let class = &r.symbols[class_index];
+    assert_eq!((class.line_start, class.line_end), (1, 16));
+
+    // Constructors carry the class name; they are told apart by line.
+    let constructors: Vec<&ParsedSymbol> = r
+        .symbols
+        .iter()
+        .filter(|s| s.name == "Env" && s.kind == SymbolKind::Method)
+        .collect();
+    let lines: Vec<u32> = constructors.iter().map(|s| s.line_start).collect();
+    assert_eq!(lines, [3, 4, 11]);
+    assert!(has(constructors[0], DECLARATION));
+    assert!(!has(constructors[1], DECLARATION));
+    assert!(constructors
+        .iter()
+        .all(|s| s.parent_index == Some(class_index)));
+    assert_eq!(constructors[1].qualified_name, "Env::Env");
+
+    let destructor = symbol(&r, "~Env");
+    assert!(has(destructor, DECLARATION));
+    let pure = symbol(&r, "NewIterator");
+    assert!(has(pure, PURE_VIRTUAL));
+    assert_eq!(
+        pure.facts.declared_type,
+        Some(pointer(named(&["Iterator"])))
+    );
+    assert!(pure.facts.has_receiver);
+    assert!(!symbol(&r, "Default").facts.has_receiver);
+
+    assert!(!has(symbol(&r, "operator=="), DECLARATION));
+    assert!(!has(symbol(&r, "operator bool"), DECLARATION));
+    assert!(has(symbol(&r, "operator const char*"), DECLARATION));
+    assert!(
+        !has(symbol(&r, "operator="), DECLARATION),
+        "a defaulted member is defined where it is declared"
+    );
+
+    let get = symbol(&r, "Get");
+    assert_eq!(get.facts.params, vec![named(&["int"]), named(&["int"])]);
+    assert!(has(get, "defaults:1") && has(get, "variadic"));
+
+    let bases: Vec<&TypeExpr> = r.heritage.iter().map(|h| &h.parent).collect();
+    assert_eq!(
+        bases,
+        [
+            &named(&["Base"]),
+            &TypeExpr::Named {
+                path: vec!["ns".into(), "Mixin".into()],
+                args: vec![named(&["int"])]
+            }
+        ]
+    );
+    assert!(r.heritage.iter().all(|h| h.child_index == Some(class_index)));
+    assert!(r
+        .fields
+        .iter()
+        .any(|f| f.name == "n_" && f.owner_index == Some(class_index)));
+}
+
+#[test]
+fn cpp_out_of_line_definitions_name_their_class() {
+    let r = cpp("namespace leveldb {\n\
+                 Status DBImpl::Get(const Slice& key) { return Lookup(key); }\n\
+                 DBImpl::~DBImpl() { Close(); }\n\
+                 DBImpl::DBImpl(const Options& o) : env_(o.env) {}\n\
+                 struct Table::Rep {\n\
+                 \x20 ~Rep() { Free(); }\n\
+                 \x20 Options options;\n\
+                 };\n\
+                 template <typename Key, class Comparator>\n\
+                 typename SkipList<Key, Comparator>::Node*\n\
+                 SkipList<Key, Comparator>::NewNode(const Key& key, int height) {\n\
+                 \x20 return Make(key);\n\
+                 }\n\
+                 inline bool operator!=(const Slice& x, const Slice& y) { return !(x == y); }\n\
+                 }\n");
+    let get = symbol(&r, "Get");
+    assert_eq!(get.kind, SymbolKind::Method);
+    assert_eq!(get.qualified_name, "leveldb::DBImpl::Get");
+    assert_eq!(get.facts.module, ["leveldb"]);
+    assert_eq!(get.facts.owner, Some(named(&["DBImpl"])));
+    assert_eq!(symbol(&r, "~DBImpl").qualified_name, "leveldb::DBImpl::~DBImpl");
+    assert_eq!(symbol(&r, "DBImpl").facts.owner, Some(named(&["DBImpl"])));
+    assert_eq!(caller(&r, call(&r, "Close")), "leveldb::DBImpl::~DBImpl");
+
+    let rep = symbol(&r, "Rep");
+    assert_eq!(rep.kind, SymbolKind::Class);
+    assert_eq!(rep.qualified_name, "leveldb::Table::Rep");
+    assert_eq!(rep.facts.owner, Some(named(&["Table"])));
+    assert_eq!(symbol(&r, "~Rep").qualified_name, "leveldb::Table::Rep::~Rep");
+
+    let node = symbol(&r, "NewNode");
+    assert_eq!((node.line_start, node.line_end), (9, 13));
+    assert_eq!(node.facts.owner, Some(named(&["SkipList"])));
+    let params: Vec<&str> = node
+        .facts
+        .type_params
+        .iter()
+        .map(|(n, _)| n.as_str())
+        .collect();
+    assert_eq!(params, ["Key", "Comparator"]);
+    // A type parameter is no type of the repository.
+    assert_eq!(node.facts.params, vec![TypeExpr::Unknown, named(&["int"])]);
+
+    let unequal = symbol(&r, "operator!=");
+    assert_eq!(unequal.kind, SymbolKind::Function);
+    assert_eq!(unequal.qualified_name, "leveldb::operator!=");
+}
+
+#[test]
+fn cpp_namespaces_and_linkage() {
+    let r = cpp("namespace a {\n\
+                 namespace {\n\
+                 void hidden() {}\n\
+                 class Local { void m(); };\n\
+                 }\n\
+                 static void also_hidden() {}\n\
+                 void shown() {}\n\
+                 namespace b::c { void deep() {} }\n\
+                 }\n\
+                 extern \"C\" { void c_api(int); }\n\
+                 using namespace a;\n\
+                 using a::shown;\n\
+                 namespace short_name = a::b::c;\n");
+    let hidden = symbol(&r, "hidden");
+    assert_eq!(hidden.facts.module, ["a", ANONYMOUS_NAMESPACE]);
+    assert_eq!(hidden.qualified_name, "a::hidden");
+    assert!(!hidden.is_exported);
+    assert!(!symbol(&r, "Local").is_exported);
+    assert!(!symbol(&r, "m").is_exported);
+    assert!(!symbol(&r, "also_hidden").is_exported);
+    assert!(symbol(&r, "shown").is_exported);
+    assert_eq!(symbol(&r, "deep").qualified_name, "a::b::c::deep");
+    assert_eq!(symbol(&r, "deep").facts.module, ["a", "b", "c"]);
+    assert!(has(symbol(&r, "c_api"), DECLARATION));
+    assert!(symbol(&r, "c_api").facts.module.is_empty());
+
+    let namespace = symbol(&r, "a");
+    assert_eq!(namespace.kind, SymbolKind::Module);
+    assert_eq!((namespace.line_start, namespace.line_end), (1, 9));
+
+    let binding = |name: &str| {
+        r.bindings
+            .iter()
+            .find(|b| b.name == name)
+            .unwrap_or_else(|| panic!("no binding `{name}`: {:#?}", r.bindings))
+    };
+    assert_eq!(
+        (binding("").kind, binding("").target.clone()),
+        (BindingKind::Glob, vec!["a".to_string()])
+    );
+    assert_eq!(binding("shown").kind, BindingKind::Item);
+    assert_eq!(binding("shown").target, ["a", "shown"]);
+    assert_eq!(binding("short_name").kind, BindingKind::Module);
+    assert_eq!(binding("short_name").target, ["a", "b", "c"]);
+}
+
+#[test]
+fn cpp_fields_aliases_and_nested_types() {
+    let r = cpp("template <typename Key, class Comparator>\n\
+                 class SkipList {\n\
+                 \x20public:\n\
+                 \x20 class Iterator { public: bool Valid() const; };\n\
+                 \x20private:\n\
+                 \x20 struct Node;\n\
+                 \x20 Node* const head_;\n\
+                 \x20 Comparator const compare_;\n\
+                 \x20 std::unique_ptr<Arena> arena_;\n\
+                 \x20 std::vector<Node*> nodes_, *spare_;\n\
+                 \x20 std::function<void(int)> hook_;\n\
+                 \x20 typedef SkipList<const char*, KeyComparator> Table;\n\
+                 \x20 using Map = std::map<int, Node*>;\n\
+                 \x20 enum Kind { kA, kB };\n\
+                 };\n");
+    let list = symbol(&r, "SkipList");
+    assert_eq!(
+        list.facts
+            .type_params
+            .iter()
+            .map(|(n, _)| n.as_str())
+            .collect::<Vec<_>>(),
+        ["Key", "Comparator"]
+    );
+    let iterator = symbol(&r, "Iterator");
+    assert_eq!(iterator.qualified_name, "SkipList::Iterator");
+    assert_eq!(
+        symbol(&r, "Valid").qualified_name,
+        "SkipList::Iterator::Valid"
+    );
+    assert!(symbols(&r, "Node").is_empty(), "declared, not defined");
+    assert_eq!(symbol(&r, "Kind").kind, SymbolKind::Enum);
+
+    let field = |name: &str| {
+        r.fields
+            .iter()
+            .find(|f| f.name == name)
+            .unwrap_or_else(|| panic!("no field {name}: {:#?}", r.fields))
+    };
+    assert_eq!(field("head_").owner, ["SkipList"]);
+    assert_eq!(field("head_").ty, pointer(named(&["Node"])));
+    assert_eq!(field("compare_").ty, TypeExpr::Unknown);
+    assert_eq!(
+        field("arena_").ty,
+        TypeExpr::Named {
+            path: vec!["std".into(), "unique_ptr".into()],
+            args: vec![named(&["Arena"])]
+        }
+    );
+    let nodes = TypeExpr::Named {
+        path: vec!["std".into(), "vector".into()],
+        args: vec![pointer(named(&["Node"]))],
+    };
+    assert_eq!(field("nodes_").ty, nodes);
+    assert_eq!(field("spare_").ty, pointer(nodes));
+
+    let table = symbol(&r, "Table");
+    assert_eq!(table.kind, SymbolKind::TypeAlias);
+    assert_eq!(table.qualified_name, "SkipList::Table");
+    assert_eq!(
+        table.facts.declared_type,
+        Some(TypeExpr::Named {
+            path: vec!["SkipList".into()],
+            args: vec![pointer(named(&["char"])), named(&["KeyComparator"])]
+        })
+    );
+    assert_eq!(symbol(&r, "Map").kind, SymbolKind::TypeAlias);
+}
+
+#[test]
+fn cpp_macros_that_stand_in_for_attributes_do_not_hide_declarations() {
+    // `class EXPORT Name` has two names where the language allows one, and
+    // `name MACRO(args)` has a second declarator where none can follow.
+    let r = cpp("class LEVELDB_EXPORT DB {\n\
+                 \x20public:\n\
+                 \x20 virtual Status Put(const Slice& key) = 0;\n\
+                 \x20private:\n\
+                 \x20 port::Mutex mutex_;\n\
+                 \x20 MemTable* imm_ GUARDED_BY(mutex_);\n\
+                 \x20 int count_ GUARDED_BY(mutex_) = 0;\n\
+                 \x20 void Compact() EXCLUSIVE_LOCKS_REQUIRED(mutex_);\n\
+                 \x20 void Wait(int n) EXCLUSIVE_LOCKS_REQUIRED(mutex_) { Sleep(n); }\n\
+                 };\n\
+                 class SCOPED_LOCKABLE MutexLock {\n\
+                 \x20public:\n\
+                 \x20 explicit MutexLock(port::Mutex* mu) EXCLUSIVE_LOCK_FUNCTION(mu) : mu_(mu) {}\n\
+                 \x20 ~MutexLock() UNLOCK_FUNCTION() { mu_->Unlock(); }\n\
+                 \x20private:\n\
+                 \x20 port::Mutex* const mu_;\n\
+                 };\n\
+                 LEVELDB_EXPORT Status DestroyDB(const std::string& name);\n");
+    assert_eq!(r.syntax_error_count, 0);
+    let db = symbol(&r, "DB");
+    assert_eq!(
+        (db.kind, db.line_start, db.line_end),
+        (SymbolKind::Class, 1, 10)
+    );
+    assert!(has(symbol(&r, "Put"), PURE_VIRTUAL));
+    assert!(has(symbol(&r, "Compact"), DECLARATION));
+    let wait = symbol(&r, "Wait");
+    assert!(!has(wait, DECLARATION));
+    assert_eq!(wait.qualified_name, "DB::Wait");
+    assert_eq!(caller(&r, call(&r, "Sleep")), "DB::Wait");
+    for (name, ty) in [
+        ("imm_", pointer(named(&["MemTable"]))),
+        ("count_", named(&["int"])),
+    ] {
+        let field = r.fields.iter().find(|f| f.name == name).expect(name);
+        assert_eq!(field.ty, ty);
+        assert_eq!(field.owner, ["DB"]);
+    }
+    assert!(symbols(&r, "GUARDED_BY").is_empty());
+    assert!(symbols(&r, "EXCLUSIVE_LOCKS_REQUIRED").is_empty());
+
+    assert_eq!(symbols(&r, "MutexLock").len(), 2);
+    assert_eq!(caller(&r, call(&r, "Unlock")), "MutexLock::~MutexLock");
+    let destroy = symbol(&r, "DestroyDB");
+    assert!(has(destroy, DECLARATION));
+    assert_eq!(destroy.facts.declared_type, Some(named(&["Status"])));
+}
+
+// ---------------------------------------------------------------------------
+// C++: calls
+// ---------------------------------------------------------------------------
+
+#[test]
+fn cpp_call_forms() {
+    let r = cpp("void DBImpl::Run(Foo* p, Bar& b) {\n\
+                 \x20 Plain(1, 2);\n\
+                 \x20 ns::Helper(1);\n\
+                 \x20 ::Global();\n\
+                 \x20 Env::Default()->Sleep();\n\
+                 \x20 p->Start();\n\
+                 \x20 b.Stop(3);\n\
+                 \x20 this->Locked();\n\
+                 \x20 Tmpl<int>(3);\n\
+                 \x20 b.get<int>();\n\
+                 \x20 p->~Foo();\n\
+                 \x20 static_cast<Base*>(p)->Cast();\n\
+                 \x20 (void)int(4.5);\n\
+                 }\n");
+    let plain = call(&r, "Plain");
+    assert_eq!(
+        (plain.form, plain.arg_count, plain.line),
+        (CallForm::Free, Some(2), 2)
+    );
+    assert_eq!(caller(&r, plain), "DBImpl::Run");
+
+    let helper = call(&r, "Helper");
+    assert_eq!(
+        (helper.form, helper.qualifier.as_deref(), helper.col),
+        (CallForm::Path, Some("ns"), Some(6))
+    );
+    let global = call(&r, "Global");
+    assert_eq!(
+        (global.form, global.qualifier.as_deref()),
+        (CallForm::Path, Some("::"))
+    );
+    let default = call(&r, "Default");
+    assert_eq!(
+        (default.form, default.qualifier.as_deref()),
+        (CallForm::Path, Some("Env"))
+    );
+
+    let sleep = call(&r, "Sleep");
+    assert_eq!(sleep.form, CallForm::Method);
+    assert_eq!(
+        sleep.receiver_type,
+        Some(TypeExpr::Deref(Box::new(TypeExpr::Call {
+            form: CallForm::Path,
+            name: "Default".into(),
+            qualifier: vec!["Env".into()],
+            receiver: None,
+        })))
+    );
+
+    let start = call(&r, "Start");
+    assert_eq!(
+        (start.form, start.receiver.as_deref()),
+        (CallForm::Method, Some("p"))
+    );
+    assert_eq!(
+        start.receiver_type,
+        Some(TypeExpr::Deref(Box::new(pointer(named(&["Foo"])))))
+    );
+    assert_eq!(call(&r, "Stop").receiver_type, Some(named(&["Bar"])));
+    assert_eq!(
+        call(&r, "Locked").receiver_type,
+        Some(TypeExpr::Deref(Box::new(pointer(named(&["Self"])))))
+    );
+    assert_eq!(call(&r, "Tmpl").form, CallForm::Free);
+    assert_eq!(call(&r, "get").form, CallForm::Method);
+    assert_eq!(
+        (call(&r, "~Foo").form, call(&r, "~Foo").col),
+        (CallForm::Method, Some(5))
+    );
+    // A cast is no call; what it yields has the type it names.
+    assert_eq!(
+        call(&r, "Cast").receiver_type,
+        Some(TypeExpr::Deref(Box::new(pointer(named(&["Base"])))))
+    );
+    assert!(r
+        .calls
+        .iter()
+        .all(|c| c.callee_name != "static_cast" && c.callee_name != "int"));
+}
+
+#[test]
+fn cpp_constructor_calls() {
+    let r = cpp("Widget::Widget(int n) : Base(n), count_(Compute(n)), Mixin<int>{n} {\n\
+                 \x20 Foo* p = new Foo(1, 2);\n\
+                 \x20 auto* q = new ns::Bar(3);\n\
+                 \x20 Foo made = Foo(4);\n\
+                 \x20 Slice key(GetKey(n));\n\
+                 \x20 MutexLock l(&mutex_);\n\
+                 \x20 int* raw = new int[8];\n\
+                 \x20 q->Go();\n\
+                 \x20 key.size();\n\
+                 }\n");
+    // A base or member initialiser is written like a constructor call; the
+    // resolver decides which it is.
+    let base = call(&r, "Base");
+    assert_eq!(
+        (base.form, base.arg_count, base.col),
+        (CallForm::New, Some(1), Some(24))
+    );
+    assert_eq!(caller(&r, base), "Widget::Widget");
+    assert_eq!(call(&r, "count_").form, CallForm::New);
+    assert_eq!(caller(&r, call(&r, "Compute")), "Widget::Widget");
+
+    let foos: Vec<&ParsedCall> = r.calls.iter().filter(|c| c.callee_name == "Foo").collect();
+    assert_eq!(foos.len(), 2);
+    assert_eq!(
+        (foos[0].form, foos[0].line, foos[0].col, foos[0].arg_count),
+        (CallForm::New, 2, Some(15), Some(2))
+    );
+    assert_eq!((foos[1].form, foos[1].line), (CallForm::Free, 4));
+
+    let bar = call(&r, "Bar");
+    assert_eq!(
+        (bar.form, bar.qualifier.as_deref(), bar.col),
+        (CallForm::New, Some("ns"), Some(20))
+    );
+    assert_eq!(
+        call(&r, "Go").receiver_type,
+        Some(TypeExpr::Deref(Box::new(pointer(named(&["ns", "Bar"])))))
+    );
+
+    // `Slice key(GetKey(n));` declares a variable; its argument is a call.
+    let get_key = call(&r, "GetKey");
+    assert_eq!(
+        (get_key.form, get_key.line, get_key.arg_count),
+        (CallForm::Free, 5, Some(1))
+    );
+    assert_eq!(call(&r, "size").receiver_type, Some(named(&["Slice"])));
+    // A declaration with arguments is not written as a call of the class.
+    assert!(r
+        .calls
+        .iter()
+        .all(|c| !matches!(c.callee_name.as_str(), "Slice" | "MutexLock" | "int" | "key" | "l")));
+}
+
+#[test]
+fn cpp_receivers_from_declarations() {
+    let r = cpp("Status Reader::Read(const Options& options, std::vector<File*>* files) {\n\
+                 \x20 Status s;\n\
+                 \x20 s.ok();\n\
+                 \x20 options.env->Now();\n\
+                 \x20 auto it = table_.NewIterator();\n\
+                 \x20 it->Seek();\n\
+                 \x20 std::unique_ptr<Block> block = std::make_unique<Block>(1);\n\
+                 \x20 block->Size();\n\
+                 \x20 for (File* f : *files) f->Close();\n\
+                 \x20 for (auto& kv : map_) kv.second->Unref();\n\
+                 \x20 (*files)[0]->Sync();\n\
+                 \x20 if (Cache* c = cache()) c->Prune();\n\
+                 \x20 try { Step(); } catch (const Error& e) { e.what(); }\n\
+                 \x20 rep_->options.comparator->Compare(1, 2);\n\
+                 \x20 return s;\n\
+                 }\n");
+    let deref = |t: TypeExpr| TypeExpr::Deref(Box::new(t));
+    let item = |name: &str| TypeExpr::Item {
+        path: vec![name.to_string()],
+    };
+    let field = |base: TypeExpr, name: &str| TypeExpr::Field {
+        base: Box::new(base),
+        name: name.to_string(),
+    };
+
+    assert_eq!(call(&r, "ok").receiver_type, Some(named(&["Status"])));
+    assert_eq!(
+        call(&r, "Now").receiver_type,
+        Some(deref(field(named(&["Options"]), "env")))
+    );
+    // `auto` takes the type of its initialiser.
+    let iterator = TypeExpr::Call {
+        form: CallForm::Method,
+        name: "NewIterator".into(),
+        qualifier: Vec::new(),
+        receiver: Some(Box::new(item("table_"))),
+    };
+    assert_eq!(call(&r, "Seek").receiver_type, Some(deref(iterator)));
+    let block = TypeExpr::Named {
+        path: vec!["std".into(), "unique_ptr".into()],
+        args: vec![named(&["Block"])],
+    };
+    assert_eq!(call(&r, "Size").receiver_type, Some(deref(block)));
+    assert_eq!(
+        call(&r, "Close").receiver_type,
+        Some(deref(pointer(named(&["File"]))))
+    );
+    assert_eq!(
+        call(&r, "Unref").receiver_type,
+        Some(deref(field(
+            TypeExpr::Inner(Box::new(item("map_"))),
+            "second"
+        )))
+    );
+    let files = pointer(TypeExpr::Named {
+        path: vec!["std".into(), "vector".into()],
+        args: vec![pointer(named(&["File"]))],
+    });
+    assert_eq!(
+        call(&r, "Sync").receiver_type,
+        Some(deref(TypeExpr::Inner(Box::new(deref(files)))))
+    );
+    assert_eq!(
+        call(&r, "Prune").receiver_type,
+        Some(deref(pointer(named(&["Cache"]))))
+    );
+    assert_eq!(call(&r, "what").receiver_type, Some(named(&["Error"])));
+    assert_eq!(
+        call(&r, "Compare").receiver_type,
+        Some(deref(field(
+            field(deref(item("rep_")), "options"),
+            "comparator"
+        )))
+    );
+    assert_eq!(caller(&r, call(&r, "Step")), "Reader::Read");
+}
+
+#[test]
+fn cpp_lambdas_and_local_callables() {
+    let r = cpp("void Pool::Run(std::function<void()> job) {\n\
+                 \x20 auto wrap = [&](int a) { return Helper(a); };\n\
+                 \x20 wrap(1);\n\
+                 \x20 job();\n\
+                 \x20 Other();\n\
+                 }\n");
+    // A lambda is not a definition: its calls are the enclosing function's.
+    assert_eq!(caller(&r, call(&r, "Helper")), "Pool::Run");
+    assert_eq!(call(&r, "wrap").receiver_type, Some(callable()));
+    assert!(call(&r, "job").receiver_type.is_some());
+    assert_eq!(call(&r, "Other").receiver_type, None);
+}
+
+#[test]
+fn cpp_calls_at_class_and_file_level() {
+    let r = cpp("static const int kLimit = Compute(3);\n\
+                 class Holder {\n\
+                 \x20 int size_ = Measure();\n\
+                 \x20 friend bool operator<(const Holder& a, const Holder& b) { return Less(a, b); }\n\
+                 };\n");
+    assert_eq!(caller(&r, call(&r, "Compute")), "<module>");
+    assert_eq!(caller(&r, call(&r, "Measure")), "Holder");
+    // A friend defined in the class is a function of the namespace.
+    let less = symbol(&r, "operator<");
+    assert_eq!(less.kind, SymbolKind::Function);
+    assert_eq!(less.parent_index, None);
+    assert_eq!(caller(&r, call(&r, "Less")), "operator<");
+}

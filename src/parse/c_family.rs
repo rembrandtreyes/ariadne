@@ -1,10 +1,80 @@
 //! C and C++ parser.
 //!
-//! Reads a file with the tree-sitter grammar and counts its syntax errors.
-//! Symbols and calls are not extracted yet.
+//! One walker reads both grammars: the C++ grammar extends the C grammar,
+//! and the two share the node kinds read here. It records
+//!
+//! - definitions and declarations: functions, methods (in the class or out
+//!   of line), constructors, destructors, operators, classes, structs,
+//!   unions, enums, namespaces, type aliases and macros;
+//! - what declarations say about types: fields, file-level variables,
+//!   return and parameter types, base classes, `#include`s and
+//!   `using`-directives;
+//! - every call written with a name, with the type of its receiver as far
+//!   as the declarations in scope tell it.
+//!
+//! Nothing is preprocessed. A macro that stands where the grammar allows no
+//! name (`class EXPORT Name`, `int n GUARDED_BY(mu);`) is blanked before the
+//! file is read (see [`without_attribute_macros`]); both branches of an
+//! `#if` are read, except `#if 0`.
 
-use crate::parse::types::{Language, ParseResult};
+use std::borrow::Cow;
+use std::collections::HashMap;
+use std::ops::Range;
+
+use tree_sitter::{Node, Parser, Tree};
+
+use crate::parse::types::{
+    BindingKind, CallForm, FieldKind, HeritageKind, Language, ParseResult, ParsedBinding,
+    ParsedCall, ParsedField, ParsedHeritage, ParsedImport, ParsedSymbol, SymbolFacts, SymbolKind,
+    TypeExpr,
+};
 use crate::parse::LanguageParser;
+
+/// Path segment of an anonymous namespace in `SymbolFacts::module`.
+pub const ANONYMOUS_NAMESPACE: &str = "{anonymous}";
+
+/// Decorator of a function declared without a body: a prototype, or a
+/// member function declared in its class and defined elsewhere.
+pub const DECLARATION: &str = "declaration";
+/// Decorator of `virtual … = 0;`.
+pub const PURE_VIRTUAL: &str = "pure_virtual";
+/// Decorator of a `#define`.
+pub const MACRO: &str = "macro";
+/// Decorator of a `#define` with a parameter list.
+pub const FUNCTION_LIKE: &str = "function_like";
+/// Decorator of a `static` function or member.
+pub const STATIC: &str = "static";
+/// Decorator of a function that takes any number of further arguments.
+pub const VARIADIC: &str = "variadic";
+/// Decorator prefix: how many trailing parameters have a default value.
+pub const DEFAULTS: &str = "defaults:";
+/// Decorator of a function defined inside a class as its friend.
+pub const FRIEND: &str = "friend";
+
+/// `TypeExpr::Named` path of a pointer or array; the one argument is what
+/// it points to.
+pub const POINTER: &str = "*";
+/// `TypeExpr::Named` path of a function pointer, lambda or other value that
+/// is called without naming a function.
+pub const CALLABLE: &str = "#fn";
+/// `TypeExpr::Named` path of the class a member function belongs to.
+pub const SELF_TYPE: &str = "Self";
+
+/// A pointer to (or array of) `to`.
+pub fn pointer(to: TypeExpr) -> TypeExpr {
+    TypeExpr::Named {
+        path: vec![POINTER.to_string()],
+        args: vec![to],
+    }
+}
+
+/// A function pointer, lambda or other callable value.
+pub fn callable() -> TypeExpr {
+    TypeExpr::named(CALLABLE)
+}
+
+/// How deep a locally inferred type description may nest.
+const MAX_TYPE_DEPTH: usize = 12;
 
 /// One parser for both: the C++ grammar extends the C grammar, and the two
 /// share the node kinds this module reads.
@@ -32,20 +102,2437 @@ impl LanguageParser for CFamilyParser {
     }
 
     fn parse_file(&self, source: &str, file_path: &str) -> anyhow::Result<ParseResult> {
-        let mut parser = tree_sitter::Parser::new();
-        if self.language == Language::Cpp {
+        let cpp = self.language == Language::Cpp;
+        let mut parser = Parser::new();
+        if cpp {
             parser.set_language(&tree_sitter_cpp::LANGUAGE.into())?;
         } else {
             parser.set_language(&tree_sitter_c::LANGUAGE.into())?;
         }
-        let tree = parser
-            .parse(source, None)
-            .ok_or_else(|| anyhow::anyhow!("Failed to parse {}", file_path))?;
+        let (text, tree) = without_attribute_macros(&mut parser, source, file_path)?;
         let root = tree.root_node();
         crate::parse::ensure_walkable(root, file_path)?;
-        Ok(ParseResult {
-            syntax_error_count: crate::parse::count_syntax_errors(root),
-            ..ParseResult::default()
+        let mut walker = Walker {
+            src: &text,
+            cpp,
+            out: ParseResult {
+                syntax_error_count: crate::parse::count_syntax_errors(root),
+                ..ParseResult::default()
+            },
+            defs: Vec::new(),
+            scopes: Vec::new(),
+            type_params: Vec::new(),
+            template_head: None,
+        };
+        walker.visit(root);
+        Ok(walker.out)
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Macros that stand in for attributes
+// ---------------------------------------------------------------------------
+
+fn parse_text(parser: &mut Parser, text: &str, file_path: &str) -> anyhow::Result<Tree> {
+    parser
+        .parse(text, None)
+        .ok_or_else(|| anyhow::anyhow!("Failed to parse {}", file_path))
+}
+
+/// Parse `source` after blanking the macros that stand where the language
+/// allows no name. Returns the text that was parsed (same length, same
+/// lines) and its tree.
+///
+/// Without a preprocessor an export or annotation macro is one name too
+/// many, and the grammar reads the declaration around it as something else:
+///
+/// - `class EXPORT Name {`: two names after the class keyword. The first is
+///   blanked.
+/// - `int n GUARDED_BY(mu);`, `void f() REQUIRES(mu);`: a second declarator
+///   after a complete one. `MACRO(args)` is blanked.
+///
+/// A rewrite is kept only when the file then parses with fewer errors (no
+/// more, for the first rule).
+fn without_attribute_macros<'s>(
+    parser: &mut Parser,
+    source: &'s str,
+    file_path: &str,
+) -> anyhow::Result<(Cow<'s, str>, Tree)> {
+    let mut text = Cow::Borrowed(source);
+    let mut tree = parse_text(parser, source, file_path)?;
+    let mut errors = crate::parse::count_syntax_errors(tree.root_node());
+
+    let ranges = class_key_macros(source);
+    if !ranges.is_empty() {
+        let candidate = blank(&text, &ranges);
+        let reparsed = parse_text(parser, &candidate, file_path)?;
+        let remaining = crate::parse::count_syntax_errors(reparsed.root_node());
+        if remaining <= errors {
+            text = Cow::Owned(candidate);
+            tree = reparsed;
+            errors = remaining;
+        }
+    }
+
+    for _ in 0..4 {
+        if errors == 0 || crate::parse::ensure_walkable(tree.root_node(), file_path).is_err() {
+            break;
+        }
+        let mut ranges = Vec::new();
+        trailing_annotations(tree.root_node(), &text, None, 0, &mut ranges);
+        if ranges.is_empty() {
+            break;
+        }
+        let candidate = blank(&text, &ranges);
+        let reparsed = parse_text(parser, &candidate, file_path)?;
+        let remaining = crate::parse::count_syntax_errors(reparsed.root_node());
+        if remaining >= errors {
+            break;
+        }
+        text = Cow::Owned(candidate);
+        tree = reparsed;
+        errors = remaining;
+    }
+    Ok((text, tree))
+}
+
+/// `text` with the given byte ranges replaced by spaces; line breaks stay.
+fn blank(text: &str, ranges: &[Range<usize>]) -> String {
+    let mut bytes = text.as_bytes().to_vec();
+    for range in ranges {
+        for byte in &mut bytes[range.start.min(text.len())..range.end.min(text.len())] {
+            if *byte != b'\n' && *byte != b'\r' {
+                *byte = b' ';
+            }
+        }
+    }
+    // Whole characters are replaced by ASCII spaces, so this cannot fail;
+    // fall back to the original text rather than panic if it somehow does.
+    String::from_utf8(bytes).unwrap_or_else(|_| text.to_string())
+}
+
+/// A name with no lowercase letter, as macros are conventionally written.
+fn macro_like(name: &str) -> bool {
+    name.len() >= 2
+        && name.bytes().any(|b| b.is_ascii_uppercase())
+        && !name.bytes().any(|b| b.is_ascii_lowercase())
+}
+
+#[derive(Clone, Copy)]
+struct Token {
+    start: usize,
+    end: usize,
+    word: bool,
+}
+
+/// Words and punctuation of a source file, without comments, literals and
+/// preprocessor lines.
+fn tokens(source: &str) -> Vec<Token> {
+    let bytes = source.as_bytes();
+    let mut out = Vec::new();
+    let mut i = 0;
+    let mut line_start = true;
+    while i < bytes.len() {
+        let b = bytes[i];
+        if b == b'\n' {
+            line_start = true;
+            i += 1;
+        } else if b.is_ascii_whitespace() {
+            i += 1;
+        } else if line_start && b == b'#' {
+            // A directive runs to the end of its line, continued by `\`.
+            while i < bytes.len() && bytes[i] != b'\n' {
+                if bytes[i] == b'\\' && bytes.get(i + 1) == Some(&b'\n') {
+                    i += 1;
+                }
+                i += 1;
+            }
+        } else if bytes[i..].starts_with(b"//") {
+            while i < bytes.len() && bytes[i] != b'\n' {
+                i += 1;
+            }
+        } else if bytes[i..].starts_with(b"/*") {
+            i += 2;
+            while i < bytes.len() && !bytes[i..].starts_with(b"*/") {
+                i += 1;
+            }
+            i = (i + 2).min(bytes.len());
+        } else if b == b'"' || b == b'\'' {
+            line_start = false;
+            i += 1;
+            while i < bytes.len() && bytes[i] != b && bytes[i] != b'\n' {
+                if bytes[i] == b'\\' {
+                    i += 1;
+                }
+                i += 1;
+            }
+            i = (i + 1).min(bytes.len());
+        } else if b.is_ascii_alphanumeric() || b == b'_' || b >= 0x80 {
+            line_start = false;
+            let start = i;
+            while i < bytes.len()
+                && (bytes[i].is_ascii_alphanumeric()
+                    || bytes[i] == b'_'
+                    || bytes[i] >= 0x80
+                    // A digit separator: `1'000`.
+                    || (bytes[i] == b'\''
+                        && bytes[start].is_ascii_digit()
+                        && bytes.get(i + 1).is_some_and(u8::is_ascii_alphanumeric)))
+            {
+                i += 1;
+            }
+            out.push(Token {
+                start,
+                end: i,
+                word: !bytes[start].is_ascii_digit(),
+            });
+        } else {
+            line_start = false;
+            let end = if bytes[i..].starts_with(b"::") {
+                i + 2
+            } else {
+                i + 1
+            };
+            out.push(Token {
+                start: i,
+                end,
+                word: false,
+            });
+            i = end;
+        }
+    }
+    out
+}
+
+/// `class EXPORT Name {`: the language allows one name after `class`,
+/// `struct` or `union` (and `final` after it), so the first of two is a
+/// macro. Returns the ranges of such macros, with their arguments.
+fn class_key_macros(source: &str) -> Vec<Range<usize>> {
+    if !["class", "struct", "union"]
+        .iter()
+        .any(|key| source.contains(key))
+    {
+        return Vec::new();
+    }
+    let tokens = tokens(source);
+    let text = |t: &Token| &source[t.start..t.end];
+    let mut out = Vec::new();
+    for (i, key) in tokens.iter().enumerate() {
+        if !key.word || !matches!(text(key), "class" | "struct" | "union") {
+            continue;
+        }
+        let Some(first) = tokens.get(i + 1).filter(|t| t.word) else {
+            continue;
+        };
+        let mut next = i + 2;
+        let mut end = first.end;
+        if tokens.get(next).is_some_and(|t| text(t) == "(") {
+            let mut depth = 0usize;
+            while let Some(t) = tokens.get(next) {
+                match text(t) {
+                    "(" => depth += 1,
+                    ")" => depth -= 1,
+                    _ => {}
+                }
+                next += 1;
+                if depth == 0 {
+                    end = t.end;
+                    break;
+                }
+            }
+        }
+        let Some(second) = tokens.get(next).filter(|t| t.word) else {
+            continue;
+        };
+        if matches!(text(second), "final" | "const" | "volatile") {
+            continue;
+        }
+        let opens = tokens
+            .get(next + 1)
+            .is_some_and(|t| matches!(text(t), "{" | ":" | "final"));
+        if opens {
+            out.push(first.start..end);
+        }
+    }
+    out
+}
+
+fn ends_without_semicolon(node: Node) -> bool {
+    node.child_count()
+        .checked_sub(1)
+        .and_then(|last| node.child(last))
+        .is_some_and(|last| last.is_missing())
+}
+
+/// The function declarator of a declaration when an ERROR node stands right
+/// before it, with the last node of that error.
+fn declarator_after_error(node: Node) -> Option<(Node, Node)> {
+    let mut cursor = node.walk();
+    for child in node.children_by_field_name("declarator", &mut cursor) {
+        let mut current = child;
+        for _ in 0..16 {
+            match current.kind() {
+                "function_declarator" => {
+                    let before = current.prev_sibling().filter(|p| p.is_error())?;
+                    let stranded = before
+                        .named_child_count()
+                        .checked_sub(1)
+                        .and_then(|last| before.named_child(last))?;
+                    return Some((current, stranded));
+                }
+                "pointer_declarator" | "init_declarator" | "array_declarator" => {
+                    match current.child_by_field_name("declarator") {
+                        Some(inner) => current = inner,
+                        None => break,
+                    }
+                }
+                "reference_declarator" => match last_named_child(current) {
+                    Some(inner) => current = inner,
+                    None => break,
+                },
+                _ => break,
+            }
+        }
+    }
+    None
+}
+
+/// The name of a function declarator and the range of `name(params)`, when
+/// the name is a plain one.
+fn plainly_named(declarator: Node) -> Option<(Node, Range<usize>)> {
+    let name = declarator.child_by_field_name("declarator")?;
+    let parameters = declarator.child_by_field_name("parameters")?;
+    matches!(name.kind(), "identifier" | "field_identifier")
+        .then(|| (name, name.start_byte()..parameters.end_byte()))
+}
+
+/// True when a function declarator of this declaration has an error between
+/// its name and its parameters: `MACRO type name(params)` read with `type`
+/// as the name.
+fn name_after_error(node: Node) -> bool {
+    let mut cursor = node.walk();
+    for child in node.children_by_field_name("declarator", &mut cursor) {
+        let mut current = child;
+        for _ in 0..16 {
+            match current.kind() {
+                "function_declarator" => {
+                    let parameters = current.child_by_field_name("parameters");
+                    let mut inner = current.walk();
+                    let found = current
+                        .children(&mut inner)
+                        .take_while(|c| Some(*c) != parameters)
+                        .any(|c| c.is_error());
+                    return found;
+                }
+                "pointer_declarator" | "init_declarator" => {
+                    match current.child_by_field_name("declarator") {
+                        Some(inner) => current = inner,
+                        None => break,
+                    }
+                }
+                "reference_declarator" => match last_named_child(current) {
+                    Some(inner) => current = inner,
+                    None => break,
+                },
+                _ => break,
+            }
+        }
+    }
+    false
+}
+
+fn last_named_child(node: Node) -> Option<Node> {
+    node.named_child_count()
+        .checked_sub(1)
+        .and_then(|last| node.named_child(last))
+}
+
+/// Collect `MACRO(args)` annotations written after a complete declarator,
+/// in the declarations of a namespace or class body.
+fn trailing_annotations(
+    scope: Node,
+    text: &str,
+    class_name: Option<&str>,
+    depth: usize,
+    out: &mut Vec<Range<usize>>,
+) {
+    if depth > 64 {
+        return;
+    }
+    let node_text = |n: Node| n.utf8_text(text.as_bytes()).unwrap_or_default();
+    let mut cursor = scope.walk();
+    let children: Vec<Node> = scope.named_children(&mut cursor).collect();
+    let mut previous: Option<Node> = None;
+    for child in children {
+        match child.kind() {
+            "comment" => continue,
+            "translation_unit"
+            | "namespace_definition"
+            | "linkage_specification"
+            | "declaration_list"
+            | "field_declaration_list"
+            | "template_declaration"
+            | "friend_declaration"
+            | "preproc_if"
+            | "preproc_ifdef"
+            | "preproc_else"
+            | "preproc_elif"
+            | "preproc_elifdef" => trailing_annotations(child, text, class_name, depth + 1, out),
+            "class_specifier" | "struct_specifier" | "union_specifier" => {
+                if let Some(body) = child.child_by_field_name("body") {
+                    let name = child.child_by_field_name("name").map(node_text);
+                    trailing_annotations(body, text, name, depth + 1, out);
+                }
+            }
+            "declaration" | "field_declaration" | "function_definition" => {
+                if let Some(body) = child
+                    .child_by_field_name("type")
+                    .and_then(|t| t.child_by_field_name("body"))
+                    .filter(|b| b.kind() == "field_declaration_list")
+                {
+                    let name = child
+                        .child_by_field_name("type")
+                        .and_then(|t| t.child_by_field_name("name"))
+                        .map(node_text);
+                    trailing_annotations(body, text, name, depth + 1, out);
+                }
+                let named = plainly_named;
+                // A type written as macros are: `MACRO type name(params)`.
+                let leading = child
+                    .child_by_field_name("type")
+                    .filter(|t| t.kind() == "type_identifier" && macro_like(node_text(*t)));
+                let after_error = declarator_after_error(child)
+                    .and_then(|(declarator, stranded)| Some((named(declarator)?, stranded)));
+                if let Some(((name, range), stranded)) = after_error {
+                    // Three names where the language allows two. Either the
+                    // real declarator is stranded in an error and a macro is
+                    // read as the declarator (`T name MACRO(args)`), or a
+                    // macro is read as the type and the type is stranded
+                    // (`MACRO T name(params)`).
+                    let second_declarator =
+                        matches!(stranded.kind(), "function_declarator" | "init_declarator");
+                    let stranded_name =
+                        matches!(stranded.kind(), "identifier" | "field_identifier");
+                    if second_declarator
+                        || (stranded_name && macro_like(node_text(name)) && leading.is_none())
+                    {
+                        out.push(range);
+                    } else if let Some(macro_type) = leading {
+                        out.push(macro_type.byte_range());
+                    }
+                } else if let Some(macro_type) = leading.filter(|_| name_after_error(child)) {
+                    out.push(macro_type.byte_range());
+                } else if child.child_by_field_name("type").is_none() {
+                    // `T name(params) MACRO(args) {…}`: the declaration ends
+                    // without `;` and the macro starts a function of its own.
+                    let cut_short = previous.is_some_and(|p| {
+                        matches!(p.kind(), "declaration" | "field_declaration")
+                            && ends_without_semicolon(p)
+                    });
+                    let own = child
+                        .child_by_field_name("declarator")
+                        .filter(|d| d.kind() == "function_declarator")
+                        .and_then(named);
+                    if let (true, Some((name, range))) = (cut_short, own) {
+                        if Some(node_text(name)) != class_name {
+                            out.push(range);
+                        }
+                    }
+                }
+            }
+            _ => {}
+        }
+        previous = Some(child);
+    }
+}
+
+// ---------------------------------------------------------------------------
+// The walker
+// ---------------------------------------------------------------------------
+
+#[derive(Clone, Copy, PartialEq)]
+enum DefKind {
+    Namespace,
+    Class,
+    Function,
+}
+
+/// One enclosing namespace, class or function.
+struct Def {
+    kind: DefKind,
+    /// Index into `ParseResult::symbols`; none for an anonymous namespace.
+    index: Option<usize>,
+    /// A namespace's name, or a class's path from its namespace
+    /// (`["Table", "Rep"]`).
+    path: Vec<String>,
+}
+
+/// The name a declarator gives a function, and what stands around it.
+struct Head<'t> {
+    name: String,
+    /// `Class::` or `ns::` written before the name.
+    qualifier: Vec<String>,
+    parameters: Option<Node<'t>>,
+    /// Pointer declarators around the function declarator: they belong to
+    /// the return type.
+    pointers: usize,
+    /// The node the grammar read as the name when the real name was
+    /// stranded behind it (`MACRO type name(…)`): it is the return type.
+    misread_type: Option<Node<'t>>,
+    /// `operator T()`: the type converted to.
+    conversion: Option<TypeExpr>,
+    /// The function returns a function pointer.
+    returns_callable: bool,
+}
+
+struct Params<'t> {
+    types: Vec<TypeExpr>,
+    bindings: Vec<(String, TypeExpr)>,
+    defaults: Vec<Node<'t>>,
+    variadic: bool,
+}
+
+#[derive(Default, Clone, Copy)]
+struct Specifiers {
+    is_static: bool,
+    is_extern: bool,
+    is_virtual: bool,
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Body {
+    /// `{ … }`, `= default` or `= delete`: defined here.
+    Defined,
+    /// `= 0`.
+    Pure,
+    /// Declared here, defined elsewhere or nowhere.
+    Declared,
+}
+
+struct Walker<'a> {
+    src: &'a str,
+    cpp: bool,
+    out: ParseResult,
+    /// Enclosing namespaces, classes and functions, innermost last.
+    defs: Vec<Def>,
+    /// Variables of the enclosing function, one map per block.
+    scopes: Vec<HashMap<String, TypeExpr>>,
+    /// Template parameter names in scope, one list per `template<…>`.
+    type_params: Vec<Vec<String>>,
+    /// Parameters of the `template<…>` whose declaration is being read,
+    /// until that declaration takes them.
+    template_head: Option<Vec<String>>,
+}
+
+fn line_of(node: Node) -> u32 {
+    node.start_position().row as u32 + 1
+}
+
+fn end_line_of(node: Node) -> u32 {
+    node.end_position().row as u32 + 1
+}
+
+fn compact(text: &str, max: usize) -> String {
+    let collapsed: String = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    if collapsed.chars().count() <= max {
+        collapsed
+    } else {
+        let cut: String = collapsed.chars().take(max).collect();
+        format!("{cut}…")
+    }
+}
+
+fn is_record(kind: &str) -> bool {
+    matches!(
+        kind,
+        "class_specifier" | "struct_specifier" | "union_specifier" | "enum_specifier"
+    )
+}
+
+impl<'a> Walker<'a> {
+    fn text(&self, node: Node) -> &'a str {
+        node.utf8_text(self.src.as_bytes()).unwrap_or_default()
+    }
+
+    // ------------------------------------------------------------------
+    // Where we are
+    // ------------------------------------------------------------------
+
+    fn namespace_path(&self) -> Vec<String> {
+        self.defs
+            .iter()
+            .filter(|d| d.kind == DefKind::Namespace)
+            .flat_map(|d| d.path.iter().cloned())
+            .collect()
+    }
+
+    /// Path of the class whose body is being read, if the innermost
+    /// definition is a class.
+    fn class_path(&self) -> Vec<String> {
+        match self.defs.last() {
+            Some(def) if def.kind == DefKind::Class => def.path.clone(),
+            _ => Vec::new(),
+        }
+    }
+
+    fn enclosing_class(&self) -> Option<usize> {
+        match self.defs.last() {
+            Some(def) if def.kind == DefKind::Class => def.index,
+            _ => None,
+        }
+    }
+
+    /// True inside a function body, where a declaration is a local variable.
+    fn in_body(&self) -> bool {
+        matches!(self.defs.last(), Some(def) if def.kind == DefKind::Function)
+    }
+
+    /// The definition a call written here belongs to.
+    fn caller(&self) -> Option<usize> {
+        self.defs
+            .iter()
+            .rev()
+            .find(|d| d.kind != DefKind::Namespace)
+            .and_then(|d| d.index)
+    }
+
+    /// Internal linkage: inside an anonymous namespace or a function.
+    fn internal(&self) -> bool {
+        self.defs.iter().any(|d| {
+            d.kind == DefKind::Function
+                || (d.kind == DefKind::Namespace
+                    && d.path.iter().any(|p| p == ANONYMOUS_NAMESPACE))
         })
     }
+
+    fn is_type_param(&self, name: &str) -> bool {
+        self.type_params
+            .iter()
+            .any(|list| list.iter().any(|p| p == name))
+    }
+
+    fn take_type_params(&mut self) -> Vec<(String, Vec<TypeExpr>)> {
+        self.template_head
+            .take()
+            .unwrap_or_default()
+            .into_iter()
+            .map(|name| (name, Vec::new()))
+            .collect()
+    }
+
+    /// `ns::Class::name`, without anonymous namespaces.
+    fn qualified(&self, scope: &[String], name: &str) -> (String, Option<String>) {
+        let mut parts: Vec<&str> = self
+            .defs
+            .iter()
+            .filter(|d| d.kind == DefKind::Namespace)
+            .flat_map(|d| d.path.iter())
+            .map(String::as_str)
+            .filter(|p| *p != ANONYMOUS_NAMESPACE)
+            .collect();
+        parts.extend(scope.iter().map(String::as_str));
+        let parent = (!parts.is_empty()).then(|| parts.join("::"));
+        parts.push(name);
+        (parts.join("::"), parent)
+    }
+
+    // ------------------------------------------------------------------
+    // Dispatch
+    // ------------------------------------------------------------------
+
+    fn visit_children(&mut self, node: Node) {
+        let mut cursor = node.walk();
+        let children: Vec<Node> = node.named_children(&mut cursor).collect();
+        for child in children {
+            self.visit(child);
+        }
+    }
+
+    fn scoped_children(&mut self, node: Node) {
+        self.scopes.push(HashMap::new());
+        self.visit_children(node);
+        self.scopes.pop();
+    }
+
+    fn visit(&mut self, node: Node) {
+        match node.kind() {
+            "comment" | "access_specifier" | "preproc_call" | "string_literal"
+            | "raw_string_literal" | "char_literal" | "number_literal" => {}
+            "translation_unit"
+            | "declaration_list"
+            | "field_declaration_list"
+            | "linkage_specification" => self.visit_children(node),
+            "preproc_include" => self.include(node),
+            "preproc_def" | "preproc_function_def" => self.macro_definition(node),
+            "preproc_if" | "preproc_ifdef" | "preproc_else" | "preproc_elif"
+            | "preproc_elifdef" => self.conditional(node),
+            "namespace_definition" => self.namespace(node),
+            "namespace_alias_definition" => self.namespace_alias(node),
+            "using_declaration" => self.using(node),
+            "alias_declaration" => self.alias(node, node),
+            "type_definition" => self.typedef(node, node),
+            "template_declaration" => self.template(node),
+            "friend_declaration" => self.friend(node),
+            kind if is_record(kind) => {
+                self.record(node, node, None);
+            }
+            "function_definition" => {
+                if self.in_body() {
+                    // Not a definition here: a macro followed by a block.
+                    self.visit_children(node);
+                } else {
+                    self.function(node, node, false);
+                }
+            }
+            "declaration" | "field_declaration" => {
+                if self.in_body() {
+                    self.local_declaration(node);
+                } else {
+                    self.declaration(node, node);
+                }
+            }
+            "compound_statement" | "for_statement" | "if_statement" | "while_statement"
+            | "switch_statement" | "do_statement" | "try_statement" => self.scoped_children(node),
+            "for_range_loop" => self.range_for(node),
+            "catch_clause" => self.catch(node),
+            _ => {
+                self.expr(node);
+            }
+        }
+    }
+
+    // ------------------------------------------------------------------
+    // Preprocessor
+    // ------------------------------------------------------------------
+
+    fn include(&mut self, node: Node) {
+        let Some(path) = node.child_by_field_name("path") else {
+            return;
+        };
+        let (module_path, is_external) = match path.kind() {
+            "string_literal" => (self.text(path).trim_matches('"').to_string(), false),
+            "system_lib_string" => (
+                self.text(path)
+                    .trim_start_matches('<')
+                    .trim_end_matches('>')
+                    .to_string(),
+                true,
+            ),
+            // `#include MACRO`: which file is not written here.
+            _ => return,
+        };
+        if module_path.is_empty() {
+            return;
+        }
+        self.out.imports.push(ParsedImport {
+            imported_name: "*".to_string(),
+            module_path,
+            line: line_of(node),
+            is_external,
+            original_name: None,
+        });
+    }
+
+    fn macro_definition(&mut self, node: Node) {
+        let Some(name_node) = node.child_by_field_name("name") else {
+            return;
+        };
+        let name = self.text(name_node).to_string();
+        let parameters = node.child_by_field_name("parameters");
+        let mut decorators = vec![MACRO.to_string()];
+        let mut signature = format!("#define {name}");
+        if let Some(parameters) = parameters {
+            decorators.push(FUNCTION_LIKE.to_string());
+            signature.push_str(&compact(self.text(parameters), 120));
+        }
+        // The node ends after the line break that ends the directive.
+        let end = node.end_position();
+        let line_end = if end.column == 0 && end.row > node.start_position().row {
+            end.row as u32
+        } else {
+            end.row as u32 + 1
+        };
+        self.out.symbols.push(ParsedSymbol {
+            name: name.clone(),
+            qualified_name: name,
+            kind: SymbolKind::Constant,
+            line_start: line_of(node),
+            line_end,
+            is_exported: true,
+            signature,
+            decorators,
+            parent_name: None,
+            parent_index: None,
+            facts: SymbolFacts::default(),
+        });
+    }
+
+    /// `#if … #else … #endif`: every branch is read, because which one is
+    /// compiled depends on the build. `#if 0` never is.
+    fn conditional(&mut self, node: Node) {
+        let condition = node.child_by_field_name("condition");
+        let name = node.child_by_field_name("name");
+        let never = condition.is_some_and(|c| self.text(c).trim() == "0");
+        let mut cursor = node.walk();
+        let mut children = Vec::new();
+        if cursor.goto_first_child() {
+            loop {
+                children.push((cursor.field_name(), cursor.node()));
+                if !cursor.goto_next_sibling() {
+                    break;
+                }
+            }
+        }
+        for (field, child) in children {
+            if !child.is_named() || Some(child) == condition || Some(child) == name {
+                continue;
+            }
+            if never && field != Some("alternative") {
+                continue;
+            }
+            self.visit(child);
+        }
+    }
+
+    // ------------------------------------------------------------------
+    // Namespaces, aliases, templates
+    // ------------------------------------------------------------------
+
+    fn namespace(&mut self, node: Node) {
+        let Some(body) = node.child_by_field_name("body") else {
+            return;
+        };
+        let segments: Vec<String> = match node.child_by_field_name("name") {
+            Some(name) if name.kind() == "nested_namespace_specifier" => {
+                let mut cursor = name.walk();
+                name.named_children(&mut cursor)
+                    .map(|n| self.text(n).to_string())
+                    .collect()
+            }
+            Some(name) => vec![self.text(name).to_string()],
+            None => vec![ANONYMOUS_NAMESPACE.to_string()],
+        };
+        let anonymous = segments.iter().any(|s| s == ANONYMOUS_NAMESPACE);
+        let index = if anonymous {
+            None
+        } else {
+            let name = segments.last().cloned().unwrap_or_default();
+            let (qualified_name, parent_name) =
+                self.qualified(&segments[..segments.len() - 1], &name);
+            self.out.symbols.push(ParsedSymbol {
+                name: name.clone(),
+                qualified_name,
+                kind: SymbolKind::Module,
+                line_start: line_of(node),
+                line_end: end_line_of(node),
+                is_exported: !self.internal(),
+                signature: format!("namespace {}", segments.join("::")),
+                decorators: Vec::new(),
+                parent_name,
+                parent_index: None,
+                facts: SymbolFacts {
+                    module: self.namespace_path(),
+                    ..SymbolFacts::default()
+                },
+            });
+            Some(self.out.symbols.len() - 1)
+        };
+        self.defs.push(Def {
+            kind: DefKind::Namespace,
+            index,
+            path: segments,
+        });
+        self.visit(body);
+        self.defs.pop();
+    }
+
+    fn namespace_alias(&mut self, node: Node) {
+        let Some(name) = node.child_by_field_name("name") else {
+            return;
+        };
+        let Some(target) = last_named_child(node).filter(|t| *t != name) else {
+            return;
+        };
+        let target = self.path_segments(target);
+        if target.is_empty() {
+            return;
+        }
+        self.out.bindings.push(ParsedBinding {
+            module: self.namespace_path(),
+            name: self.text(name).to_string(),
+            target,
+            kind: BindingKind::Module,
+            is_public: false,
+        });
+    }
+
+    /// `using namespace a::b;` and `using a::name;`.
+    fn using(&mut self, node: Node) {
+        if self.enclosing_class().is_some() {
+            // `using Base::member;` changes no call this parser can tell apart.
+            return;
+        }
+        let mut cursor = node.walk();
+        let is_namespace = node.children(&mut cursor).any(|c| c.kind() == "namespace");
+        let Some(target) = last_named_child(node) else {
+            return;
+        };
+        let target = self.path_segments(target);
+        let Some(last) = target.last().cloned() else {
+            return;
+        };
+        self.out.bindings.push(ParsedBinding {
+            module: self.namespace_path(),
+            name: if is_namespace { String::new() } else { last },
+            target,
+            kind: if is_namespace {
+                BindingKind::Glob
+            } else {
+                BindingKind::Item
+            },
+            is_public: false,
+        });
+    }
+
+    /// `a::b::c` as segments, template arguments dropped.
+    fn path_segments(&self, node: Node) -> Vec<String> {
+        match node.kind() {
+            "qualified_identifier" => {
+                let mut out = Vec::new();
+                let mut current = node;
+                loop {
+                    if let Some(scope) = current.child_by_field_name("scope") {
+                        out.extend(self.path_segments(scope));
+                    }
+                    match current.child_by_field_name("name") {
+                        Some(name) if name.kind() == "qualified_identifier" => current = name,
+                        Some(name) => {
+                            out.extend(self.path_segments(name));
+                            return out;
+                        }
+                        None => return out,
+                    }
+                }
+            }
+            "nested_namespace_specifier" => {
+                let mut cursor = node.walk();
+                node.named_children(&mut cursor)
+                    .flat_map(|n| self.path_segments(n))
+                    .collect()
+            }
+            "template_type" | "template_function" | "template_method" => node
+                .child_by_field_name("name")
+                .map(|n| self.path_segments(n))
+                .unwrap_or_default(),
+            "destructor_name" => vec![self.destructor(node)],
+            "dependent_name" | "dependent_type" => last_named_child(node)
+                .map(|n| self.path_segments(n))
+                .unwrap_or_default(),
+            _ => vec![self.text(node).to_string()],
+        }
+    }
+
+    fn destructor(&self, node: Node) -> String {
+        let name = last_named_child(node)
+            .map(|n| self.text(n))
+            .unwrap_or_default();
+        format!("~{name}")
+    }
+
+    fn template(&mut self, node: Node) {
+        let mut names = Vec::new();
+        if let Some(parameters) = node.child_by_field_name("parameters") {
+            let mut cursor = parameters.walk();
+            for parameter in parameters.named_children(&mut cursor) {
+                let name = match parameter.kind() {
+                    "type_parameter_declaration" | "variadic_type_parameter_declaration" => {
+                        last_named_child(parameter)
+                    }
+                    "optional_type_parameter_declaration" => {
+                        parameter.child_by_field_name("name")
+                    }
+                    "template_template_parameter_declaration" => last_named_child(parameter)
+                        .and_then(|inner| match inner.kind() {
+                            "type_parameter_declaration" => last_named_child(inner),
+                            _ => Some(inner),
+                        }),
+                    _ => None,
+                };
+                if let Some(name) = name.filter(|n| n.kind() == "type_identifier") {
+                    names.push(self.text(name).to_string());
+                }
+            }
+        }
+        let mut cursor = node.walk();
+        let inner = node
+            .named_children(&mut cursor)
+            .filter(|c| !matches!(c.kind(), "template_parameter_list" | "requires_clause" | "comment"))
+            .last();
+        self.type_params.push(names.clone());
+        self.template_head = Some(names);
+        if let Some(inner) = inner {
+            match inner.kind() {
+                "function_definition" if !self.in_body() => self.function(inner, node, false),
+                "declaration" | "field_declaration" if !self.in_body() => {
+                    self.declaration(inner, node)
+                }
+                "alias_declaration" => self.alias(inner, node),
+                kind if is_record(kind) => {
+                    self.record(inner, node, None);
+                }
+                _ => self.visit(inner),
+            }
+        }
+        self.template_head = None;
+        self.type_params.pop();
+    }
+
+    fn friend(&mut self, node: Node) {
+        let mut cursor = node.walk();
+        let children: Vec<Node> = node.named_children(&mut cursor).collect();
+        for child in children {
+            // A friend defined in the class is a function of the namespace
+            // around it. A friend only declared adds nothing.
+            if child.kind() == "function_definition" {
+                self.function(child, node, true);
+            }
+        }
+    }
+
+    fn alias(&mut self, node: Node, outer: Node) {
+        let (Some(name), Some(target)) = (
+            node.child_by_field_name("name"),
+            node.child_by_field_name("type"),
+        ) else {
+            return;
+        };
+        let ty = self.type_expr(target);
+        let name = self.text(name).to_string();
+        self.alias_symbol(name, ty, outer, node);
+    }
+
+    fn alias_symbol(&mut self, name: String, ty: TypeExpr, outer: Node, node: Node) {
+        let scope = self.class_path();
+        let (qualified_name, parent_name) = self.qualified(&scope, &name);
+        let type_params = self.take_type_params();
+        self.out.symbols.push(ParsedSymbol {
+            name,
+            qualified_name,
+            kind: SymbolKind::TypeAlias,
+            line_start: line_of(outer),
+            line_end: end_line_of(node),
+            is_exported: !self.internal(),
+            signature: compact(self.text(node), 200),
+            decorators: Vec::new(),
+            parent_name,
+            parent_index: self.caller(),
+            facts: SymbolFacts {
+                module: self.namespace_path(),
+                declared_type: Some(ty),
+                type_params,
+                ..SymbolFacts::default()
+            },
+        });
+    }
+
+    /// `typedef T name;`, with the struct, union or enum `T` may define.
+    fn typedef(&mut self, node: Node, outer: Node) {
+        let Some(type_node) = node.child_by_field_name("type") else {
+            return;
+        };
+        let mut cursor = node.walk();
+        let declarators: Vec<Node> = node
+            .children_by_field_name("declarator", &mut cursor)
+            .collect();
+        // `typedef struct { … } Name;` defines a struct known by the alias.
+        let hint = declarators
+            .iter()
+            .find(|d| d.kind() == "type_identifier")
+            .map(|d| self.text(*d).to_string());
+        let anonymous = is_record(type_node.kind())
+            && type_node.child_by_field_name("name").is_none()
+            && type_node.child_by_field_name("body").is_some();
+        if is_record(type_node.kind()) {
+            self.record(type_node, outer, hint.as_deref());
+        }
+        let base = match (&hint, anonymous) {
+            (Some(hint), true) => TypeExpr::named(hint),
+            _ => self.type_expr(type_node),
+        };
+        for declarator in declarators {
+            let (name, ty) = self.declared(declarator, base.clone());
+            let Some(name) = name else { continue };
+            let name = self.text(name).to_string();
+            // `typedef struct S S;` names the tag itself.
+            if ty == TypeExpr::named(&name) {
+                continue;
+            }
+            self.alias_symbol(name, ty, outer, node);
+        }
+    }
+
+    // ------------------------------------------------------------------
+    // Classes
+    // ------------------------------------------------------------------
+
+    /// A class, struct, union or enum with a body. `hint` names an
+    /// anonymous one (`typedef struct { … } Name;`).
+    fn record(&mut self, node: Node, outer: Node, hint: Option<&str>) -> Option<usize> {
+        let body = node.child_by_field_name("body")?;
+        let (name, qualifier) = match node.child_by_field_name("name") {
+            Some(name) => {
+                let (name, qualifier, _) = self.declared_name(name)?;
+                (name, qualifier)
+            }
+            None => (hint?.to_string(), Vec::new()),
+        };
+        let mut path = if qualifier.is_empty() {
+            self.class_path()
+        } else {
+            qualifier.clone()
+        };
+        let (qualified_name, parent_name) = self.qualified(&path, &name);
+        path.push(name.clone());
+        let is_enum = node.kind() == "enum_specifier";
+        let type_params = self.take_type_params();
+        let keyword = node.kind().trim_end_matches("_specifier");
+        let index = self.out.symbols.len();
+        self.out.symbols.push(ParsedSymbol {
+            name: name.clone(),
+            qualified_name,
+            kind: if is_enum {
+                SymbolKind::Enum
+            } else {
+                SymbolKind::Class
+            },
+            line_start: line_of(outer).min(line_of(node)),
+            line_end: end_line_of(node),
+            is_exported: !self.internal(),
+            signature: format!("{keyword} {name}"),
+            decorators: Vec::new(),
+            parent_name,
+            parent_index: self.caller(),
+            facts: SymbolFacts {
+                module: self.namespace_path(),
+                owner: (!qualifier.is_empty()).then(|| TypeExpr::Named {
+                    path: qualifier,
+                    args: Vec::new(),
+                }),
+                type_params,
+                ..SymbolFacts::default()
+            },
+        });
+        if is_enum {
+            return Some(index);
+        }
+
+        let mut cursor = node.walk();
+        let clauses: Vec<Node> = node
+            .named_children(&mut cursor)
+            .filter(|c| c.kind() == "base_class_clause")
+            .collect();
+        for clause in clauses {
+            let mut cursor = clause.walk();
+            let bases: Vec<Node> = clause.named_children(&mut cursor).collect();
+            for base in bases {
+                if matches!(base.kind(), "access_specifier" | "virtual" | "attribute_declaration") {
+                    continue;
+                }
+                let parent = self.type_expr(base);
+                if parent.is_unknown() {
+                    continue;
+                }
+                self.out.heritage.push(ParsedHeritage {
+                    module: self.namespace_path(),
+                    child: TypeExpr::Named {
+                        path: path.clone(),
+                        args: Vec::new(),
+                    },
+                    child_index: Some(index),
+                    parent,
+                    kind: HeritageKind::Extends,
+                    type_params: Vec::new(),
+                    assoc_types: Vec::new(),
+                });
+            }
+        }
+
+        self.defs.push(Def {
+            kind: DefKind::Class,
+            index: Some(index),
+            path,
+        });
+        let scopes = std::mem::take(&mut self.scopes);
+        self.visit(body);
+        self.scopes = scopes;
+        self.defs.pop();
+        Some(index)
+    }
+
+    // ------------------------------------------------------------------
+    // Functions
+    // ------------------------------------------------------------------
+
+    /// Name, qualifier and name node of what a declarator declares.
+    fn declared_name<'t>(&self, node: Node<'t>) -> Option<(String, Vec<String>, Node<'t>)> {
+        match node.kind() {
+            "identifier" | "field_identifier" | "type_identifier" | "namespace_identifier" => {
+                Some((self.text(node).to_string(), Vec::new(), node))
+            }
+            "destructor_name" => Some((self.destructor(node), Vec::new(), node)),
+            "operator_name" => Some((self.text(node).trim().to_string(), Vec::new(), node)),
+            "template_function" | "template_method" | "template_type" => {
+                self.declared_name(node.child_by_field_name("name")?)
+            }
+            "dependent_name" | "dependent_field_identifier" => {
+                self.declared_name(last_named_child(node)?)
+            }
+            "qualified_identifier" => {
+                let mut qualifier = Vec::new();
+                let mut current = node;
+                loop {
+                    if let Some(scope) = current.child_by_field_name("scope") {
+                        qualifier.extend(self.path_segments(scope));
+                    }
+                    let name = current.child_by_field_name("name")?;
+                    if name.kind() == "qualified_identifier" {
+                        current = name;
+                        continue;
+                    }
+                    let (name, _, at) = self.declared_name(name)?;
+                    return Some((name, qualifier, at));
+                }
+            }
+            _ => None,
+        }
+    }
+
+    /// `operator T()`: named as written up to the parameter list.
+    fn conversion_head<'t>(&self, node: Node<'t>, pointers: usize) -> Option<Head<'t>> {
+        let mut parameters = None;
+        let mut current = node.child_by_field_name("declarator");
+        while let Some(declarator) = current {
+            if let Some(found) = declarator.child_by_field_name("parameters") {
+                parameters = Some(found);
+                break;
+            }
+            current = declarator.child_by_field_name("declarator");
+        }
+        let parameters = parameters?;
+        let name = self
+            .src
+            .get(node.start_byte()..parameters.start_byte())?
+            .trim()
+            .to_string();
+        let target = node
+            .child_by_field_name("type")
+            .map(|t| self.type_expr(t))
+            .unwrap_or(TypeExpr::Unknown);
+        Some(Head {
+            name,
+            qualifier: Vec::new(),
+            parameters: Some(parameters),
+            pointers,
+            misread_type: None,
+            conversion: Some(target),
+            returns_callable: false,
+        })
+    }
+
+    /// What function a declarator declares, if it declares one. A pointer
+    /// to a function (`int (*name)(int)`) is a variable.
+    fn function_head<'t>(&self, declarator: Node<'t>) -> Option<Head<'t>> {
+        let mut node = declarator;
+        let mut pointers = 0;
+        for _ in 0..32 {
+            match node.kind() {
+                "pointer_declarator" => {
+                    pointers += 1;
+                    node = node.child_by_field_name("declarator")?;
+                }
+                "reference_declarator" | "attributed_declarator" => {
+                    node = last_named_child(node)?;
+                }
+                "function_declarator" => break,
+                "operator_cast" => return self.conversion_head(node, pointers),
+                _ => return None,
+            }
+        }
+        if node.kind() != "function_declarator" {
+            return None;
+        }
+        let parameters = node.child_by_field_name("parameters");
+        let inner = node.child_by_field_name("declarator")?;
+
+        // `MACRO type name(…)`: the grammar reads `type` as the name and
+        // leaves the name in an error before the parameters.
+        let mut cursor = node.walk();
+        let stranded = node
+            .children(&mut cursor)
+            .take_while(|c| Some(*c) != parameters)
+            .filter(|c| c.is_error())
+            .filter_map(last_named_child)
+            .filter(|n| matches!(n.kind(), "identifier" | "field_identifier" | "type_identifier"))
+            .last();
+        if let Some(name) = stranded {
+            return Some(Head {
+                name: self.text(name).to_string(),
+                qualifier: Vec::new(),
+                parameters,
+                pointers,
+                misread_type: Some(inner),
+                conversion: None,
+                returns_callable: false,
+            });
+        }
+
+        let named = match inner.kind() {
+            "parenthesized_declarator" => {
+                let mut cursor = inner.walk();
+                let content = inner
+                    .named_children(&mut cursor)
+                    .find(|c| !c.is_error() && c.kind() != "comment")?;
+                match content.kind() {
+                    // `int (name)(int)`: parentheses keep a macro of the
+                    // same name from expanding.
+                    "identifier" | "field_identifier" | "qualified_identifier" => content,
+                    // `int (*name(int))(int)` returns a function pointer;
+                    // `int (*name)(int)` is one.
+                    _ => {
+                        let mut head = self.function_head(content)?;
+                        head.returns_callable = true;
+                        head.pointers = 0;
+                        return Some(head);
+                    }
+                }
+            }
+            "operator_cast" => return self.conversion_head(inner, pointers),
+            _ => inner,
+        };
+        let (name, qualifier, _) = self.declared_name(named)?;
+        Some(Head {
+            name,
+            qualifier,
+            parameters,
+            pointers,
+            misread_type: None,
+            conversion: None,
+            returns_callable: false,
+        })
+    }
+
+    fn parameters<'t>(&self, list: Option<Node<'t>>) -> Params<'t> {
+        let mut params = Params {
+            types: Vec::new(),
+            bindings: Vec::new(),
+            defaults: Vec::new(),
+            variadic: false,
+        };
+        let Some(list) = list else {
+            return params;
+        };
+        let mut cursor = list.walk();
+        let children: Vec<Node> = list.children(&mut cursor).collect();
+        let declared = children
+            .iter()
+            .filter(|c| c.kind().ends_with("parameter_declaration"))
+            .count();
+        for child in children {
+            match child.kind() {
+                "parameter_declaration" | "optional_parameter_declaration" => {
+                    let base = child
+                        .child_by_field_name("type")
+                        .map(|t| self.type_expr(t))
+                        .unwrap_or(TypeExpr::Unknown);
+                    let declarator = child.child_by_field_name("declarator");
+                    // `f(void)` takes nothing.
+                    if declarator.is_none() && declared == 1 && base == TypeExpr::named("void") {
+                        continue;
+                    }
+                    let (name, ty) = match declarator {
+                        Some(declarator) => self.declared(declarator, base),
+                        None => (None, base),
+                    };
+                    if let Some(name) = name {
+                        params
+                            .bindings
+                            .push((self.text(name).to_string(), ty.clone()));
+                    }
+                    params.types.push(ty);
+                    if let Some(value) = child.child_by_field_name("default_value") {
+                        params.defaults.push(value);
+                    }
+                }
+                "variadic_parameter_declaration" | "variadic_parameter" | "..." => {
+                    params.variadic = true;
+                }
+                _ => {}
+            }
+        }
+        params
+    }
+
+    fn specifiers(&self, node: Node) -> Specifiers {
+        let mut out = Specifiers::default();
+        let mut cursor = node.walk();
+        for child in node.children(&mut cursor) {
+            match child.kind() {
+                "storage_class_specifier" => match self.text(child) {
+                    "static" => out.is_static = true,
+                    "extern" => out.is_extern = true,
+                    _ => {}
+                },
+                "virtual" => out.is_virtual = true,
+                _ => {}
+            }
+        }
+        out
+    }
+
+    /// The type a declaration states before its declarators. When a macro
+    /// stands before it (`MACRO int f();`) the grammar reads the macro as
+    /// the type and leaves the type in an error.
+    fn declared_base(&self, node: Node, head: Option<&Head>) -> Option<TypeExpr> {
+        if let Some(misread) = head.and_then(|h| h.misread_type) {
+            return Some(self.type_expr(misread));
+        }
+        let type_node = node.child_by_field_name("type")?;
+        let mut cursor = node.walk();
+        let displaced = node
+            .children(&mut cursor)
+            .filter(|c| c.is_error() && c.start_byte() >= type_node.end_byte())
+            .find_map(|error| {
+                (error.named_child_count() == 1)
+                    .then(|| error.named_child(0))
+                    .flatten()
+                    .filter(|n| {
+                        matches!(n.kind(), "identifier" | "type_identifier" | "primitive_type")
+                    })
+            });
+        match displaced {
+            Some(real) if type_node.kind() == "type_identifier" => {
+                Some(TypeExpr::named(self.text(real)))
+            }
+            _ => Some(self.type_expr(type_node)),
+        }
+    }
+
+    /// Record a function, method, constructor, destructor or operator.
+    #[allow(clippy::too_many_arguments)]
+    fn function_symbol(
+        &mut self,
+        node: Node,
+        outer: Node,
+        head: &Head,
+        specifiers: Specifiers,
+        body: Body,
+        friend: bool,
+        params: &Params,
+    ) -> usize {
+        let class = self.enclosing_class().filter(|_| !friend);
+        let member = class.is_some() || !head.qualifier.is_empty();
+        let scope = if !head.qualifier.is_empty() {
+            head.qualifier.clone()
+        } else if friend {
+            Vec::new()
+        } else {
+            self.class_path()
+        };
+        let (qualified_name, parent_name) = self.qualified(&scope, &head.name);
+
+        let declared_type = match &head.conversion {
+            Some(target) => Some(target.clone()),
+            None if head.returns_callable => Some(callable()),
+            None => self.declared_base(node, Some(head)).map(|mut ty| {
+                for _ in 0..head.pointers {
+                    ty = pointer(ty);
+                }
+                ty
+            }),
+        };
+
+        let mut decorators = Vec::new();
+        match body {
+            Body::Defined => {}
+            Body::Pure => decorators.push(PURE_VIRTUAL.to_string()),
+            Body::Declared => decorators.push(DECLARATION.to_string()),
+        }
+        if specifiers.is_static {
+            decorators.push(STATIC.to_string());
+        }
+        if specifiers.is_virtual {
+            decorators.push("virtual".to_string());
+        }
+        if friend {
+            decorators.push(FRIEND.to_string());
+        }
+        if !params.defaults.is_empty() {
+            decorators.push(format!("{DEFAULTS}{}", params.defaults.len()));
+        }
+        if params.variadic {
+            decorators.push(VARIADIC.to_string());
+        }
+
+        let end = node.child_by_field_name("body").map(|b| b.start_byte());
+        let signature = self
+            .src
+            .get(node.start_byte()..end.unwrap_or(node.end_byte()))
+            .unwrap_or_default();
+        let internal = self.internal() || (specifiers.is_static && !member);
+        let type_params = self.take_type_params();
+        self.out.symbols.push(ParsedSymbol {
+            name: head.name.clone(),
+            qualified_name,
+            kind: if member {
+                SymbolKind::Method
+            } else {
+                SymbolKind::Function
+            },
+            line_start: line_of(outer).min(line_of(node)),
+            line_end: end_line_of(node),
+            is_exported: !internal,
+            signature: compact(signature.trim_end_matches(';'), 200),
+            decorators,
+            parent_name,
+            parent_index: class,
+            facts: SymbolFacts {
+                module: self.namespace_path(),
+                owner: (!head.qualifier.is_empty()).then(|| TypeExpr::Named {
+                    path: head.qualifier.clone(),
+                    args: Vec::new(),
+                }),
+                declared_type,
+                type_params,
+                has_receiver: member && !specifiers.is_static,
+                params: params.types.clone(),
+                ..SymbolFacts::default()
+            },
+        });
+        self.out.symbols.len() - 1
+    }
+
+    /// A function with a body, or with `= default` or `= delete`.
+    fn function(&mut self, node: Node, outer: Node, friend: bool) {
+        let head = node
+            .child_by_field_name("declarator")
+            .and_then(|d| self.function_head(d));
+        let Some(head) = head else {
+            // Not a function this parser can name; its calls are still read.
+            self.template_head = None;
+            self.visit_children(node);
+            return;
+        };
+        let params = self.parameters(head.parameters);
+        let specifiers = self.specifiers(node);
+        let index =
+            self.function_symbol(node, outer, &head, specifiers, Body::Defined, friend, &params);
+
+        let scopes = std::mem::take(&mut self.scopes);
+        self.scopes
+            .push(params.bindings.iter().cloned().collect());
+        self.defs.push(Def {
+            kind: DefKind::Function,
+            index: Some(index),
+            path: Vec::new(),
+        });
+        for value in &params.defaults {
+            self.expr(*value);
+        }
+        let mut cursor = node.walk();
+        let children: Vec<Node> = node.named_children(&mut cursor).collect();
+        for child in children {
+            match child.kind() {
+                "field_initializer_list" => self.initializers(child),
+                "compound_statement" | "try_statement" => self.visit(child),
+                _ => {}
+            }
+        }
+        self.defs.pop();
+        self.scopes = scopes;
+    }
+
+    /// `: Base(args), member_(args)`. Both are written like a constructor
+    /// call; which one names a class is for the resolver to say.
+    fn initializers(&mut self, list: Node) {
+        let mut cursor = list.walk();
+        let items: Vec<Node> = list
+            .named_children(&mut cursor)
+            .filter(|c| c.kind() == "field_initializer")
+            .collect();
+        for item in items {
+            let Some(name_node) = item.named_child(0) else {
+                continue;
+            };
+            let arguments = item.named_child(1);
+            let slot = self.out.calls.len();
+            let count = self.arguments(arguments);
+            let Some((name, qualifier, at)) = self.declared_name(name_node) else {
+                continue;
+            };
+            if arguments.is_some_and(|a| a.kind() == "argument_list") {
+                let qualifier = (!qualifier.is_empty()).then(|| qualifier.join("::"));
+                self.emit(slot, at, name, CallForm::New, qualifier, None, None, count);
+            }
+        }
+    }
+
+    // ------------------------------------------------------------------
+    // Declarations
+    // ------------------------------------------------------------------
+
+    /// The name a declarator introduces and the type it gives `base`.
+    fn declared<'t>(&self, declarator: Node<'t>, base: TypeExpr) -> (Option<Node<'t>>, TypeExpr) {
+        match declarator.kind() {
+            "identifier" | "field_identifier" | "type_identifier" => (Some(declarator), base),
+            "pointer_declarator"
+            | "abstract_pointer_declarator"
+            | "array_declarator"
+            | "abstract_array_declarator" => match declarator.child_by_field_name("declarator") {
+                Some(inner) => self.declared(inner, pointer(base)),
+                None => (None, pointer(base)),
+            },
+            "function_declarator" | "abstract_function_declarator" => {
+                match declarator.child_by_field_name("declarator") {
+                    Some(inner) => (self.declared(inner, callable()).0, callable()),
+                    None => (None, callable()),
+                }
+            }
+            "init_declarator" => match declarator.child_by_field_name("declarator") {
+                Some(inner) => self.declared(inner, base),
+                None => (None, base),
+            },
+            "reference_declarator"
+            | "abstract_reference_declarator"
+            | "parenthesized_declarator"
+            | "abstract_parenthesized_declarator"
+            | "attributed_declarator"
+            | "variadic_declarator" => {
+                let mut cursor = declarator.walk();
+                let inner = declarator
+                    .named_children(&mut cursor)
+                    .filter(|c| !c.is_error() && !matches!(c.kind(), "type_qualifier" | "comment"))
+                    .last();
+                match inner {
+                    Some(inner) => self.declared(inner, base),
+                    None => (None, base),
+                }
+            }
+            _ => (None, base),
+        }
+    }
+
+    /// The type an expression of types names: `const std::vector<Foo*>&`.
+    fn type_expr(&self, node: Node) -> TypeExpr {
+        match node.kind() {
+            "primitive_type" | "sized_type_specifier" => {
+                TypeExpr::named(&compact(self.text(node), 40))
+            }
+            "type_identifier" | "identifier" | "namespace_identifier" | "field_identifier" => {
+                let name = self.text(node);
+                if self.is_type_param(name) {
+                    TypeExpr::Unknown
+                } else {
+                    TypeExpr::named(name)
+                }
+            }
+            "template_type" => {
+                let name = node
+                    .child_by_field_name("name")
+                    .map(|n| self.text(n))
+                    .unwrap_or_default();
+                if name.is_empty() || self.is_type_param(name) {
+                    return TypeExpr::Unknown;
+                }
+                TypeExpr::Named {
+                    path: vec![name.to_string()],
+                    args: self.template_arguments(node),
+                }
+            }
+            "qualified_identifier" => {
+                let path = self.path_segments(node);
+                if path.is_empty() || self.is_type_param(&path[0]) {
+                    return TypeExpr::Unknown;
+                }
+                let mut last = node;
+                while let Some(name) = last
+                    .child_by_field_name("name")
+                    .filter(|_| last.kind() == "qualified_identifier")
+                {
+                    last = name;
+                }
+                TypeExpr::Named {
+                    path,
+                    args: self.template_arguments(last),
+                }
+            }
+            kind if is_record(kind) => match node.child_by_field_name("name") {
+                Some(name) => self.type_expr(name),
+                None => TypeExpr::Unknown,
+            },
+            "dependent_type" => last_named_child(node)
+                .map(|n| self.type_expr(n))
+                .unwrap_or(TypeExpr::Unknown),
+            "type_descriptor" => {
+                let base = node
+                    .child_by_field_name("type")
+                    .map(|t| self.type_expr(t))
+                    .unwrap_or(TypeExpr::Unknown);
+                match node.child_by_field_name("declarator") {
+                    Some(declarator) => self.declared(declarator, base).1,
+                    None => base,
+                }
+            }
+            _ => TypeExpr::Unknown,
+        }
+    }
+
+    fn template_arguments(&self, node: Node) -> Vec<TypeExpr> {
+        let Some(arguments) = node.child_by_field_name("arguments") else {
+            return Vec::new();
+        };
+        let mut cursor = arguments.walk();
+        arguments
+            .named_children(&mut cursor)
+            .filter(|c| c.kind() != "comment")
+            .map(|c| self.type_expr(c))
+            .collect()
+    }
+
+    /// A declaration at namespace or class level: prototypes, member
+    /// function declarations, variables and fields.
+    fn declaration(&mut self, node: Node, outer: Node) {
+        let type_node = node.child_by_field_name("type");
+        if let Some(record) = type_node.filter(|t| is_record(t.kind())) {
+            self.record(record, outer, None);
+        }
+        let specifiers = self.specifiers(node);
+        let default_value = node.child_by_field_name("default_value");
+        let is_zero = |walker: &Self, value: Option<Node>| {
+            value.is_some_and(|v| walker.text(v).trim() == "0")
+        };
+        let mut cursor = node.walk();
+        let declarators: Vec<Node> = node
+            .children_by_field_name("declarator", &mut cursor)
+            .collect();
+        let mut declares_function = false;
+        for declarator in declarators {
+            let (inner, value) = match declarator.kind() {
+                "init_declarator" => (
+                    declarator.child_by_field_name("declarator"),
+                    declarator.child_by_field_name("value"),
+                ),
+                _ => (Some(declarator), None),
+            };
+            let Some(inner) = inner else { continue };
+            if let Some(head) = self.function_head(inner) {
+                declares_function = true;
+                let params = self.parameters(head.parameters);
+                let written = value.map(|v| self.text(v).trim());
+                let body = if is_zero(self, default_value) || is_zero(self, value) {
+                    Body::Pure
+                } else if matches!(written, Some("default" | "delete")) {
+                    Body::Defined
+                } else {
+                    Body::Declared
+                };
+                self.function_symbol(node, outer, &head, specifiers, body, false, &params);
+                for value in &params.defaults {
+                    self.expr(*value);
+                }
+                continue;
+            }
+            let base = self
+                .declared_base(node, None)
+                .unwrap_or(TypeExpr::Unknown);
+            let (name, ty) = self.declared(inner, base);
+            if let Some(name) = name {
+                let name = self.text(name).to_string();
+                self.out.fields.push(ParsedField {
+                    module: self.namespace_path(),
+                    owner: self.class_path(),
+                    owner_index: self.enclosing_class(),
+                    name,
+                    ty,
+                    kind: FieldKind::Field,
+                });
+            }
+            if let Some(value) = value {
+                self.initializer(value);
+            }
+        }
+        self.template_head = None;
+        if let Some(value) = default_value.filter(|_| !declares_function) {
+            self.initializer(value);
+        }
+    }
+
+    fn initializer(&mut self, value: Node) {
+        match value.kind() {
+            "argument_list" | "initializer_list" => self.visit_children(value),
+            _ => {
+                self.expr(value);
+            }
+        }
+    }
+
+    fn bind(&mut self, name: &str, ty: TypeExpr) {
+        if let Some(scope) = self.scopes.last_mut() {
+            let ty = if ty.depth() > MAX_TYPE_DEPTH {
+                TypeExpr::Unknown
+            } else {
+                ty
+            };
+            scope.insert(name.to_string(), ty);
+        }
+    }
+
+    fn lookup(&self, name: &str) -> Option<&TypeExpr> {
+        self.scopes.iter().rev().find_map(|scope| scope.get(name))
+    }
+
+    /// A declaration inside a function body: local variables.
+    fn local_declaration(&mut self, node: Node) {
+        let type_node = node.child_by_field_name("type");
+        if let Some(record) = type_node.filter(|t| is_record(t.kind())) {
+            self.record(record, node, None);
+        }
+        let inferred = type_node.is_some_and(|t| {
+            matches!(t.kind(), "placeholder_type_specifier" | "decltype" | "auto")
+        });
+        let base = type_node
+            .map(|t| self.type_expr(t))
+            .unwrap_or(TypeExpr::Unknown);
+        let specifiers = self.specifiers(node);
+        let mut cursor = node.walk();
+        let declarators: Vec<Node> = node
+            .children_by_field_name("declarator", &mut cursor)
+            .collect();
+        for declarator in declarators {
+            match declarator.kind() {
+                "init_declarator" => {
+                    let value = declarator.child_by_field_name("value");
+                    let value_type = match value {
+                        Some(v) if matches!(v.kind(), "argument_list" | "initializer_list") => {
+                            self.visit_children(v);
+                            TypeExpr::Unknown
+                        }
+                        Some(v) => self.expr(v),
+                        None => TypeExpr::Unknown,
+                    };
+                    let Some(inner) = declarator.child_by_field_name("declarator") else {
+                        continue;
+                    };
+                    if inner.kind() == "structured_binding_declarator" {
+                        self.bind_all(inner);
+                        continue;
+                    }
+                    let (name, declared) = self.declared(inner, base.clone());
+                    if let Some(name) = name {
+                        let ty = if inferred { value_type } else { declared };
+                        self.bind(self.text(name), ty);
+                    }
+                }
+                "function_declarator" => {
+                    // In C, and in C++ after `extern` or `void`, this is a
+                    // prototype. Otherwise C++ reads `Slice key(GetKey(x));`
+                    // this way: a variable with constructor arguments.
+                    let prototype = !self.cpp
+                        || specifiers.is_extern
+                        || base == TypeExpr::named("void");
+                    let name = declarator
+                        .child_by_field_name("declarator")
+                        .filter(|n| n.kind() == "identifier");
+                    match name {
+                        Some(name) if !prototype => {
+                            self.bind(self.text(name), base.clone());
+                            if let Some(parameters) = declarator.child_by_field_name("parameters")
+                            {
+                                self.arguments_read_as_parameters(parameters);
+                            }
+                        }
+                        Some(_) => {}
+                        None => {
+                            let (name, ty) = self.declared(declarator, base.clone());
+                            if let Some(name) = name {
+                                self.bind(self.text(name), ty);
+                            }
+                        }
+                    }
+                }
+                "structured_binding_declarator" => self.bind_all(declarator),
+                _ => {
+                    let (name, ty) = self.declared(declarator, base.clone());
+                    if let Some(name) = name {
+                        self.bind(self.text(name), ty);
+                    }
+                }
+            }
+        }
+    }
+
+    fn bind_all(&mut self, declarator: Node) {
+        let mut cursor = declarator.walk();
+        let names: Vec<Node> = declarator
+            .named_children(&mut cursor)
+            .filter(|c| c.kind() == "identifier")
+            .collect();
+        for name in names {
+            self.bind(self.text(name), TypeExpr::Unknown);
+        }
+    }
+
+    /// `Slice key(GetKey(x));` is read as a function declaration whose
+    /// parameter has the type `GetKey` and the declarator `(x)`. That
+    /// parameter is the call `GetKey(x)`.
+    fn arguments_read_as_parameters(&mut self, parameters: Node) {
+        let mut cursor = parameters.walk();
+        let items: Vec<Node> = parameters
+            .named_children(&mut cursor)
+            .filter(|c| c.kind() == "parameter_declaration")
+            .collect();
+        for item in items {
+            let (Some(name), Some(declarator)) = (
+                item.child_by_field_name("type"),
+                item.child_by_field_name("declarator"),
+            ) else {
+                continue;
+            };
+            if name.kind() != "type_identifier" || declarator.kind() != "abstract_function_declarator"
+            {
+                continue;
+            }
+            let Some(inner) = declarator.child_by_field_name("parameters") else {
+                continue;
+            };
+            let slot = self.out.calls.len();
+            let mut cursor = inner.walk();
+            let count = inner
+                .named_children(&mut cursor)
+                .filter(|c| c.kind() != "comment")
+                .count() as u32;
+            self.arguments_read_as_parameters(inner);
+            let text = self.text(name).to_string();
+            let held = self.lookup(&text).cloned();
+            self.emit(slot, name, text, CallForm::Free, None, None, held, count);
+        }
+    }
+
+    fn range_for(&mut self, node: Node) {
+        self.scopes.push(HashMap::new());
+        let over = node
+            .child_by_field_name("right")
+            .map(|r| self.expr(r))
+            .unwrap_or(TypeExpr::Unknown);
+        let type_node = node.child_by_field_name("type");
+        let inferred = type_node.is_some_and(|t| {
+            matches!(t.kind(), "placeholder_type_specifier" | "decltype" | "auto")
+        });
+        let base = type_node
+            .map(|t| self.type_expr(t))
+            .unwrap_or(TypeExpr::Unknown);
+        if let Some(declarator) = node.child_by_field_name("declarator") {
+            if declarator.kind() == "structured_binding_declarator" {
+                self.bind_all(declarator);
+            } else {
+                let (name, declared) = self.declared(declarator, base);
+                if let Some(name) = name {
+                    let ty = if inferred {
+                        TypeExpr::Inner(Box::new(over))
+                    } else {
+                        declared
+                    };
+                    self.bind(self.text(name), ty);
+                }
+            }
+        }
+        if let Some(body) = node.child_by_field_name("body") {
+            self.visit(body);
+        }
+        self.scopes.pop();
+    }
+
+    fn catch(&mut self, node: Node) {
+        self.scopes.push(HashMap::new());
+        let params = self.parameters(node.child_by_field_name("parameters"));
+        for (name, ty) in params.bindings {
+            self.bind(&name, ty);
+        }
+        if let Some(body) = node.child_by_field_name("body") {
+            self.visit(body);
+        }
+        self.scopes.pop();
+    }
+
+    // ------------------------------------------------------------------
+    // Expressions and calls
+    // ------------------------------------------------------------------
+
+    #[allow(clippy::too_many_arguments)]
+    fn emit(
+        &mut self,
+        slot: usize,
+        name_node: Node,
+        callee_name: String,
+        form: CallForm,
+        qualifier: Option<String>,
+        receiver: Option<&str>,
+        receiver_type: Option<TypeExpr>,
+        arg_count: u32,
+    ) {
+        let position = name_node.start_position();
+        let caller_index = self.caller();
+        let caller_name = caller_index
+            .map(|i| self.out.symbols[i].qualified_name.clone())
+            .unwrap_or_else(|| "<module>".to_string());
+        let call = ParsedCall {
+            caller_name,
+            callee_name,
+            line: position.row as u32 + 1,
+            col: Some(position.column as u32),
+            form,
+            qualifier,
+            receiver: receiver.map(|r| compact(r, 120)),
+            receiver_type: receiver_type.filter(|t| t.depth() <= MAX_TYPE_DEPTH),
+            caller_index,
+            module: self.namespace_path(),
+            arg_count: Some(arg_count),
+        };
+        // Calls are kept in the order their names are written: a call comes
+        // before the calls in its arguments.
+        let slot = slot.min(self.out.calls.len());
+        self.out.calls.insert(slot, call);
+    }
+
+    /// Read the arguments of a call; returns how many there are.
+    fn arguments(&mut self, arguments: Option<Node>) -> u32 {
+        let Some(arguments) = arguments else { return 0 };
+        let mut cursor = arguments.walk();
+        let items: Vec<Node> = arguments
+            .named_children(&mut cursor)
+            .filter(|c| c.kind() != "comment")
+            .collect();
+        for item in &items {
+            self.visit(*item);
+        }
+        items.len() as u32
+    }
+
+    fn is_arrow(&self, node: Node) -> bool {
+        let mut cursor = node.walk();
+        let found = node.children(&mut cursor).any(|c| c.kind() == "->");
+        found
+    }
+
+    /// Walk an expression: record the calls in it and describe its type.
+    fn expr(&mut self, node: Node) -> TypeExpr {
+        match node.kind() {
+            "identifier" => {
+                let name = self.text(node);
+                match self.lookup(name) {
+                    Some(ty) => ty.clone(),
+                    None => TypeExpr::Item {
+                        path: vec![name.to_string()],
+                    },
+                }
+            }
+            "this" => pointer(TypeExpr::named(SELF_TYPE)),
+            "qualified_identifier" => {
+                let path = self.path_segments(node);
+                if path.is_empty() {
+                    TypeExpr::Unknown
+                } else {
+                    TypeExpr::Item { path }
+                }
+            }
+            "parenthesized_expression" => {
+                let mut cursor = node.walk();
+                let inner: Vec<Node> = node
+                    .named_children(&mut cursor)
+                    .filter(|c| c.kind() != "comment")
+                    .collect();
+                match inner.as_slice() {
+                    [only] => self.expr(*only),
+                    _ => {
+                        self.visit_children(node);
+                        TypeExpr::Unknown
+                    }
+                }
+            }
+            "call_expression" => self.call(node),
+            "field_expression" => {
+                let base = node
+                    .child_by_field_name("argument")
+                    .map(|a| self.expr(a))
+                    .unwrap_or(TypeExpr::Unknown);
+                let base = if self.is_arrow(node) {
+                    TypeExpr::Deref(Box::new(base))
+                } else {
+                    base
+                };
+                match node
+                    .child_by_field_name("field")
+                    .filter(|f| f.kind() == "field_identifier")
+                {
+                    Some(field) => TypeExpr::Field {
+                        base: Box::new(base),
+                        name: self.text(field).to_string(),
+                    },
+                    None => TypeExpr::Unknown,
+                }
+            }
+            "pointer_expression" => {
+                let inner = node
+                    .child_by_field_name("argument")
+                    .map(|a| self.expr(a))
+                    .unwrap_or(TypeExpr::Unknown);
+                if node.child(0).is_some_and(|op| op.kind() == "&") {
+                    pointer(inner)
+                } else {
+                    TypeExpr::Deref(Box::new(inner))
+                }
+            }
+            "subscript_expression" => {
+                let mut base = TypeExpr::Unknown;
+                let mut cursor = node.walk();
+                let mut children = Vec::new();
+                if cursor.goto_first_child() {
+                    loop {
+                        children.push((cursor.field_name(), cursor.node()));
+                        if !cursor.goto_next_sibling() {
+                            break;
+                        }
+                    }
+                }
+                for (field, child) in children {
+                    if !child.is_named() {
+                        continue;
+                    }
+                    if field == Some("argument") {
+                        base = self.expr(child);
+                    } else {
+                        self.visit(child);
+                    }
+                }
+                TypeExpr::Inner(Box::new(base))
+            }
+            "new_expression" => self.new_expression(node),
+            "cast_expression" => {
+                let ty = node
+                    .child_by_field_name("type")
+                    .map(|t| self.type_expr(t))
+                    .unwrap_or(TypeExpr::Unknown);
+                if let Some(value) = node.child_by_field_name("value") {
+                    self.expr(value);
+                }
+                ty
+            }
+            "compound_literal_expression" => {
+                let ty = node
+                    .child_by_field_name("type")
+                    .map(|t| self.type_expr(t))
+                    .unwrap_or(TypeExpr::Unknown);
+                if let Some(value) = node.child_by_field_name("value") {
+                    self.visit_children(value);
+                }
+                ty
+            }
+            "conditional_expression" => {
+                if let Some(condition) = node.child_by_field_name("condition") {
+                    self.expr(condition);
+                }
+                let first = node
+                    .child_by_field_name("consequence")
+                    .map(|c| self.expr(c))
+                    .unwrap_or(TypeExpr::Unknown);
+                let second = node
+                    .child_by_field_name("alternative")
+                    .map(|a| self.expr(a))
+                    .unwrap_or(TypeExpr::Unknown);
+                if first.is_unknown() {
+                    second
+                } else {
+                    first
+                }
+            }
+            "assignment_expression" => {
+                let left = node
+                    .child_by_field_name("left")
+                    .map(|l| self.expr(l))
+                    .unwrap_or(TypeExpr::Unknown);
+                if let Some(right) = node.child_by_field_name("right") {
+                    self.visit(right);
+                }
+                left
+            }
+            "comma_expression" => {
+                if let Some(left) = node.child_by_field_name("left") {
+                    self.expr(left);
+                }
+                node.child_by_field_name("right")
+                    .map(|r| self.expr(r))
+                    .unwrap_or(TypeExpr::Unknown)
+            }
+            "lambda_expression" => {
+                self.lambda(node);
+                callable()
+            }
+            "field_identifier" | "type_identifier" | "primitive_type" | "true" | "false"
+            | "null" | "nullptr" | "string_literal" | "raw_string_literal" | "char_literal"
+            | "number_literal" | "concatenated_string" | "type_descriptor" | "comment" => {
+                TypeExpr::Unknown
+            }
+            _ => {
+                self.visit_children(node);
+                TypeExpr::Unknown
+            }
+        }
+    }
+
+    fn lambda(&mut self, node: Node) {
+        if let Some(captures) = node.child_by_field_name("captures") {
+            self.visit_children(captures);
+        }
+        self.scopes.push(HashMap::new());
+        let parameters = node
+            .child_by_field_name("declarator")
+            .and_then(|d| d.child_by_field_name("parameters"));
+        let params = self.parameters(parameters);
+        for (name, ty) in params.bindings {
+            self.bind(&name, ty);
+        }
+        if let Some(body) = node.child_by_field_name("body") {
+            self.visit(body);
+        }
+        self.scopes.pop();
+    }
+
+    /// `new ns::Foo(args)`: a constructor call written at the class name.
+    fn new_expression(&mut self, node: Node) -> TypeExpr {
+        if let Some(placement) = node.child_by_field_name("placement") {
+            self.visit_children(placement);
+        }
+        let Some(type_node) = node.child_by_field_name("type") else {
+            self.visit_children(node);
+            return TypeExpr::Unknown;
+        };
+        let ty = self.type_expr(type_node);
+        let array = node.child_by_field_name("declarator");
+        if let Some(array) = array {
+            self.visit_children(array);
+        }
+        let arguments = node.child_by_field_name("arguments");
+        let slot = self.out.calls.len();
+        let count = self.arguments(arguments);
+        if array.is_none() {
+            if let Some((name, qualifier, at)) = self.declared_name(type_node) {
+                if !self.is_type_param(&name) && !qualifier.first().is_some_and(|q| self.is_type_param(q)) {
+                    let qualifier = (!qualifier.is_empty()).then(|| qualifier.join("::"));
+                    self.emit(slot, at, name, CallForm::New, qualifier, None, None, count);
+                }
+            }
+        }
+        pointer(ty)
+    }
+
+    fn call(&mut self, node: Node) -> TypeExpr {
+        let arguments = node.child_by_field_name("arguments");
+        let Some(mut function) = node.child_by_field_name("function") else {
+            self.visit_children(node);
+            return TypeExpr::Unknown;
+        };
+        // `(name)(args)`: parentheses around the name change nothing.
+        while function.kind() == "parenthesized_expression" {
+            let mut cursor = function.walk();
+            let inner: Vec<Node> = function
+                .named_children(&mut cursor)
+                .filter(|c| c.kind() != "comment")
+                .collect();
+            match inner.as_slice() {
+                [only]
+                    if matches!(
+                        only.kind(),
+                        "identifier"
+                            | "qualified_identifier"
+                            | "field_expression"
+                            | "template_function"
+                            | "parenthesized_expression"
+                    ) =>
+                {
+                    function = *only
+                }
+                _ => break,
+            }
+        }
+        match function.kind() {
+            "identifier" => {
+                let name = self.text(function).to_string();
+                let held = self.lookup(&name).cloned();
+                let slot = self.out.calls.len();
+                let count = self.arguments(arguments);
+                self.emit(
+                    slot,
+                    function,
+                    name.clone(),
+                    CallForm::Free,
+                    None,
+                    None,
+                    held.clone(),
+                    count,
+                );
+                match held {
+                    Some(held) => TypeExpr::Call {
+                        form: CallForm::Free,
+                        name: "#value".to_string(),
+                        qualifier: Vec::new(),
+                        receiver: Some(Box::new(held)),
+                    },
+                    None => TypeExpr::Call {
+                        form: CallForm::Free,
+                        name,
+                        qualifier: Vec::new(),
+                        receiver: None,
+                    },
+                }
+            }
+            "template_function" => {
+                let Some(name_node) = function.child_by_field_name("name") else {
+                    self.arguments(arguments);
+                    return TypeExpr::Unknown;
+                };
+                let name = self.text(name_node).to_string();
+                let first = self.template_arguments(function).into_iter().next();
+                if matches!(
+                    name.as_str(),
+                    "static_cast" | "dynamic_cast" | "reinterpret_cast" | "const_cast"
+                ) {
+                    // A cast is no call; its value has the type it names.
+                    self.arguments(arguments);
+                    return first.unwrap_or(TypeExpr::Unknown);
+                }
+                let slot = self.out.calls.len();
+                let count = self.arguments(arguments);
+                self.emit(
+                    slot,
+                    name_node,
+                    name.clone(),
+                    CallForm::Free,
+                    None,
+                    None,
+                    None,
+                    count,
+                );
+                made_by(&name, first).unwrap_or(TypeExpr::Call {
+                    form: CallForm::Free,
+                    name,
+                    qualifier: Vec::new(),
+                    receiver: None,
+                })
+            }
+            "qualified_identifier" => {
+                let Some((name, qualifier, at)) = self.declared_name(function) else {
+                    self.arguments(arguments);
+                    return TypeExpr::Unknown;
+                };
+                let global = function.child_by_field_name("scope").is_none();
+                let mut last = function;
+                while let Some(inner) = last
+                    .child_by_field_name("name")
+                    .filter(|_| last.kind() == "qualified_identifier")
+                {
+                    last = inner;
+                }
+                let first = self.template_arguments(last).into_iter().next();
+                let slot = self.out.calls.len();
+                let count = self.arguments(arguments);
+                let written = if global {
+                    format!("::{}", qualifier.join("::"))
+                } else {
+                    qualifier.join("::")
+                };
+                self.emit(
+                    slot,
+                    at,
+                    name.clone(),
+                    CallForm::Path,
+                    Some(written),
+                    None,
+                    None,
+                    count,
+                );
+                let made = (qualifier.len() == 1 && qualifier[0] == "std")
+                    .then(|| made_by(&name, first))
+                    .flatten();
+                made.unwrap_or(TypeExpr::Call {
+                    form: CallForm::Path,
+                    name,
+                    qualifier,
+                    receiver: None,
+                })
+            }
+            "field_expression" => {
+                let (Some(argument), Some(field)) = (
+                    function.child_by_field_name("argument"),
+                    function.child_by_field_name("field"),
+                ) else {
+                    self.visit_children(function);
+                    self.arguments(arguments);
+                    return TypeExpr::Unknown;
+                };
+                let receiver = self.expr(argument);
+                let receiver = if self.is_arrow(function) {
+                    TypeExpr::Deref(Box::new(receiver))
+                } else {
+                    receiver
+                };
+                let Some((name, qualifier, at)) = self.declared_name(field) else {
+                    self.arguments(arguments);
+                    return TypeExpr::Unknown;
+                };
+                let slot = self.out.calls.len();
+                let count = self.arguments(arguments);
+                // `p->Base::f()` names the class whose `f` is meant.
+                let qualifier = (!qualifier.is_empty()).then(|| qualifier.join("::"));
+                self.emit(
+                    slot,
+                    at,
+                    name.clone(),
+                    CallForm::Method,
+                    qualifier,
+                    Some(self.text(argument)),
+                    Some(receiver.clone()),
+                    count,
+                );
+                TypeExpr::Call {
+                    form: CallForm::Method,
+                    name,
+                    qualifier: Vec::new(),
+                    receiver: Some(Box::new(receiver)),
+                }
+            }
+            // `int(x)`: a conversion.
+            "primitive_type" | "sized_type_specifier" => {
+                self.arguments(arguments);
+                self.type_expr(function)
+            }
+            // `(*fp)(x)`, `table[i](x)`, `f()(x)`: no name is called.
+            _ => {
+                self.expr(function);
+                self.arguments(arguments);
+                TypeExpr::Unknown
+            }
+        }
+    }
+}
+
+/// `make_unique<T>(…)` and `make_shared<T>(…)` say what they make.
+fn made_by(name: &str, of: Option<TypeExpr>) -> Option<TypeExpr> {
+    let smart = match name {
+        "make_unique" => "unique_ptr",
+        "make_shared" => "shared_ptr",
+        _ => return None,
+    };
+    Some(TypeExpr::Named {
+        path: vec!["std".to_string(), smart.to_string()],
+        args: vec![of?],
+    })
 }
