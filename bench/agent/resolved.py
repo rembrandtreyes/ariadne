@@ -72,6 +72,22 @@ class Compiler:
                 if caller in self.where and caller != key:
                     self.callers.setdefault(key, set()).add(caller)
 
+    def ambiguous(self):
+        """Function symbols the compiler index defines in more than one place.
+
+        A package's library and its binaries, or two examples, can each
+        define `run` or `main` under one symbol. A call to such a symbol, or
+        from it, cannot be pinned to one of the definitions.
+        """
+        if not hasattr(self, "_ambiguous"):
+            sites = {}
+            for path, defs in self.oracle.defs_by_path.items():
+                for line, _col, _end, key, _enclosing in defs:
+                    if self.oracle.function_like(key):
+                        sites.setdefault(key, set()).add((path, line))
+            self._ambiguous = {key for key, places in sites.items() if len(places) > 1}
+        return self._ambiguous
+
     def key_at(self, path, name, line=None):
         found = [
             k for k, (p, n, at) in self.where.items() if p == path and n == name and line in (None, at)
@@ -231,16 +247,141 @@ def propose(repo, per_type=5):
     return out
 
 
+# What each repository of the hard track gives, and in which order the
+# kinds take their targets. See README.md, "Amendment after run 4".
+HARD_PER_KIND = (("callers", 3), ("impact", 2), ("tests", 1))
+HARD_MIN_DEFINITIONS = 3
+
+
+def text_callers(index, name):
+    """Functions that call something named `name`, in any written form."""
+    found = set()
+    for kind in (keys.BARE, keys.PATHED, keys.DOTTED):
+        found |= index.callers.get(kind + name, set())
+    return found
+
+
+def propose_hard(repo):
+    """Targets that text search finds hard, by the criteria fixed in advance.
+
+    Returns `{kind: [(symbol, facts), ...]}` with every candidate of a kind
+    in its hash order; `chosen` takes the first few of each.
+    """
+    compiler = Compiler(repo)
+    index = keys.load_index(repo)
+    tests = test_functions(repo)
+    in_macros = names_called_in_macros(repo)
+
+    def clear_of_macros(symbols):
+        return not any(compiler.where[s][1] in in_macros for s in symbols)
+
+    ambiguous = compiler.ambiguous()
+
+    def placed(symbols):
+        """Every one of these functions has a single definition site."""
+        return not (set(symbols) & ambiguous)
+
+    colliding = []
+    for symbol, (path, name, _line) in compiler.where.items():
+        if scip.is_local(symbol[1]) or not plain_symbol(symbol[1]):
+            continue
+        if is_test(compiler, tests, symbol) or "/tests/" in "/" + path or "test" in os.path.basename(path):
+            continue
+        if len(index.by_name.get(name, ())) >= HARD_MIN_DEFINITIONS:
+            colliding.append(symbol)
+
+    def ordered(kind):
+        return sorted(colliding, key=lambda s: keys.rank(repo["name"], f"hard-{kind}", s[1]))
+
+    out = {"callers": [], "impact": [], "tests": []}
+    for symbol in ordered("callers"):
+        name = compiler.where[symbol][1]
+        callers = compiler.callers_of(symbol)
+        by_text = len(text_callers(index, name))
+        files = len({compiler.where[s][0] for s in callers})
+        sized = 10 <= len(callers) <= 40 and files >= 4 and by_text >= 2 * len(callers)
+        if sized and clear_of_macros({symbol}) and placed({symbol} | callers):
+            out["callers"].append((symbol, {"callers": len(callers), "files": files, "by_text": by_text}))
+    for symbol in ordered("impact"):
+        direct = compiler.callers_of(symbol)
+        if not 3 <= len(direct) <= 15:
+            continue
+        everything = compiler.within(symbol, None)
+        two = compiler.within(symbol, 2)
+        sized = 20 <= len(everything) <= 80 and len(everything) > len(two)
+        if sized and clear_of_macros({symbol} | everything) and placed({symbol} | everything):
+            out["impact"].append((symbol, {"direct": len(direct), "two": len(two), "all": len(everything)}))
+    for symbol in ordered("tests"):
+        callers = compiler.callers_of(symbol)
+        direct = {s for s in callers if is_test(compiler, tests, s)}
+        reached = {s for s in compiler.within(symbol, 2) if is_test(compiler, tests, s)}
+        sized = 8 <= len(reached) <= 40 and len(reached) > len(direct)
+        if sized and clear_of_macros({symbol} | callers) and placed({symbol} | compiler.within(symbol, 2)):
+            out["tests"].append((symbol, {"direct_tests": len(direct), "tests": len(reached)}))
+    return compiler, index, out
+
+
+def chosen(proposed, skip=()):
+    """The first targets of each kind, one target serving one task."""
+    used, picked = set(skip), []
+    for kind, wanted in HARD_PER_KIND:
+        taken = 0
+        for symbol, facts in proposed[kind]:
+            if taken >= wanted:
+                break
+            if symbol in used:
+                continue
+            used.add(symbol)
+            picked.append((kind, symbol, facts))
+            taken += 1
+    return picked
+
+
+def hard_tasks(repo, skip=()):
+    """The hard-track tasks of one repository, with their compiler keys."""
+    compiler, index, proposed = propose_hard(repo)
+    tests = test_functions(repo)
+    tasks = []
+    counters = {}
+    for kind, symbol, facts in chosen(proposed, skip):
+        path, name, line = compiler.where[symbol]
+        counters[kind] = counters.get(kind, 0) + 1
+        task = {
+            "id": f"{repo['name']}-{kind}-hard-{counters[kind]}",
+            "repo": repo["name"],
+            "type": kind,
+            "track": "hard",
+            "keyed_by": "compiler",
+            "target": name,
+            "file": path,
+            "line": line,
+            "review": {"definitions_of_the_name": len(index.by_name[name]), **facts},
+        }
+        if kind == "impact":
+            task["hops"] = None
+        task["key"] = compute_key(compiler, task, tests)
+        tasks.append(task)
+    return tasks, {kind: len(rows) for kind, rows in proposed.items()}
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     sub = parser.add_subparsers(dest="command", required=True)
     p = sub.add_parser("propose", help="list candidate targets in their fixed order")
     p.add_argument("--repo", required=True)
+    p.add_argument("--hard", action="store_true", help="the hard track's criteria")
     p = sub.add_parser("key", help="print the key of one task")
     p.add_argument("--task", required=True)
     sub.add_parser("check", help="recompute every compiler-keyed key and compare")
     args = parser.parse_args()
 
+    if args.command == "propose" and args.hard:
+        (repo,) = common.load_repos([args.repo])
+        tasks, counts = hard_tasks(repo)
+        print(f"candidates: {counts}")
+        for task in tasks:
+            print(f"  {task['id']:<28} {task['target']} @ {task['file']}:{task['line']}  {task['review']}  key: {len(task['key'])}")
+        return
     if args.command == "propose":
         (repo,) = common.load_repos([args.repo])
         for kind, rows in propose(repo).items():

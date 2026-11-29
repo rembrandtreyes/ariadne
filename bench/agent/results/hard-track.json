@@ -1,0 +1,604 @@
+{
+ "by_size": [
+  {
+   "rank": 1,
+   "repo": "ultraworkers/claw-code",
+   "stars": 194700,
+   "commit": "0492eb3aa54312eab5ca338b5e7a5d554f86a648",
+   "rust_files": 121,
+   "source_files": 206,
+   "skip": "121 .rs files, fewer than 300"
+  },
+  {
+   "rank": 2,
+   "repo": "farion1231/cc-switch",
+   "stars": 157844,
+   "commit": "e716d8d831e4abe776574b09ad1fe927aa62c2d3",
+   "rust_files": 498,
+   "source_files": 1400,
+   "skip": "498 of 1400 source files are .rs, less than half"
+  },
+  {
+   "rank": 3,
+   "repo": "openai/codex",
+   "stars": 136715,
+   "commit": "8b2a4a40a9fd10b7371ceaaf4d9b3d2cdcdef4df",
+   "rust_files": 6218,
+   "source_files": 7269,
+   "skip": "6218 .rs files, more than 1500"
+  },
+  {
+   "rank": 4,
+   "repo": "rustdesk/rustdesk",
+   "stars": 131969,
+   "commit": "459b4141ee9173583f91029ef039783416db411c",
+   "rust_files": 343,
+   "source_files": 583
+  },
+  {
+   "rank": 5,
+   "repo": "rust-lang/rust",
+   "stars": 122505,
+   "skip": "already pinned in this repository"
+  },
+  {
+   "rank": 6,
+   "repo": "pbakaus/impeccable",
+   "stars": 118589,
+   "commit": "89dd7ea1627fa5a68fc528212293fa9e46ee8972",
+   "rust_files": 552,
+   "source_files": 906
+  },
+  {
+   "rank": 7,
+   "repo": "tauri-apps/tauri",
+   "stars": 113235,
+   "commit": "9379ff12ec0d87b969bb3e845acc5e34f19f5b31",
+   "rust_files": 337,
+   "source_files": 477
+  },
+  {
+   "rank": 8,
+   "repo": "denoland/deno",
+   "stars": 108986,
+   "commit": "7d6595b7160af4a673723b3f960cfc3ac1600b51",
+   "rust_files": 1049,
+   "source_files": 6002,
+   "skip": "1049 of 6002 source files are .rs, less than half"
+  },
+  {
+   "rank": 9,
+   "repo": "ruvnet/RuView",
+   "stars": 105444,
+   "commit": "20fba4d97bb718f3f5a8e165ad810442d481443e",
+   "rust_files": 1080,
+   "source_files": 1953
+  },
+  {
+   "rank": 10,
+   "repo": "oven-sh/bun",
+   "stars": 97029,
+   "commit": "618c2546e60bb59832ece3a522da4a3eda7c06bf",
+   "rust_files": 4942,
+   "source_files": 44741,
+   "skip": "4942 .rs files, more than 1500"
+  },
+  {
+   "rank": 11,
+   "repo": "zed-industries/zed",
+   "stars": 95929,
+   "commit": "9fa23a0cf0d173f29afc19998b029855ba298326",
+   "rust_files": 2073,
+   "source_files": 2132,
+   "skip": "2073 .rs files, more than 1500"
+  },
+  {
+   "rank": 12,
+   "repo": "astral-sh/uv",
+   "stars": 92686,
+   "commit": "9bf01bef71c76643290ca17635970076fab1bd0d",
+   "rust_files": 772,
+   "source_files": 875
+  },
+  {
+   "rank": 13,
+   "repo": "rtk-ai/rtk",
+   "stars": 88140,
+   "commit": "1c6fe07c82acff1ef703fc9b750a91776583c5e3",
+   "rust_files": 340,
+   "source_files": 369
+  },
+  {
+   "rank": 14,
+   "repo": "storytold/photocraft",
+   "stars": 82022,
+   "commit": "db731507eb3331d378b76e727b66fe5caabf44b4",
+   "rust_files": 3025,
+   "source_files": 3053,
+   "skip": "3025 .rs files, more than 1500"
+  },
+  {
+   "rank": 15,
+   "repo": "unionlabs/union",
+   "stars": 73703,
+   "commit": "031785bb6dc6b957c624e62bc64c184409c97d7b",
+   "rust_files": 1324,
+   "source_files": 2017
+  },
+  {
+   "rank": 16,
+   "repo": "dani-garcia/vaultwarden",
+   "stars": 71784,
+   "commit": "dbd7829ed140ae3458abc97dedec9a4421ddff42",
+   "rust_files": 66,
+   "source_files": 102,
+   "skip": "66 .rs files, fewer than 300"
+  },
+  {
+   "rank": 17,
+   "repo": "BurntSushi/ripgrep",
+   "stars": 70473,
+   "skip": "already pinned in this repository"
+  },
+  {
+   "rank": 18,
+   "repo": "LadybirdBrowser/ladybird",
+   "stars": 69858,
+   "commit": "b56408d2114f9942326bb4daf74d442ee9ce9f9b",
+   "rust_files": 2394,
+   "source_files": 8622,
+   "skip": "2394 .rs files, more than 1500"
+  },
+  {
+   "rank": 19,
+   "repo": "openinterpreter/openinterpreter",
+   "stars": 68998,
+   "commit": "c1723324cfd000481e3746b72d2d0143fab7ed25",
+   "rust_files": 4820,
+   "source_files": 5829,
+   "skip": "4820 .rs files, more than 1500"
+  },
+  {
+   "rank": 20,
+   "repo": "alacritty/alacritty",
+   "stars": 66360,
+   "commit": "791efff6d74c66bee390c259e322626ca93aadb6",
+   "rust_files": 88,
+   "source_files": 88,
+   "skip": "88 .rs files, fewer than 300"
+  },
+  {
+   "rank": 21,
+   "repo": "warpdotdev/warp",
+   "stars": 66167,
+   "commit": "f3ab08cf8d9c224dfef42b93ab022a8389694894",
+   "rust_files": 4299,
+   "source_files": 4351,
+   "skip": "4299 .rs files, more than 1500"
+  },
+  {
+   "rank": 22,
+   "repo": "rust-lang/rustlings",
+   "stars": 64849,
+   "commit": "5d9373619f84922d1375253137db2f8521301f61",
+   "rust_files": 221,
+   "source_files": 221,
+   "skip": "221 .rs files, fewer than 300"
+  },
+  {
+   "rank": 23,
+   "repo": "tw93/Pake",
+   "stars": 64106,
+   "commit": "85565e9b5965689b6fac11a8d125f285545480a9",
+   "rust_files": 32,
+   "source_files": 165,
+   "skip": "32 .rs files, fewer than 300"
+  },
+  {
+   "rank": 24,
+   "repo": "sharkdp/bat",
+   "stars": 61563,
+   "commit": "c758b4dd06e5618fa40248e1d9d1900217982d1a",
+   "rust_files": 67,
+   "source_files": 102,
+   "skip": "67 .rs files, fewer than 300"
+  },
+  {
+   "rank": 25,
+   "repo": "FuelLabs/sway",
+   "stars": 61319,
+   "commit": "2ce2b31118efa701fb21c1c2e2a4ad9f32ba5e9c",
+   "rust_files": 755,
+   "source_files": 761
+  },
+  {
+   "rank": 26,
+   "repo": "starship/starship",
+   "stars": 60991,
+   "commit": "95edb5ee79533a52366c7973f5529dce64edec18",
+   "rust_files": 258,
+   "source_files": 259,
+   "skip": "258 .rs files, fewer than 300"
+  },
+  {
+   "rank": 27,
+   "repo": "rust-unofficial/awesome-rust",
+   "stars": 60897,
+   "commit": "050714f01f9196eca00946a335bbfee2a38c12fb",
+   "rust_files": 4,
+   "source_files": 4,
+   "skip": "4 .rs files, fewer than 300"
+  },
+  {
+   "rank": 28,
+   "repo": "meilisearch/meilisearch",
+   "stars": 60036,
+   "commit": "9fb6a904009c42a950c911592d96b0689e6f0c0e",
+   "rust_files": 725,
+   "source_files": 725
+  },
+  {
+   "rank": 29,
+   "repo": "typst/typst",
+   "stars": 57513,
+   "commit": "2a5eb389b0365ab8b08dd7bf9cb9f621cf835fa5",
+   "rust_files": 417,
+   "source_files": 420
+  },
+  {
+   "rank": 30,
+   "repo": "aaif-goose/goose",
+   "stars": 57113,
+   "commit": "c546eaa1cd02696e4cd628e203df51429e158175",
+   "rust_files": 642,
+   "source_files": 1344,
+   "skip": "642 of 1344 source files are .rs, less than half"
+  },
+  {
+   "rank": 31,
+   "repo": "FuelLabs/fuel-core",
+   "stars": 56731,
+   "commit": "8bd82d4d1ff4e6da7a0e9febbe96e6a864d79f1f",
+   "rust_files": 773,
+   "source_files": 774
+  },
+  {
+   "rank": 32,
+   "repo": "lencx/ChatGPT",
+   "stars": 54687,
+   "commit": "a6de9a8b61077fa63ad5c3ecbe2bc12e0cb4b4b9",
+   "rust_files": 9,
+   "source_files": 39,
+   "skip": "9 .rs files, fewer than 300"
+  },
+  {
+   "rank": 33,
+   "repo": "vercel-labs/agent-browser",
+   "stars": 54513,
+   "commit": "3f43a2affd9944298104b7bb39d5f241aef85e91",
+   "rust_files": 155,
+   "source_files": 444,
+   "skip": "155 .rs files, fewer than 300"
+  },
+  {
+   "rank": 34,
+   "repo": "herdrdev/herdr",
+   "stars": 53439,
+   "commit": "e8d7d9705a7a2c89cef4dd42079379f05685af87",
+   "rust_files": 459,
+   "source_files": 1282,
+   "skip": "459 of 1282 source files are .rs, less than half"
+  },
+  {
+   "rank": 35,
+   "repo": "astral-sh/ruff",
+   "stars": 51514,
+   "commit": "d67aa96e6aa18733304d95ce085add18339d4aef",
+   "rust_files": 2049,
+   "source_files": 5112,
+   "skip": "2049 .rs files, more than 1500"
+  },
+  {
+   "rank": 36,
+   "repo": "bevyengine/bevy",
+   "stars": 50076,
+   "commit": "5c485c424a0834de2a701c85af364ec72367bb22",
+   "rust_files": 2039,
+   "source_files": 2044,
+   "skip": "2039 .rs files, more than 1500"
+  },
+  {
+   "rank": 37,
+   "repo": "helix-editor/helix",
+   "stars": 47092,
+   "commit": "1a3fdfda6dfdda4567af6093a6249bb2bb422fc6",
+   "rust_files": 252,
+   "source_files": 293,
+   "skip": "252 .rs files, fewer than 300"
+  },
+  {
+   "rank": 38,
+   "repo": "janhq/jan",
+   "stars": 46271,
+   "commit": "49a84bdeaebdfc0f36c00f252eb638f516a48432",
+   "rust_files": 303,
+   "source_files": 1703,
+   "skip": "303 of 1703 source files are .rs, less than half"
+  },
+  {
+   "rank": 39,
+   "repo": "juspay/hyperswitch",
+   "stars": 45939,
+   "commit": "049b187688b88df982f36e3402bd1e24fe600c49",
+   "rust_files": 2279,
+   "source_files": 2669,
+   "skip": "2279 .rs files, more than 1500"
+  },
+  {
+   "rank": 40,
+   "repo": "storytold/craft-anything",
+   "stars": 45279,
+   "commit": "3a06ecbda0dde7fa72ccc0ce6d5dd89175d36ac8",
+   "rust_files": 1144,
+   "source_files": 1159
+  },
+  {
+   "rank": 41,
+   "repo": "sharkdp/fd",
+   "stars": 45270,
+   "skip": "already pinned in this repository"
+  },
+  {
+   "rank": 42,
+   "repo": "parcel-bundler/parcel",
+   "stars": 44031,
+   "commit": "6323bc8b4e0adbc0ddd2af01d38758f581ed56b0",
+   "rust_files": 244,
+   "source_files": 1877,
+   "skip": "244 .rs files, fewer than 300"
+  },
+  {
+   "rank": 43,
+   "repo": "sxyazi/yazi",
+   "stars": 43714,
+   "commit": "af6850648e34bb9276d08965e1886fe8497c0734",
+   "rust_files": 1419,
+   "source_files": 1419
+  },
+  {
+   "rank": 44,
+   "repo": "GyulyVGC/sniffnet",
+   "stars": 43376,
+   "commit": "515fca3497a041bbc63e536858eb98e105f0abd2",
+   "rust_files": 168,
+   "source_files": 169,
+   "skip": "168 .rs files, fewer than 300"
+  },
+  {
+   "rank": 45,
+   "repo": "tinyhumansai/openhuman",
+   "stars": 42947,
+   "commit": "68b725f3a5382a103a3f48002b23eb6325d61637",
+   "rust_files": 4358,
+   "source_files": 6381,
+   "skip": "4358 .rs files, more than 1500"
+  },
+  {
+   "rank": 46,
+   "repo": "FuelLabs/fuels-rs",
+   "stars": 42909,
+   "commit": "f5191b6aab3d553ce2348234015e3523b46beb1e",
+   "rust_files": 226,
+   "source_files": 227,
+   "skip": "226 .rs files, fewer than 300"
+  },
+  {
+   "rank": 47,
+   "repo": "storytold/artcraft",
+   "stars": 42627,
+   "commit": "17ae36bca601a3617dfabb6f54bd7d7806955a15",
+   "rust_files": 3264,
+   "source_files": 4947,
+   "skip": "3264 .rs files, more than 1500"
+  },
+  {
+   "rank": 48,
+   "repo": "codewhale-hq/Codewhale",
+   "stars": 41223,
+   "commit": "54f552af98be1e4f3dd4eaafa7a027b4b686878b",
+   "rust_files": 1843,
+   "source_files": 2682,
+   "skip": "1843 .rs files, more than 1500"
+  },
+  {
+   "rank": 49,
+   "repo": "nushell/nushell",
+   "stars": 41165,
+   "commit": "85a3d9a9ed5c0abd81238cbe08a63d8794d5cb14",
+   "rust_files": 2015,
+   "source_files": 2017,
+   "skip": "2015 .rs files, more than 1500"
+  },
+  {
+   "rank": 50,
+   "repo": "ajeetdsouza/zoxide",
+   "stars": 40841,
+   "commit": "f88222424f4b031ce212b7f30e174e5688700e73",
+   "rust_files": 25,
+   "source_files": 26,
+   "skip": "25 .rs files, fewer than 300"
+  },
+  {
+   "rank": 51,
+   "repo": "cjpais/Handy",
+   "stars": 40662,
+   "commit": "e95d488805ed95268f5f0e7482b806c4d9851d51",
+   "rust_files": 83,
+   "source_files": 315,
+   "skip": "83 .rs files, fewer than 300"
+  },
+  {
+   "rank": 52,
+   "repo": "pola-rs/polars",
+   "stars": 40568,
+   "commit": "556a6415fe58ffd73f1721864ee40990f988a204",
+   "rust_files": 2386,
+   "source_files": 3236,
+   "skip": "2386 .rs files, more than 1500"
+  },
+  {
+   "rank": 53,
+   "repo": "DioxusLabs/dioxus",
+   "stars": 39950,
+   "commit": "d1d883956cb9d762e1f14d1429b03e3ccb4234ac",
+   "rust_files": 895,
+   "source_files": 972
+  },
+  {
+   "rank": 54,
+   "repo": "spacedriveapp/spacedrive",
+   "stars": 39634,
+   "commit": "c849bab895dadefa791e68ccabe7d84ddbddb938",
+   "rust_files": 1488,
+   "source_files": 1986
+  },
+  {
+   "rank": 55,
+   "repo": "AlexsJones/llmfit",
+   "stars": 39470,
+   "commit": "b498c9d471c80affd88acfd92aae9cf7220915dc",
+   "rust_files": 48,
+   "source_files": 74,
+   "skip": "48 .rs files, fewer than 300"
+  },
+  {
+   "rank": 56,
+   "repo": "lapce/lapce",
+   "stars": 39138,
+   "commit": "fbd06b35ba353d19e09a211509d902a2eb3ca294",
+   "rust_files": 142,
+   "source_files": 142,
+   "skip": "142 .rs files, fewer than 300"
+  },
+  {
+   "rank": 57,
+   "repo": "servo/servo",
+   "stars": 38695,
+   "commit": "9d393448d8ff833e240454fedf018de043f693b0",
+   "rust_files": 1752,
+   "source_files": 69020,
+   "skip": "1752 .rs files, more than 1500"
+  },
+  {
+   "rank": 58,
+   "repo": "firecracker-microvm/firecracker",
+   "stars": 38266,
+   "commit": "e9783a0434caff3137159bc7206c76c8b06057d9",
+   "rust_files": 383,
+   "source_files": 567
+  },
+  {
+   "rank": 59,
+   "repo": "h4ckf0r0day/obscura",
+   "stars": 37994,
+   "commit": "efe1c95962b33935fe9c53851566211074efe147",
+   "rust_files": 310,
+   "source_files": 329
+  },
+  {
+   "rank": 60,
+   "repo": "block/buzz",
+   "stars": 37830,
+   "commit": "832ff39a3cd0ee568ef76ca80148d37e056e9acd",
+   "rust_files": 1350,
+   "source_files": 4993,
+   "skip": "1350 of 4993 source files are .rs, less than half"
+  }
+ ],
+ "by_index": {
+  "rustdesk/rustdesk": {
+   "status": "failed",
+   "seconds": 0,
+   "error": "error: failed to load manifest for workspace member `/home/user/ariadne/bench/agent/.cache/repos/rustdesk/libs/scrap` | referenced by workspace at `/home/user/ariadne/bench/agent/.cache/repos/rustdesk/Cargo.toml` | Caused by: | failed to load manifest for dependency `base`",
+   "note": "a workspace member depends on a git submodule the pinned checkout does not hold"
+  },
+  "tauri-apps/tauri": {
+   "status": "built",
+   "seconds": 35,
+   "bytes": 8372850
+  },
+  "astral-sh/uv": {
+   "status": "built",
+   "seconds": 371,
+   "bytes": 68976499
+  },
+  "pbakaus/impeccable": {
+   "status": "built",
+   "seconds": 164,
+   "bytes": 73805590
+  },
+  "ruvnet/RuView": {
+   "status": "built",
+   "seconds": 87,
+   "bytes": 110,
+   "note": "the index is empty: the repository has no Cargo workspace at its root"
+  },
+  "rtk-ai/rtk": {
+   "status": "built",
+   "seconds": 85,
+   "bytes": 33144156
+  }
+ },
+ "indexer": "rust-analyzer 1.97.0 of the stable toolchain, invoked by its path for every repository",
+ "chosen": {
+  "impeccable": {
+   "candidates": {
+    "callers": 27,
+    "impact": 1,
+    "tests": 78
+   },
+   "tasks": [
+    "impeccable-callers-hard-1",
+    "impeccable-callers-hard-2",
+    "impeccable-callers-hard-3",
+    "impeccable-impact-hard-1",
+    "impeccable-tests-hard-1"
+   ],
+   "key_entries_checked": 85,
+   "entries_failing_the_text_check": 0
+  },
+  "tauri": {
+   "candidates": {
+    "callers": 2,
+    "impact": 0,
+    "tests": 1
+   },
+   "tasks": [
+    "tauri-callers-hard-1",
+    "tauri-callers-hard-2",
+    "tauri-tests-hard-1"
+   ],
+   "key_entries_checked": 35,
+   "entries_failing_the_text_check": 0
+  },
+  "uv": {
+   "candidates": {
+    "callers": 88,
+    "impact": 5,
+    "tests": 55
+   },
+   "tasks": [
+    "uv-callers-hard-1",
+    "uv-callers-hard-2",
+    "uv-callers-hard-3",
+    "uv-impact-hard-1",
+    "uv-impact-hard-2",
+    "uv-tests-hard-1"
+   ],
+   "key_entries_checked": 130,
+   "entries_failing_the_text_check": 0
+  }
+ },
+ "not_needed": "rtk-ai/rtk was indexed while the three above were still being decided and is not used; unionlabs/union was stopped",
+ "dropped_targets": "Targets whose key rests on a compiler symbol defined in more than one place are left out by `propose --hard`: reading `uv`'s keys against the source showed `Cache::root` attributed to `uvx.rs::run` where `lib.rs::run` calls it, because the package's library and binaries share the symbol `run()`. The next candidates in order took the place of five targets."
+}

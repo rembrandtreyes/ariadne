@@ -1,860 +1,2112 @@
 {
- "tasks": [
-  {
-   "id": "axum-callers",
-   "repo": "axum",
-   "type": "callers",
-   "target": "on_upgrade",
-   "file": "axum/src/extract/ws.rs",
-   "key": [
+  "tasks": [
     {
-     "file": "axum/src/extract/ws.rs",
-     "name": "handler"
+      "id": "axum-callers",
+      "repo": "axum",
+      "type": "callers",
+      "target": "on_upgrade",
+      "file": "axum/src/extract/ws.rs",
+      "key": [
+        {
+          "file": "axum/src/extract/ws.rs",
+          "name": "handler"
+        },
+        {
+          "file": "axum/src/extract/ws.rs",
+          "name": "echo_app"
+        },
+        {
+          "file": "examples/chat/src/main.rs",
+          "name": "websocket_handler"
+        },
+        {
+          "file": "examples/testing-websockets/src/main.rs",
+          "name": "integration_testable_handler"
+        },
+        {
+          "file": "examples/testing-websockets/src/main.rs",
+          "name": "unit_testable_handler"
+        },
+        {
+          "file": "examples/websockets-http2/src/main.rs",
+          "name": "ws_handler"
+        },
+        {
+          "file": "examples/websockets/src/main.rs",
+          "name": "ws_handler"
+        }
+      ],
+      "review": "First in the fixed order. Eight sites read: every receiver is axum's own WebSocketUpgrade. A rust-analyzer index of the checkout reports the same set (crosscheck.py).",
+      "track": "unique",
+      "keyed_by": "text"
     },
     {
-     "file": "axum/src/extract/ws.rs",
-     "name": "echo_app"
+      "id": "axum-impact",
+      "repo": "axum",
+      "type": "impact",
+      "target": "is_self_pat_type",
+      "file": "axum-macros/src/debug_handler.rs",
+      "key": [
+        {
+          "file": "axum-macros/src/debug_handler.rs",
+          "name": "expand"
+        },
+        {
+          "file": "axum-macros/src/debug_handler.rs",
+          "name": "check_inputs_impls_from_request"
+        },
+        {
+          "file": "axum-macros/src/debug_handler.rs",
+          "name": "check_output_impls_into_response"
+        },
+        {
+          "file": "axum-macros/src/debug_handler.rs",
+          "name": "check_future_send"
+        },
+        {
+          "file": "axum-macros/src/debug_handler.rs",
+          "name": "self_receiver"
+        }
+      ],
+      "review": "First in the fixed order. Both hops read: two direct callers and three callers of those, all in one file. A rust-analyzer index of the checkout reports the same set (crosscheck.py).",
+      "track": "unique",
+      "keyed_by": "text"
     },
     {
-     "file": "examples/chat/src/main.rs",
-     "name": "websocket_handler"
+      "id": "axum-tests",
+      "repo": "axum",
+      "type": "tests",
+      "target": "add_tsr_redirect_route",
+      "file": "axum-extra/src/routing/mod.rs",
+      "key": [
+        {
+          "file": "axum-extra/src/routing/mod.rs",
+          "name": "test_tsr"
+        },
+        {
+          "file": "axum-extra/src/routing/mod.rs",
+          "name": "tsr_with_params"
+        },
+        {
+          "file": "axum-extra/src/routing/mod.rs",
+          "name": "tsr_maintains_query_params"
+        },
+        {
+          "file": "axum-extra/src/routing/mod.rs",
+          "name": "tsr_works_in_nested_router"
+        },
+        {
+          "file": "axum-extra/src/routing/mod.rs",
+          "name": "tsr_at_root"
+        }
+      ],
+      "review": "First in the fixed order. No test calls the target directly; five reach it through route_with_tsr. A rust-analyzer index of the checkout reports the same set (crosscheck.py).",
+      "track": "unique",
+      "keyed_by": "text"
     },
     {
-     "file": "examples/testing-websockets/src/main.rs",
-     "name": "integration_testable_handler"
+      "id": "axum-path",
+      "repo": "axum",
+      "type": "path",
+      "source": "reset_fallback",
+      "target": "replace_endpoint",
+      "file": "axum/src/routing/path_router.rs",
+      "source_file": "axum/src/routing/mod.rs",
+      "key": [
+        {
+          "file": "axum/src/routing/mod.rs",
+          "name": "reset_fallback"
+        },
+        {
+          "file": "axum/src/routing/path_router.rs",
+          "name": "new_fallback"
+        },
+        {
+          "file": "axum/src/routing/path_router.rs",
+          "name": "set_fallback"
+        },
+        {
+          "file": "axum/src/routing/path_router.rs",
+          "name": "replace_endpoint"
+        }
+      ],
+      "review": "First in the fixed order. Shortest chain has three calls; each hop read. A rust-analyzer index of the checkout reports the same set (crosscheck.py).",
+      "track": "unique",
+      "keyed_by": "text"
     },
     {
-     "file": "examples/testing-websockets/src/main.rs",
-     "name": "unit_testable_handler"
+      "id": "axum-string",
+      "repo": "axum",
+      "type": "string",
+      "needle": "to set up the WebSocket connection, this response must be returned",
+      "key": [
+        {
+          "file": "axum/src/extract/ws.rs"
+        }
+      ],
+      "review": "First literal in the fixed order that occurs exactly once.",
+      "track": "unique",
+      "keyed_by": "text"
     },
     {
-     "file": "examples/websockets-http2/src/main.rs",
-     "name": "ws_handler"
+      "id": "django-callers",
+      "repo": "django",
+      "type": "callers",
+      "target": "set_unusable_password",
+      "file": "django/contrib/auth/base_user.py",
+      "key": [
+        {
+          "file": "django/contrib/auth/forms.py",
+          "name": "set_password_and_save"
+        },
+        {
+          "file": "tests/admin_views/tests.py",
+          "name": "test_hide_change_password"
+        },
+        {
+          "file": "tests/auth_tests/test_basic.py",
+          "name": "test_user"
+        },
+        {
+          "file": "tests/auth_tests/test_forms.py",
+          "name": "test_unusable_password"
+        },
+        {
+          "file": "tests/auth_tests/test_views.py",
+          "name": "test_user_with_unusable_password_change_password"
+        },
+        {
+          "file": "tests/multiple_database/tests.py",
+          "name": "test_o2o_cross_database_protection"
+        }
+      ],
+      "review": "First in the fixed order. Six sites read: every receiver is a user model instance.",
+      "track": "unique",
+      "keyed_by": "text"
     },
     {
-     "file": "examples/websockets/src/main.rs",
-     "name": "ws_handler"
+      "id": "django-impact",
+      "repo": "django",
+      "type": "impact",
+      "target": "garbage_collect",
+      "file": "django/test/utils.py",
+      "key": [
+        {
+          "file": "tests/backends/postgresql/test_server_side_cursors.py",
+          "name": "test_closed_server_side_cursor"
+        },
+        {
+          "file": "tests/dispatch/tests.py",
+          "name": "test_garbage_collected_receiver"
+        },
+        {
+          "file": "tests/dispatch/tests.py",
+          "name": "test_garbage_collected_sender"
+        },
+        {
+          "file": "tests/dispatch/tests.py",
+          "name": "test_cached_garbaged_collected"
+        },
+        {
+          "file": "tests/dispatch/tests.py",
+          "name": "test_multiple_registration"
+        },
+        {
+          "file": "tests/dispatch/tests.py",
+          "name": "test_disconnection"
+        },
+        {
+          "file": "tests/model_regress/test_state.py",
+          "name": "test_one_to_one_field_cycle_collection"
+        },
+        {
+          "file": "tests/select_related/tests.py",
+          "name": "setup_gc_debug"
+        },
+        {
+          "file": "tests/select_related/tests.py",
+          "name": "assert_no_memory_leaks"
+        },
+        {
+          "file": "tests/select_related/tests.py",
+          "name": "test_select_related_memory_leak"
+        }
+      ],
+      "review": "First in the fixed order. Nine direct callers, one more through two helper methods.",
+      "track": "unique",
+      "keyed_by": "text"
+    },
+    {
+      "id": "django-tests",
+      "repo": "django",
+      "type": "tests",
+      "target": "get_references",
+      "file": "django/db/migrations/utils.py",
+      "key": [
+        {
+          "file": "tests/migrations/test_autodetector.py",
+          "name": "test_does_not_crash_after_rename_on_unique_together"
+        },
+        {
+          "file": "tests/migrations/test_state.py",
+          "name": "test_rename_model"
+        },
+        {
+          "file": "tests/migrations/test_state.py",
+          "name": "test_rename_model_no_relations"
+        },
+        {
+          "file": "tests/migrations/test_state.py",
+          "name": "test_rename_field"
+        },
+        {
+          "file": "tests/migrations/test_state.py",
+          "name": "test_rename_field_no_relations"
+        },
+        {
+          "file": "tests/migrations/test_state.py",
+          "name": "test_many_relations_to_same_model"
+        }
+      ],
+      "review": "First in the fixed order. No test calls the target directly; six reach it through rename_model or rename_field.",
+      "track": "unique",
+      "keyed_by": "text"
+    },
+    {
+      "id": "django-path",
+      "repo": "django",
+      "type": "path",
+      "source": "collect_replacements",
+      "target": "django_file_prefixes",
+      "file": "django/utils/deprecation.py",
+      "source_file": "django/db/models/sql/compiler.py",
+      "key": [
+        {
+          "file": "django/db/models/sql/compiler.py",
+          "name": "collect_replacements"
+        },
+        {
+          "file": "django/db/models/sql/query.py",
+          "name": "add_annotation"
+        },
+        {
+          "file": "django/db/models/sql/query.py",
+          "name": "check_alias"
+        },
+        {
+          "file": "django/utils/deprecation.py",
+          "name": "django_file_prefixes"
+        }
+      ],
+      "review": "First in the fixed order. Shortest chain has three calls; each hop read.",
+      "track": "unique",
+      "keyed_by": "text"
+    },
+    {
+      "id": "django-string",
+      "repo": "django",
+      "type": "string",
+      "needle": "The user tried to call a sync-only function from an async context.",
+      "key": [
+        {
+          "file": "django/core/exceptions.py"
+        }
+      ],
+      "review": "First literal in the fixed order that occurs exactly once.",
+      "track": "unique",
+      "keyed_by": "text"
+    },
+    {
+      "id": "rust-callers",
+      "repo": "rust",
+      "type": "callers",
+      "target": "print_generics",
+      "file": "src/librustdoc/html/format.rs",
+      "key": [
+        {
+          "file": "src/librustdoc/html/format.rs",
+          "name": "print_impl"
+        },
+        {
+          "file": "src/librustdoc/html/render/mod.rs",
+          "name": "assoc_const"
+        },
+        {
+          "file": "src/librustdoc/html/render/mod.rs",
+          "name": "assoc_type"
+        },
+        {
+          "file": "src/librustdoc/html/render/mod.rs",
+          "name": "assoc_method"
+        },
+        {
+          "file": "src/librustdoc/html/render/print_item.rs",
+          "name": "item_function"
+        },
+        {
+          "file": "src/librustdoc/html/render/print_item.rs",
+          "name": "item_trait"
+        },
+        {
+          "file": "src/librustdoc/html/render/print_item.rs",
+          "name": "item_trait_alias"
+        },
+        {
+          "file": "src/librustdoc/html/render/print_item.rs",
+          "name": "item_type_alias"
+        },
+        {
+          "file": "src/librustdoc/html/render/print_item.rs",
+          "name": "render_into"
+        },
+        {
+          "file": "src/librustdoc/html/render/print_item.rs",
+          "name": "item_constant"
+        },
+        {
+          "file": "src/librustdoc/html/render/print_item.rs",
+          "name": "render_union"
+        },
+        {
+          "file": "src/librustdoc/html/render/print_item.rs",
+          "name": "render_struct"
+        }
+      ],
+      "review": "First in the fixed order. Twelve callers in librustdoc, every site a bare call.",
+      "track": "unique",
+      "keyed_by": "text"
+    },
+    {
+      "id": "rust-impact",
+      "repo": "rust",
+      "type": "impact",
+      "target": "_mm256_fmsubadd_ps",
+      "file": "library/stdarch/crates/core_arch/src/x86/fma.rs",
+      "key": [
+        {
+          "file": "library/stdarch/crates/core_arch/src/x86/avx512f.rs",
+          "name": "_mm256_mask_fmsubadd_ps"
+        },
+        {
+          "file": "library/stdarch/crates/core_arch/src/x86/avx512f.rs",
+          "name": "_mm256_maskz_fmsubadd_ps"
+        },
+        {
+          "file": "library/stdarch/crates/core_arch/src/x86/avx512f.rs",
+          "name": "_mm256_mask3_fmsubadd_ps"
+        },
+        {
+          "file": "library/stdarch/crates/core_arch/src/x86/avx512f.rs",
+          "name": "test_mm256_mask_fmsubadd_ps"
+        },
+        {
+          "file": "library/stdarch/crates/core_arch/src/x86/avx512f.rs",
+          "name": "test_mm256_maskz_fmsubadd_ps"
+        },
+        {
+          "file": "library/stdarch/crates/core_arch/src/x86/avx512f.rs",
+          "name": "test_mm256_mask3_fmsubadd_ps"
+        },
+        {
+          "file": "library/stdarch/crates/core_arch/src/x86/fma.rs",
+          "name": "test_mm256_fmsubadd_ps"
+        }
+      ],
+      "review": "First in the fixed order. Four direct callers, three more through the masked variants.",
+      "track": "unique",
+      "keyed_by": "text"
+    },
+    {
+      "id": "rust-tests",
+      "repo": "rust",
+      "type": "tests",
+      "target": "moniker_to_symbol",
+      "file": "src/tools/rust-analyzer/crates/rust-analyzer/src/cli/scip.rs",
+      "key": [
+        {
+          "file": "src/tools/rust-analyzer/crates/rust-analyzer/src/cli/scip.rs",
+          "name": "basic"
+        },
+        {
+          "file": "src/tools/rust-analyzer/crates/rust-analyzer/src/cli/scip.rs",
+          "name": "operator_overload"
+        },
+        {
+          "file": "src/tools/rust-analyzer/crates/rust-analyzer/src/cli/scip.rs",
+          "name": "symbol_for_trait"
+        },
+        {
+          "file": "src/tools/rust-analyzer/crates/rust-analyzer/src/cli/scip.rs",
+          "name": "symbol_for_trait_alias"
+        },
+        {
+          "file": "src/tools/rust-analyzer/crates/rust-analyzer/src/cli/scip.rs",
+          "name": "symbol_for_trait_constant"
+        },
+        {
+          "file": "src/tools/rust-analyzer/crates/rust-analyzer/src/cli/scip.rs",
+          "name": "symbol_for_trait_type"
+        },
+        {
+          "file": "src/tools/rust-analyzer/crates/rust-analyzer/src/cli/scip.rs",
+          "name": "symbol_for_trait_impl_function"
+        },
+        {
+          "file": "src/tools/rust-analyzer/crates/rust-analyzer/src/cli/scip.rs",
+          "name": "symbol_for_field"
+        },
+        {
+          "file": "src/tools/rust-analyzer/crates/rust-analyzer/src/cli/scip.rs",
+          "name": "symbol_for_param"
+        },
+        {
+          "file": "src/tools/rust-analyzer/crates/rust-analyzer/src/cli/scip.rs",
+          "name": "symbol_for_closure_param"
+        },
+        {
+          "file": "src/tools/rust-analyzer/crates/rust-analyzer/src/cli/scip.rs",
+          "name": "local_symbol_for_local"
+        },
+        {
+          "file": "src/tools/rust-analyzer/crates/rust-analyzer/src/cli/scip.rs",
+          "name": "global_symbol_for_pub_struct"
+        },
+        {
+          "file": "src/tools/rust-analyzer/crates/rust-analyzer/src/cli/scip.rs",
+          "name": "global_symbol_for_pub_struct_reference"
+        },
+        {
+          "file": "src/tools/rust-analyzer/crates/rust-analyzer/src/cli/scip.rs",
+          "name": "symbol_for_type_alias"
+        },
+        {
+          "file": "src/tools/rust-analyzer/crates/rust-analyzer/src/cli/scip.rs",
+          "name": "symbol_for_nested_function"
+        },
+        {
+          "file": "src/tools/rust-analyzer/crates/rust-analyzer/src/cli/scip.rs",
+          "name": "symbol_for_struct_in_function"
+        },
+        {
+          "file": "src/tools/rust-analyzer/crates/rust-analyzer/src/cli/scip.rs",
+          "name": "symbol_for_const_in_function"
+        },
+        {
+          "file": "src/tools/rust-analyzer/crates/rust-analyzer/src/cli/scip.rs",
+          "name": "symbol_for_static_in_function"
+        }
+      ],
+      "review": "First in the fixed order. No test calls the target directly; eighteen reach it through check_symbol.",
+      "track": "unique",
+      "keyed_by": "text"
+    },
+    {
+      "id": "rust-path",
+      "repo": "rust",
+      "type": "path",
+      "source": "collect_nonexhaustive_missing_variants",
+      "target": "is_variant_list_non_exhaustive",
+      "file": "compiler/rustc_middle/src/ty/adt.rs",
+      "source_file": "compiler/rustc_pattern_analysis/src/lints.rs",
+      "key": [
+        {
+          "file": "compiler/rustc_pattern_analysis/src/lints.rs",
+          "name": "collect_nonexhaustive_missing_variants"
+        },
+        {
+          "file": "compiler/rustc_pattern_analysis/src/rustc.rs",
+          "name": "is_foreign_non_exhaustive_enum"
+        },
+        {
+          "file": "compiler/rustc_middle/src/ty/adt.rs",
+          "name": "variant_list_has_applicable_non_exhaustive"
+        },
+        {
+          "file": "compiler/rustc_middle/src/ty/adt.rs",
+          "name": "is_variant_list_non_exhaustive"
+        }
+      ],
+      "review": "First in the fixed order. Shortest chain has three calls across two crates; each hop read.",
+      "track": "unique",
+      "keyed_by": "text"
+    },
+    {
+      "id": "rust-string",
+      "repo": "rust",
+      "type": "string",
+      "needle": "proc-macro crate did not build proc-macro artifact",
+      "key": [
+        {
+          "file": "src/tools/rust-analyzer/crates/base-db/src/input.rs"
+        }
+      ],
+      "review": "First literal in the fixed order that occurs exactly once.",
+      "track": "unique",
+      "keyed_by": "text"
+    },
+    {
+      "id": "axum-callers-typed-1",
+      "repo": "axum",
+      "type": "callers",
+      "track": "typed",
+      "keyed_by": "compiler",
+      "target": "into_make_service_with_connect_info",
+      "file": "axum/src/routing/mod.rs",
+      "line": 537,
+      "key": [
+        {
+          "file": "axum/src/extract/connect_info.rs",
+          "name": "both_mock_and_real_connect_info"
+        },
+        {
+          "file": "axum/src/extract/connect_info.rs",
+          "name": "custom"
+        },
+        {
+          "file": "axum/src/extract/connect_info.rs",
+          "name": "socket_addr"
+        },
+        {
+          "file": "axum/src/serve/mod.rs",
+          "name": "if_it_compiles_it_works"
+        },
+        {
+          "file": "examples/serve-with-hyper/src/main.rs",
+          "name": "serve_with_connect_info"
+        },
+        {
+          "file": "examples/unix-domain-socket/src/main.rs",
+          "name": "server"
+        },
+        {
+          "file": "examples/websockets/src/main.rs",
+          "name": "main"
+        }
+      ],
+      "review": "First in the fixed order. `into_make_service_with_connect_info` is defined five times; the compiler names seven functions that call this one. Each site read."
+    },
+    {
+      "id": "axum-callers-typed-2",
+      "repo": "axum",
+      "type": "callers",
+      "track": "typed",
+      "keyed_by": "compiler",
+      "target": "nest_service",
+      "file": "axum/src/routing/mod.rs",
+      "line": 235,
+      "key": [
+        {
+          "file": "axum/src/extract/matched_path.rs",
+          "name": "cannot_extract_nested_matched_path_in_middleware"
+        },
+        {
+          "file": "axum/src/extract/matched_path.rs",
+          "name": "cannot_extract_nested_matched_path_in_middleware_via_extension"
+        },
+        {
+          "file": "axum/src/extract/matched_path.rs",
+          "name": "extracting_on_nested_handler"
+        },
+        {
+          "file": "axum/src/routing/tests/fallback.rs",
+          "name": "doesnt_panic_if_used_with_nested_router"
+        },
+        {
+          "file": "axum/src/routing/tests/nest.rs",
+          "name": "nest_service_at_empty_path"
+        },
+        {
+          "file": "axum/src/routing/tests/nest.rs",
+          "name": "nest_service_at_root"
+        },
+        {
+          "file": "axum/src/routing/tests/nest.rs",
+          "name": "nest_static_file_server"
+        },
+        {
+          "file": "axum/src/routing/tests/nest.rs",
+          "name": "nest_with_and_without_trailing"
+        },
+        {
+          "file": "axum/src/routing/tests/nest.rs",
+          "name": "nesting_with_root_inner_router"
+        },
+        {
+          "file": "examples/static-file-server/src/main.rs",
+          "name": "calling_serve_dir_from_a_handler"
+        },
+        {
+          "file": "examples/static-file-server/src/main.rs",
+          "name": "two_serve_dirs"
+        },
+        {
+          "file": "examples/static-file-server/src/main.rs",
+          "name": "using_serve_dir"
+        },
+        {
+          "file": "examples/static-file-server/src/main.rs",
+          "name": "using_serve_dir_with_assets_fallback"
+        }
+      ],
+      "review": "Second in the fixed order. `nest_service` is defined on Router and on PathRouter; the compiler names thirteen callers of the Router method."
+    },
+    {
+      "id": "axum-impact-typed",
+      "repo": "axum",
+      "type": "impact",
+      "track": "typed",
+      "keyed_by": "compiler",
+      "target": "route_service",
+      "file": "axum/src/routing/path_router.rs",
+      "line": 128,
+      "key": [
+        {
+          "file": "axum-extra/src/routing/mod.rs",
+          "name": "route_service_with_tsr"
+        },
+        {
+          "file": "axum-extra/src/routing/resource.rs",
+          "name": "works"
+        },
+        {
+          "file": "axum/benches/benches.rs",
+          "name": "main"
+        },
+        {
+          "file": "axum/src/routing/mod.rs",
+          "name": "merge"
+        },
+        {
+          "file": "axum/src/routing/mod.rs",
+          "name": "route_service"
+        },
+        {
+          "file": "axum/src/routing/path_router.rs",
+          "name": "merge"
+        },
+        {
+          "file": "axum/src/routing/tests/fallback.rs",
+          "name": "issue_2072"
+        },
+        {
+          "file": "axum/src/routing/tests/fallback.rs",
+          "name": "issue_2072_outer_fallback_after_merge"
+        },
+        {
+          "file": "axum/src/routing/tests/fallback.rs",
+          "name": "issue_2072_outer_fallback_before_merge"
+        },
+        {
+          "file": "axum/src/routing/tests/fallback.rs",
+          "name": "merge_empty_into_router_with_fallback"
+        },
+        {
+          "file": "axum/src/routing/tests/fallback.rs",
+          "name": "merge_router_with_fallback_into_empty"
+        },
+        {
+          "file": "axum/src/routing/tests/fallback.rs",
+          "name": "merge_router_with_fallback_into_nested_router_with_fallback"
+        },
+        {
+          "file": "axum/src/routing/tests/fallback.rs",
+          "name": "merging_nested_router_with_fallback_into_router_with_fallback"
+        },
+        {
+          "file": "axum/src/routing/tests/fallback.rs",
+          "name": "or"
+        },
+        {
+          "file": "axum/src/routing/tests/merge.rs",
+          "name": "basic"
+        },
+        {
+          "file": "axum/src/routing/tests/merge.rs",
+          "name": "boxed"
+        },
+        {
+          "file": "axum/src/routing/tests/merge.rs",
+          "name": "layer"
+        },
+        {
+          "file": "axum/src/routing/tests/merge.rs",
+          "name": "layer_and_handle_error"
+        },
+        {
+          "file": "axum/src/routing/tests/merge.rs",
+          "name": "many_ors"
+        },
+        {
+          "file": "axum/src/routing/tests/merge.rs",
+          "name": "middleware_that_return_early"
+        },
+        {
+          "file": "axum/src/routing/tests/merge.rs",
+          "name": "multiple_ors_balanced_differently"
+        },
+        {
+          "file": "axum/src/routing/tests/merge.rs",
+          "name": "nested_or"
+        },
+        {
+          "file": "axum/src/routing/tests/merge.rs",
+          "name": "nesting"
+        },
+        {
+          "file": "axum/src/routing/tests/merge.rs",
+          "name": "nesting_and_seeing_the_right_uri"
+        },
+        {
+          "file": "axum/src/routing/tests/merge.rs",
+          "name": "nesting_and_seeing_the_right_uri_at_more_levels_of_nesting"
+        },
+        {
+          "file": "axum/src/routing/tests/merge.rs",
+          "name": "nesting_and_seeing_the_right_uri_ors_with_multi_segment_uris"
+        },
+        {
+          "file": "axum/src/routing/tests/merge.rs",
+          "name": "nesting_and_seeing_the_right_uri_ors_with_nesting"
+        },
+        {
+          "file": "axum/src/routing/tests/merge.rs",
+          "name": "or_with_route_following"
+        },
+        {
+          "file": "axum/src/routing/tests/merge.rs",
+          "name": "services"
+        },
+        {
+          "file": "axum/src/routing/tests/mod.rs",
+          "name": "explicitly_set_state"
+        },
+        {
+          "file": "axum/src/routing/tests/mod.rs",
+          "name": "merging_routers_with_fallbacks_panics"
+        },
+        {
+          "file": "axum/src/routing/tests/mod.rs",
+          "name": "merging_routers_with_same_paths_but_different_methods"
+        },
+        {
+          "file": "axum/src/routing/tests/mod.rs",
+          "name": "merging_with_overlapping_method_routes"
+        },
+        {
+          "file": "axum/src/routing/tests/mod.rs",
+          "name": "routing_to_router_panics"
+        },
+        {
+          "file": "axum/src/routing/tests/nest.rs",
+          "name": "nested_service_sees_stripped_uri"
+        },
+        {
+          "file": "examples/routes-and-handlers-close-together/src/main.rs",
+          "name": "main"
+        },
+        {
+          "file": "examples/static-file-server/src/main.rs",
+          "name": "main"
+        },
+        {
+          "file": "examples/static-file-server/src/main.rs",
+          "name": "using_serve_file_from_a_route"
+        }
+      ],
+      "review": "First in the fixed order. Every function that reaches PathRouter::route_service through any number of calls: 38, by the compiler's call edges."
+    },
+    {
+      "id": "axum-tests-typed",
+      "repo": "axum",
+      "type": "tests",
+      "track": "typed",
+      "keyed_by": "compiler",
+      "target": "fallback",
+      "file": "axum/src/routing/method_routing.rs",
+      "line": 654,
+      "key": [
+        {
+          "file": "axum/src/extract/matched_path.rs",
+          "name": "doesnt_panic_if_router_called_from_wildcard_route"
+        },
+        {
+          "file": "axum/src/extract/ws.rs",
+          "name": "rejects_http_1_0_requests"
+        },
+        {
+          "file": "axum/src/routing/method_routing.rs",
+          "name": "allow_header_any"
+        },
+        {
+          "file": "axum/src/routing/method_routing.rs",
+          "name": "allow_header_with_fallback"
+        },
+        {
+          "file": "axum/src/routing/method_routing.rs",
+          "name": "allow_header_with_fallback_that_sets_allow"
+        },
+        {
+          "file": "axum/src/routing/method_routing.rs",
+          "name": "fallback_accessing_state"
+        },
+        {
+          "file": "axum/src/routing/tests/fallback.rs",
+          "name": "mna_fallback_with_existing_fallback"
+        }
+      ],
+      "review": "Second in the fixed order; the first, route_service, is already the impact target. `fallback` is defined five times; seven tests reach this one within two calls."
+    },
+    {
+      "id": "impeccable-callers-hard-1",
+      "repo": "impeccable",
+      "type": "callers",
+      "track": "hard",
+      "keyed_by": "compiler",
+      "target": "read_json",
+      "file": "crates/context/src/util.rs",
+      "line": 128,
+      "review": {
+        "definitions_of_the_name": 4,
+        "callers": 21,
+        "files": 7,
+        "by_text": 45
+      },
+      "key": [
+        {
+          "file": "crates/context/src/context.rs",
+          "name": "has_ui_signal"
+        },
+        {
+          "file": "crates/context/src/context.rs",
+          "name": "read_impeccable_project_roots"
+        },
+        {
+          "file": "crates/context/src/context.rs",
+          "name": "read_lerna_workspaces"
+        },
+        {
+          "file": "crates/context/src/context.rs",
+          "name": "read_package_workspaces"
+        },
+        {
+          "file": "crates/context/src/context_cli.rs",
+          "name": "automatic_hook_mode"
+        },
+        {
+          "file": "crates/context/src/context_cli.rs",
+          "name": "compute_update_directive"
+        },
+        {
+          "file": "crates/context/src/context_cli.rs",
+          "name": "hook_consent_declined_at"
+        },
+        {
+          "file": "crates/context/src/context_cli.rs",
+          "name": "hook_enabled_at"
+        },
+        {
+          "file": "crates/context/src/context_cli.rs",
+          "name": "hook_ran_recently"
+        },
+        {
+          "file": "crates/context/src/context_cli.rs",
+          "name": "read_build_path_at"
+        },
+        {
+          "file": "crates/context/src/context_cli.rs",
+          "name": "update_check_disabled_by_config"
+        },
+        {
+          "file": "crates/context/src/critique_storage.rs",
+          "name": "report_settings"
+        },
+        {
+          "file": "crates/context/src/pin.rs",
+          "name": "load_metadata"
+        },
+        {
+          "file": "crates/context/src/staleness.rs",
+          "name": "check_build_path_unset"
+        },
+        {
+          "file": "crates/context/src/staleness.rs",
+          "name": "check_config"
+        },
+        {
+          "file": "crates/context/src/staleness.rs",
+          "name": "check_design_sidecar"
+        },
+        {
+          "file": "crates/context/src/staleness.rs",
+          "name": "check_native_platform_evidence"
+        },
+        {
+          "file": "crates/context/src/staleness_deep.rs",
+          "name": "check_detector_ignores"
+        },
+        {
+          "file": "crates/context/src/staleness_deep.rs",
+          "name": "check_hook_installation"
+        },
+        {
+          "file": "crates/context/src/staleness_deep.rs",
+          "name": "check_spent_build_artifacts"
+        },
+        {
+          "file": "crates/context/src/staleness_notice.rs",
+          "name": "staleness_check_disabled"
+        }
+      ]
+    },
+    {
+      "id": "impeccable-callers-hard-2",
+      "repo": "impeccable",
+      "type": "callers",
+      "track": "hard",
+      "keyed_by": "compiler",
+      "target": "num",
+      "file": "crates/comp-verbs/src/util.rs",
+      "line": 66,
+      "review": {
+        "definitions_of_the_name": 4,
+        "callers": 12,
+        "files": 5,
+        "by_text": 31
+      },
+      "key": [
+        {
+          "file": "crates/comp-verbs/src/build_phase.rs",
+          "name": "displacement_json"
+        },
+        {
+          "file": "crates/comp-verbs/src/build_phase.rs",
+          "name": "record_json"
+        },
+        {
+          "file": "crates/comp-verbs/src/comp_diff.rs",
+          "name": "build_report"
+        },
+        {
+          "file": "crates/comp-verbs/src/comp_diff.rs",
+          "name": "palette_json"
+        },
+        {
+          "file": "crates/comp-verbs/src/comp_diff.rs",
+          "name": "region_json"
+        },
+        {
+          "file": "crates/comp-verbs/src/comp_diff.rs",
+          "name": "to_json"
+        },
+        {
+          "file": "crates/comp-verbs/src/comp_spec.rs",
+          "name": "fmt_num"
+        },
+        {
+          "file": "crates/comp-verbs/src/comp_spec.rs",
+          "name": "palette_json"
+        },
+        {
+          "file": "crates/comp-verbs/src/font_match.rs",
+          "name": "compact_fp"
+        },
+        {
+          "file": "crates/comp-verbs/src/font_match.rs",
+          "name": "fmt_num"
+        },
+        {
+          "file": "crates/comp-verbs/src/font_match.rs",
+          "name": "run"
+        },
+        {
+          "file": "crates/comp-verbs/src/util.rs",
+          "name": "r4"
+        }
+      ]
+    },
+    {
+      "id": "impeccable-callers-hard-3",
+      "repo": "impeccable",
+      "type": "callers",
+      "track": "hard",
+      "keyed_by": "compiler",
+      "target": "children",
+      "file": "crates/html/src/dom.rs",
+      "line": 783,
+      "review": {
+        "definitions_of_the_name": 9,
+        "callers": 16,
+        "files": 7,
+        "by_text": 139
+      },
+      "key": [
+        {
+          "file": "crates/html/src/adapters.rs",
+          "name": "check_element_icon_tile"
+        },
+        {
+          "file": "crates/html/src/adapters.rs",
+          "name": "check_element_italic_serif"
+        },
+        {
+          "file": "crates/html/src/adapters.rs",
+          "name": "check_element_stripe_child"
+        },
+        {
+          "file": "crates/html/src/adapters.rs",
+          "name": "clipping_container_is_intentional_viewport"
+        },
+        {
+          "file": "crates/html/src/adapters.rs",
+          "name": "collect_numbered_section_label_candidates"
+        },
+        {
+          "file": "crates/html/src/cascade/build.rs",
+          "name": "compute_styles"
+        },
+        {
+          "file": "crates/html/src/dom.rs",
+          "name": "script_style_are_not_tags"
+        },
+        {
+          "file": "crates/html/src/field_label.rs",
+          "name": "holds_control"
+        },
+        {
+          "file": "crates/html/src/field_label.rs",
+          "name": "shows_text"
+        },
+        {
+          "file": "crates/html/src/layer.rs",
+          "name": "picture_under_text"
+        },
+        {
+          "file": "crates/html/src/layer.rs",
+          "name": "stretched_picture_in"
+        },
+        {
+          "file": "crates/html/src/quality.rs",
+          "name": "centres_clear_of_edges"
+        },
+        {
+          "file": "crates/html/src/quality.rs",
+          "name": "check_quality"
+        },
+        {
+          "file": "crates/html/src/quality.rs",
+          "name": "hidden_by_closed_details"
+        },
+        {
+          "file": "crates/html/src/quality.rs",
+          "name": "insulates_side"
+        },
+        {
+          "file": "crates/html/src/text_context.rs",
+          "name": "children"
+        }
+      ]
+    },
+    {
+      "id": "impeccable-impact-hard-1",
+      "repo": "impeccable",
+      "type": "impact",
+      "track": "hard",
+      "keyed_by": "compiler",
+      "target": "style",
+      "file": "crates/core/src/checks/text_context.rs",
+      "line": 1787,
+      "review": {
+        "definitions_of_the_name": 11,
+        "direct": 15,
+        "two": 19,
+        "all": 23
+      },
+      "hops": null,
+      "key": [
+        {
+          "file": "crates/core/src/checks/text_context.rs",
+          "name": "a_caption_label_ends_at_a_comma"
+        },
+        {
+          "file": "crates/core/src/checks/text_context.rs",
+          "name": "a_dotted_window_holding_code_is_no_mock"
+        },
+        {
+          "file": "crates/core/src/checks/text_context.rs",
+          "name": "a_frame_turned_and_scaled_down"
+        },
+        {
+          "file": "crates/core/src/checks/text_context.rs",
+          "name": "a_phone_with_a_status_clock"
+        },
+        {
+          "file": "crates/core/src/checks/text_context.rs",
+          "name": "a_policy_pages_body_stays_advisory"
+        },
+        {
+          "file": "crates/core/src/checks/text_context.rs",
+          "name": "a_preview_caption_needs_a_frame"
+        },
+        {
+          "file": "crates/core/src/checks/text_context.rs",
+          "name": "a_sample_caption_beside_the_panel"
+        },
+        {
+          "file": "crates/core/src/checks/text_context.rs",
+          "name": "a_sample_caption_on_the_panel"
+        },
+        {
+          "file": "crates/core/src/checks/text_context.rs",
+          "name": "a_sample_label_in_a_window_is_part_of_the_picture"
+        },
+        {
+          "file": "crates/core/src/checks/text_context.rs",
+          "name": "a_scale_on_a_wrapper_above_the_frame"
+        },
+        {
+          "file": "crates/core/src/checks/text_context.rs",
+          "name": "a_short_title_bar_is_read_by_its_dots"
+        },
+        {
+          "file": "crates/core/src/checks/text_context.rs",
+          "name": "a_title_bar_behind_a_glow_or_padding"
+        },
+        {
+          "file": "crates/core/src/checks/text_context.rs",
+          "name": "a_window_drawn_on_a_landmark_is_read_by_its_traffic_lights"
+        },
+        {
+          "file": "crates/core/src/checks/text_context.rs",
+          "name": "a_window_with_three_title_bar_dots_is_a_demo"
+        },
+        {
+          "file": "crates/core/src/checks/text_context.rs",
+          "name": "device_frames_scaled_or_tilted"
+        },
+        {
+          "file": "crates/core/src/checks/text_context.rs",
+          "name": "dot"
+        },
+        {
+          "file": "crates/core/src/checks/text_context.rs",
+          "name": "dots_that_are_not_window_chrome"
+        },
+        {
+          "file": "crates/core/src/checks/text_context.rs",
+          "name": "framed"
+        },
+        {
+          "file": "crates/core/src/checks/text_context.rs",
+          "name": "panel"
+        },
+        {
+          "file": "crates/core/src/checks/text_context.rs",
+          "name": "phone"
+        },
+        {
+          "file": "crates/core/src/checks/text_context.rs",
+          "name": "pills_and_eyebrows_beside_a_heading"
+        },
+        {
+          "file": "crates/core/src/checks/text_context.rs",
+          "name": "ticks_and_axis_labels_inside_a_chart"
+        },
+        {
+          "file": "crates/core/src/checks/text_context.rs",
+          "name": "window"
+        }
+      ]
+    },
+    {
+      "id": "impeccable-tests-hard-1",
+      "repo": "impeccable",
+      "type": "tests",
+      "track": "hard",
+      "keyed_by": "compiler",
+      "target": "env",
+      "file": "crates/context/src/telemetry.rs",
+      "line": 806,
+      "review": {
+        "definitions_of_the_name": 7,
+        "direct_tests": 8,
+        "tests": 13
+      },
+      "key": [
+        {
+          "file": "crates/context/src/telemetry.rs",
+          "name": "a_late_completion_for_a_replaced_round_changes_nothing"
+        },
+        {
+          "file": "crates/context/src/telemetry.rs",
+          "name": "a_project_opt_out_counts_from_a_subdirectory"
+        },
+        {
+          "file": "crates/context/src/telemetry.rs",
+          "name": "a_stale_lock_is_taken_over"
+        },
+        {
+          "file": "crates/context/src/telemetry.rs",
+          "name": "client_header_names_the_skill_version_else_the_engine_and_the_channel"
+        },
+        {
+          "file": "crates/context/src/telemetry.rs",
+          "name": "concurrent_ledger_updates_lose_nothing"
+        },
+        {
+          "file": "crates/context/src/telemetry.rs",
+          "name": "ledger_rounds_carry_a_ping_id_and_move_through_pending_to_confirmed"
+        },
+        {
+          "file": "crates/context/src/telemetry.rs",
+          "name": "no_salt_means_no_reference_never_an_unsalted_one"
+        },
+        {
+          "file": "crates/context/src/telemetry.rs",
+          "name": "opt_outs_follow_the_env_convention_and_both_configs"
+        },
+        {
+          "file": "crates/context/src/telemetry.rs",
+          "name": "pruning_keeps_the_key_behind_a_reference"
+        },
+        {
+          "file": "crates/context/src/telemetry.rs",
+          "name": "references_from_either_salt_resolve"
+        },
+        {
+          "file": "crates/context/src/telemetry.rs",
+          "name": "seed_references_are_salted_hashes_that_resolve_only_where_recorded"
+        },
+        {
+          "file": "crates/context/src/telemetry.rs",
+          "name": "telemetry_off_and_on_refuse_to_overwrite_a_malformed_user_config"
+        },
+        {
+          "file": "crates/context/src/telemetry.rs",
+          "name": "the_telemetry_verb_records_the_choice_in_the_user_config"
+        }
+      ]
+    },
+    {
+      "id": "tauri-callers-hard-1",
+      "repo": "tauri",
+      "type": "callers",
+      "track": "hard",
+      "keyed_by": "compiler",
+      "target": "label",
+      "file": "crates/tauri/src/window/mod.rs",
+      "line": 1288,
+      "review": {
+        "definitions_of_the_name": 4,
+        "callers": 10,
+        "files": 4,
+        "by_text": 32
+      },
+      "key": [
+        {
+          "file": "crates/tauri/src/manager/mod.rs",
+          "name": "run_emit_to_test"
+        },
+        {
+          "file": "crates/tauri/src/manager/window.rs",
+          "name": "attach_window"
+        },
+        {
+          "file": "crates/tauri/src/manager/window.rs",
+          "name": "emit_to_window"
+        },
+        {
+          "file": "crates/tauri/src/manager/window.rs",
+          "name": "has_js_listener"
+        },
+        {
+          "file": "crates/tauri/src/webview/mod.rs",
+          "name": "on_message"
+        },
+        {
+          "file": "crates/tauri/src/webview/mod.rs",
+          "name": "resolve_command_scope"
+        },
+        {
+          "file": "crates/tauri/src/window/mod.rs",
+          "name": "is_webview_window"
+        },
+        {
+          "file": "crates/tauri/src/window/mod.rs",
+          "name": "listen"
+        },
+        {
+          "file": "crates/tauri/src/window/mod.rs",
+          "name": "once"
+        },
+        {
+          "file": "crates/tauri/src/window/mod.rs",
+          "name": "webviews"
+        }
+      ]
+    },
+    {
+      "id": "tauri-callers-hard-2",
+      "repo": "tauri",
+      "type": "callers",
+      "track": "hard",
+      "keyed_by": "compiler",
+      "target": "label",
+      "file": "crates/tauri/src/webview/mod.rs",
+      "line": 1676,
+      "review": {
+        "definitions_of_the_name": 4,
+        "callers": 13,
+        "files": 5,
+        "by_text": 32
+      },
+      "key": [
+        {
+          "file": "crates/tauri/src/ipc/channel.rs",
+          "name": "channel_on"
+        },
+        {
+          "file": "crates/tauri/src/ipc/channel.rs",
+          "name": "fetch"
+        },
+        {
+          "file": "crates/tauri/src/ipc/channel.rs",
+          "name": "from_callback_fn"
+        },
+        {
+          "file": "crates/tauri/src/manager/mod.rs",
+          "name": "run_emit_to_test"
+        },
+        {
+          "file": "crates/tauri/src/manager/webview.rs",
+          "name": "attach_webview"
+        },
+        {
+          "file": "crates/tauri/src/manager/webview.rs",
+          "name": "emit_to_webview"
+        },
+        {
+          "file": "crates/tauri/src/webview/mod.rs",
+          "name": "is_registered"
+        },
+        {
+          "file": "crates/tauri/src/webview/mod.rs",
+          "name": "listen"
+        },
+        {
+          "file": "crates/tauri/src/webview/mod.rs",
+          "name": "listen_js"
+        },
+        {
+          "file": "crates/tauri/src/webview/mod.rs",
+          "name": "on_message"
+        },
+        {
+          "file": "crates/tauri/src/webview/mod.rs",
+          "name": "once"
+        },
+        {
+          "file": "crates/tauri/src/webview/mod.rs",
+          "name": "resolve_command_scope"
+        },
+        {
+          "file": "crates/tauri/src/webview/webview_window.rs",
+          "name": "label"
+        }
+      ]
+    },
+    {
+      "id": "tauri-tests-hard-1",
+      "repo": "tauri",
+      "type": "tests",
+      "track": "hard",
+      "keyed_by": "compiler",
+      "target": "parse",
+      "file": "crates/tauri-cli/src/migrate/migrations/v1/frontend/partial_loader/vue.rs",
+      "line": 21,
+      "review": {
+        "definitions_of_the_name": 19,
+        "direct_tests": 3,
+        "tests": 12
+      },
+      "key": [
+        {
+          "file": "crates/tauri-cli/src/migrate/migrations/v1/frontend/partial_loader/vue.rs",
+          "name": "test_brace_with_regex_in_template_literal"
+        },
+        {
+          "file": "crates/tauri-cli/src/migrate/migrations/v1/frontend/partial_loader/vue.rs",
+          "name": "test_build_vue_with_escape_string"
+        },
+        {
+          "file": "crates/tauri-cli/src/migrate/migrations/v1/frontend/partial_loader/vue.rs",
+          "name": "test_build_vue_with_ts_flag_1"
+        },
+        {
+          "file": "crates/tauri-cli/src/migrate/migrations/v1/frontend/partial_loader/vue.rs",
+          "name": "test_build_vue_with_ts_flag_2"
+        },
+        {
+          "file": "crates/tauri-cli/src/migrate/migrations/v1/frontend/partial_loader/vue.rs",
+          "name": "test_build_vue_with_ts_flag_3"
+        },
+        {
+          "file": "crates/tauri-cli/src/migrate/migrations/v1/frontend/partial_loader/vue.rs",
+          "name": "test_build_vue_with_tsx_flag"
+        },
+        {
+          "file": "crates/tauri-cli/src/migrate/migrations/v1/frontend/partial_loader/vue.rs",
+          "name": "test_multi_level_template_literal"
+        },
+        {
+          "file": "crates/tauri-cli/src/migrate/migrations/v1/frontend/partial_loader/vue.rs",
+          "name": "test_multiple_scripts"
+        },
+        {
+          "file": "crates/tauri-cli/src/migrate/migrations/v1/frontend/partial_loader/vue.rs",
+          "name": "test_no_script"
+        },
+        {
+          "file": "crates/tauri-cli/src/migrate/migrations/v1/frontend/partial_loader/vue.rs",
+          "name": "test_parse_vue_one_line"
+        },
+        {
+          "file": "crates/tauri-cli/src/migrate/migrations/v1/frontend/partial_loader/vue.rs",
+          "name": "test_syntax_error"
+        },
+        {
+          "file": "crates/tauri-cli/src/migrate/migrations/v1/frontend/partial_loader/vue.rs",
+          "name": "test_unicode"
+        }
+      ]
+    },
+    {
+      "id": "uv-callers-hard-1",
+      "repo": "uv",
+      "type": "callers",
+      "track": "hard",
+      "keyed_by": "compiler",
+      "target": "workspace",
+      "file": "crates/uv-workspace/src/workspace.rs",
+      "line": 1750,
+      "review": {
+        "definitions_of_the_name": 3,
+        "callers": 12,
+        "files": 5,
+        "by_text": 36
+      },
+      "key": [
+        {
+          "file": "crates/uv-distribution/src/metadata/build_requires.rs",
+          "name": "from_project_workspace"
+        },
+        {
+          "file": "crates/uv-distribution/src/metadata/requires_dist.rs",
+          "name": "from_project_workspace"
+        },
+        {
+          "file": "crates/uv-project-commands/src/upgrade.rs",
+          "name": "project_resolution_marker"
+        },
+        {
+          "file": "crates/uv-project-commands/src/upgrade.rs",
+          "name": "requires_fallback_interpreter"
+        },
+        {
+          "file": "crates/uv-project-commands/src/upgrade.rs",
+          "name": "select_requirements"
+        },
+        {
+          "file": "crates/uv-project-commands/src/upgrade.rs",
+          "name": "upgrade"
+        },
+        {
+          "file": "crates/uv-project-commands/src/upgrade.rs",
+          "name": "validate_requirements"
+        },
+        {
+          "file": "crates/uv-python-commands/src/pin.rs",
+          "name": "assert_pin_compatible_with_project"
+        },
+        {
+          "file": "crates/uv-workspace/src/workspace.rs",
+          "name": "current_project"
+        },
+        {
+          "file": "crates/uv-workspace/src/workspace.rs",
+          "name": "exclude_package_with_normalized_glob_and_escaped_root"
+        },
+        {
+          "file": "crates/uv-workspace/src/workspace.rs",
+          "name": "workspace"
+        },
+        {
+          "file": "crates/uv-workspace/src/workspace.rs",
+          "name": "workspace_cache_does_not_store_partial_discovery"
+        }
+      ]
+    },
+    {
+      "id": "uv-callers-hard-2",
+      "repo": "uv",
+      "type": "callers",
+      "track": "hard",
+      "keyed_by": "compiler",
+      "target": "from_path",
+      "file": "crates/uv-distribution-filename/src/extension.rs",
+      "line": 66,
+      "review": {
+        "definitions_of_the_name": 17,
+        "callers": 18,
+        "files": 7,
+        "by_text": 77
+      },
+      "key": [
+        {
+          "file": "crates/uv-distribution-filename/src/lib.rs",
+          "name": "try_from_filename_with_reason"
+        },
+        {
+          "file": "crates/uv-distribution-filename/src/lib.rs",
+          "name": "try_from_normalized_filename"
+        },
+        {
+          "file": "crates/uv-distribution-types/src/requirement.rs",
+          "name": "try_from"
+        },
+        {
+          "file": "crates/uv-distribution/src/metadata/lowering.rs",
+          "name": "git_archive_source_from_path"
+        },
+        {
+          "file": "crates/uv-distribution/src/metadata/lowering.rs",
+          "name": "git_source"
+        },
+        {
+          "file": "crates/uv-distribution/src/metadata/lowering.rs",
+          "name": "path_source"
+        },
+        {
+          "file": "crates/uv-distribution/src/metadata/lowering.rs",
+          "name": "url_source"
+        },
+        {
+          "file": "crates/uv-lock/src/lock/export/pylock_toml.rs",
+          "name": "is_wheel"
+        },
+        {
+          "file": "crates/uv-lock/src/lock/export/pylock_toml.rs",
+          "name": "to_dist"
+        },
+        {
+          "file": "crates/uv-lock/src/lock/export/requirements_txt.rs",
+          "name": "fmt"
+        },
+        {
+          "file": "crates/uv-lock/src/lock/mod.rs",
+          "name": "is_wheel"
+        },
+        {
+          "file": "crates/uv-lock/src/lock/mod.rs",
+          "name": "to_source_dist"
+        },
+        {
+          "file": "crates/uv-lock/src/lock/mod.rs",
+          "name": "unwire"
+        },
+        {
+          "file": "crates/uv-pypi-types/src/parsed_url.rs",
+          "name": "parse_absolute_path"
+        },
+        {
+          "file": "crates/uv-pypi-types/src/parsed_url.rs",
+          "name": "parse_path"
+        },
+        {
+          "file": "crates/uv-pypi-types/src/parsed_url.rs",
+          "name": "try_from"
+        }
+      ]
+    },
+    {
+      "id": "uv-callers-hard-3",
+      "repo": "uv",
+      "type": "callers",
+      "track": "hard",
+      "keyed_by": "compiler",
+      "target": "entry",
+      "file": "crates/uv-cache/src/lib.rs",
+      "line": 315,
+      "review": {
+        "definitions_of_the_name": 4,
+        "callers": 16,
+        "files": 9,
+        "by_text": 180
+      },
+      "key": [
+        {
+          "file": "crates/uv-cache/src/lib.rs",
+          "name": "persist"
+        },
+        {
+          "file": "crates/uv-cache/src/lib.rs",
+          "name": "persist_with_id"
+        },
+        {
+          "file": "crates/uv-client/src/flat_index.rs",
+          "name": "read_from_url"
+        },
+        {
+          "file": "crates/uv-client/src/registry_client.rs",
+          "name": "direct_url_variant_wheel_metadata"
+        },
+        {
+          "file": "crates/uv-client/src/registry_client.rs",
+          "name": "fetch_remote_simple_index"
+        },
+        {
+          "file": "crates/uv-client/src/registry_client.rs",
+          "name": "fetch_variants_json"
+        },
+        {
+          "file": "crates/uv-client/src/registry_client.rs",
+          "name": "simple_detail_single_index"
+        },
+        {
+          "file": "crates/uv-client/src/registry_client.rs",
+          "name": "wheel_metadata_no_pep658"
+        },
+        {
+          "file": "crates/uv-client/src/registry_client.rs",
+          "name": "wheel_metadata_registry"
+        },
+        {
+          "file": "crates/uv-distribution/src/distribution_database.rs",
+          "name": "get_wheel"
+        },
+        {
+          "file": "crates/uv-distribution/src/index/cached_wheel.rs",
+          "name": "from_http_pointer"
+        },
+        {
+          "file": "crates/uv-distribution/src/index/cached_wheel.rs",
+          "name": "from_local_pointer"
+        },
+        {
+          "file": "crates/uv-environment-operations/src/environment.rs",
+          "name": "from_resolution"
+        },
+        {
+          "file": "crates/uv-python-interpreter/src/interpreter.rs",
+          "name": "cache_entry"
+        },
+        {
+          "file": "crates/uv-python-managed/src/downloads.rs",
+          "name": "fetch_downloads_from_url"
+        },
+        {
+          "file": "crates/uv/tests/tool/tool_run.rs",
+          "name": "tool_run_concurrent_cache_miss"
+        }
+      ]
+    },
+    {
+      "id": "uv-impact-hard-1",
+      "repo": "uv",
+      "type": "impact",
+      "track": "hard",
+      "keyed_by": "compiler",
+      "target": "merge",
+      "file": "crates/uv-client/src/tls.rs",
+      "line": 437,
+      "review": {
+        "definitions_of_the_name": 4,
+        "direct": 3,
+        "two": 10,
+        "all": 52
+      },
+      "hops": null,
+      "key": [
+        {
+          "file": "crates/uv-client/src/tls.rs",
+          "name": "from_env"
+        },
+        {
+          "file": "crates/uv-client/src/tls.rs",
+          "name": "from_ssl_cert_dir"
+        },
+        {
+          "file": "crates/uv-client/src/tls.rs",
+          "name": "test_from_env_empty_ssl_cert_dir_returns_empty_roots"
+        },
+        {
+          "file": "crates/uv-client/src/tls.rs",
+          "name": "test_from_env_missing_ssl_cert_file_returns_empty_roots"
+        },
+        {
+          "file": "crates/uv-client/src/tls.rs",
+          "name": "test_from_ssl_cert_dir_empty_existing_returns_none"
+        },
+        {
+          "file": "crates/uv-client/src/tls.rs",
+          "name": "test_from_ssl_cert_dir_empty_value_returns_none"
+        },
+        {
+          "file": "crates/uv-client/src/tls.rs",
+          "name": "test_from_ssl_cert_dir_nonexistent_returns_none"
+        },
+        {
+          "file": "crates/uv-client/src/tls.rs",
+          "name": "test_merge_deduplicates"
+        },
+        {
+          "file": "crates/uv-client/tests/it/ssl_certs.rs",
+          "name": "expect_https_connect_fails"
+        },
+        {
+          "file": "crates/uv-client/tests/it/ssl_certs.rs",
+          "name": "expect_https_connect_fails_for_host"
+        },
+        {
+          "file": "crates/uv-client/tests/it/ssl_certs.rs",
+          "name": "expect_https_connect_succeeds"
+        },
+        {
+          "file": "crates/uv-client/tests/it/ssl_certs.rs",
+          "name": "expect_https_connect_succeeds_for_host"
+        },
+        {
+          "file": "crates/uv-client/tests/it/ssl_certs.rs",
+          "name": "expect_index_fetch_system_certs_hint"
+        },
+        {
+          "file": "crates/uv-client/tests/it/ssl_certs.rs",
+          "name": "expect_mtls_connect_fails"
+        },
+        {
+          "file": "crates/uv-client/tests/it/ssl_certs.rs",
+          "name": "expect_mtls_connect_fails_with_server_tls_error"
+        },
+        {
+          "file": "crates/uv-client/tests/it/ssl_certs.rs",
+          "name": "expect_mtls_connect_succeeds"
+        },
+        {
+          "file": "crates/uv-client/tests/it/ssl_certs.rs",
+          "name": "run_https"
+        },
+        {
+          "file": "crates/uv-client/tests/it/ssl_certs.rs",
+          "name": "run_mtls"
+        },
+        {
+          "file": "crates/uv-client/tests/it/ssl_certs.rs",
+          "name": "send_request"
+        },
+        {
+          "file": "crates/uv-client/tests/it/ssl_certs.rs",
+          "name": "send_request_to"
+        },
+        {
+          "file": "crates/uv-client/tests/it/ssl_certs.rs",
+          "name": "send_request_to_with_cert"
+        },
+        {
+          "file": "crates/uv-client/tests/it/ssl_certs.rs",
+          "name": "test_certificate_tls_alerts_are_not_retried"
+        },
+        {
+          "file": "crates/uv-client/tests/it/ssl_certs.rs",
+          "name": "test_cli_cert_overrides_environment"
+        },
+        {
+          "file": "crates/uv-client/tests/it/ssl_certs.rs",
+          "name": "test_cli_cert_valid"
+        },
+        {
+          "file": "crates/uv-client/tests/it/ssl_certs.rs",
+          "name": "test_expired_cert_rejected"
+        },
+        {
+          "file": "crates/uv-client/tests/it/ssl_certs.rs",
+          "name": "test_mtls_with_client_cert"
+        },
+        {
+          "file": "crates/uv-client/tests/it/ssl_certs.rs",
+          "name": "test_mtls_with_invalid_client_cert"
+        },
+        {
+          "file": "crates/uv-client/tests/it/ssl_certs.rs",
+          "name": "test_mtls_with_wrong_client_cert"
+        },
+        {
+          "file": "crates/uv-client/tests/it/ssl_certs.rs",
+          "name": "test_mtls_without_client_cert"
+        },
+        {
+          "file": "crates/uv-client/tests/it/ssl_certs.rs",
+          "name": "test_no_custom_certs_rejects_self_signed"
+        },
+        {
+          "file": "crates/uv-client/tests/it/ssl_certs.rs",
+          "name": "test_non_certificate_tls_errors_are_retried"
+        },
+        {
+          "file": "crates/uv-client/tests/it/ssl_certs.rs",
+          "name": "test_ssl_cert_dir_bundle_files"
+        },
+        {
+          "file": "crates/uv-client/tests/it/ssl_certs.rs",
+          "name": "test_ssl_cert_dir_hash_named_files"
+        },
+        {
+          "file": "crates/uv-client/tests/it/ssl_certs.rs",
+          "name": "test_ssl_cert_dir_ignores_invalid_trust_anchor"
+        },
+        {
+          "file": "crates/uv-client/tests/it/ssl_certs.rs",
+          "name": "test_ssl_cert_dir_multiple_directories"
+        },
+        {
+          "file": "crates/uv-client/tests/it/ssl_certs.rs",
+          "name": "test_ssl_cert_dir_multiple_directories_with_missing_entry"
+        },
+        {
+          "file": "crates/uv-client/tests/it/ssl_certs.rs",
+          "name": "test_ssl_cert_dir_nonexistent_overrides_default_roots"
+        },
+        {
+          "file": "crates/uv-client/tests/it/ssl_certs.rs",
+          "name": "test_ssl_cert_file_and_dir_combined"
+        },
+        {
+          "file": "crates/uv-client/tests/it/ssl_certs.rs",
+          "name": "test_ssl_cert_file_bundle"
+        },
+        {
+          "file": "crates/uv-client/tests/it/ssl_certs.rs",
+          "name": "test_ssl_cert_file_bundle_ignores_invalid_trust_anchor"
+        },
+        {
+          "file": "crates/uv-client/tests/it/ssl_certs.rs",
+          "name": "test_ssl_cert_file_invalid_trust_anchor_falls_back"
+        },
+        {
+          "file": "crates/uv-client/tests/it/ssl_certs.rs",
+          "name": "test_ssl_cert_file_nonexistent_overrides_default_roots"
+        },
+        {
+          "file": "crates/uv-client/tests/it/ssl_certs.rs",
+          "name": "test_ssl_cert_file_valid"
+        },
+        {
+          "file": "crates/uv-client/tests/it/ssl_certs.rs",
+          "name": "test_ssl_cert_file_wrong_cert_rejected"
+        },
+        {
+          "file": "crates/uv-client/tests/it/ssl_certs.rs",
+          "name": "test_system_certs_trusts_pypi"
+        },
+        {
+          "file": "crates/uv-client/tests/it/ssl_certs.rs",
+          "name": "test_system_certs_with_ssl_cert_dir_replaces_system_roots"
+        },
+        {
+          "file": "crates/uv-client/tests/it/ssl_certs.rs",
+          "name": "test_system_certs_with_ssl_cert_dir_valid"
+        },
+        {
+          "file": "crates/uv-client/tests/it/ssl_certs.rs",
+          "name": "test_system_certs_with_ssl_cert_file_replaces_system_roots"
+        },
+        {
+          "file": "crates/uv-client/tests/it/ssl_certs.rs",
+          "name": "test_system_certs_with_ssl_cert_file_valid"
+        },
+        {
+          "file": "crates/uv-client/tests/it/ssl_certs.rs",
+          "name": "test_tls_certificate_errors_are_not_retried"
+        },
+        {
+          "file": "crates/uv-client/tests/it/ssl_certs.rs",
+          "name": "test_tls_failure_suggests_system_certs_only_for_webpki_roots"
+        },
+        {
+          "file": "crates/uv-client/tests/it/ssl_certs.rs",
+          "name": "test_webpki_roots_trusts_pypi"
+        }
+      ]
+    },
+    {
+      "id": "uv-impact-hard-2",
+      "repo": "uv",
+      "type": "impact",
+      "track": "hard",
+      "keyed_by": "compiler",
+      "target": "parse",
+      "file": "crates/uv-client/src/html.rs",
+      "line": 304,
+      "review": {
+        "definitions_of_the_name": 38,
+        "direct": 10,
+        "two": 12,
+        "all": 20
+      },
+      "hops": null,
+      "key": [
+        {
+          "file": "crates/uv-client/src/html.rs",
+          "name": "parse_ignores_links_in_text_elements"
+        },
+        {
+          "file": "crates/uv-client/src/html.rs",
+          "name": "parse_simple_html_case_insensitively"
+        },
+        {
+          "file": "crates/uv-client/src/html.rs",
+          "name": "parse_simple_index"
+        },
+        {
+          "file": "crates/uv-client/src/html.rs",
+          "name": "parse_simple_index_case_variations"
+        },
+        {
+          "file": "crates/uv-client/src/html.rs",
+          "name": "parse_simple_index_empty_href"
+        },
+        {
+          "file": "crates/uv-client/src/html.rs",
+          "name": "parse_simple_index_empty_text"
+        },
+        {
+          "file": "crates/uv-client/src/html.rs",
+          "name": "parse_simple_index_missing_href"
+        },
+        {
+          "file": "crates/uv-client/src/html.rs",
+          "name": "parse_simple_index_nested_text_and_entities"
+        },
+        {
+          "file": "crates/uv-client/src/html.rs",
+          "name": "parse_simple_index_sorted"
+        },
+        {
+          "file": "crates/uv-client/src/registry_client.rs",
+          "name": "fetch_local_simple_index"
+        },
+        {
+          "file": "crates/uv-client/src/registry_client.rs",
+          "name": "fetch_remote_simple_index"
+        },
+        {
+          "file": "crates/uv-client/src/registry_client.rs",
+          "name": "fetch_simple_index"
+        },
+        {
+          "file": "crates/uv-client/src/registry_client.rs",
+          "name": "from_html"
+        },
+        {
+          "file": "crates/uv-client/tests/it/ssl_certs.rs",
+          "name": "expect_index_fetch_system_certs_hint"
+        },
+        {
+          "file": "crates/uv-client/tests/it/ssl_certs.rs",
+          "name": "test_ssl_cert_dir_nonexistent_overrides_default_roots"
+        },
+        {
+          "file": "crates/uv-client/tests/it/ssl_certs.rs",
+          "name": "test_ssl_cert_file_nonexistent_overrides_default_roots"
+        },
+        {
+          "file": "crates/uv-client/tests/it/ssl_certs.rs",
+          "name": "test_tls_failure_suggests_system_certs_only_for_webpki_roots"
+        },
+        {
+          "file": "crates/uv-dev/src/lib.rs",
+          "name": "run"
+        },
+        {
+          "file": "crates/uv-dev/src/list_packages.rs",
+          "name": "list_packages"
+        },
+        {
+          "file": "crates/uv-dev/src/main.rs",
+          "name": "main"
+        }
+      ]
+    },
+    {
+      "id": "uv-tests-hard-1",
+      "repo": "uv",
+      "type": "tests",
+      "track": "hard",
+      "keyed_by": "compiler",
+      "target": "requires_python",
+      "file": "crates/uv-test/src/packse/wheel.rs",
+      "line": 68,
+      "review": {
+        "definitions_of_the_name": 11,
+        "direct_tests": 1,
+        "tests": 14
+      },
+      "key": [
+        {
+          "file": "crates/uv-test/src/packse/wheel.rs",
+          "name": "generate_simple_wheel"
+        },
+        {
+          "file": "crates/uv/tests/pip_install/pip_install.rs",
+          "name": "accept_normalized_gui_wheel_entrypoint_paths"
+        },
+        {
+          "file": "crates/uv/tests/pip_install/pip_install.rs",
+          "name": "accept_normalized_wheel_entrypoint_paths"
+        },
+        {
+          "file": "crates/uv/tests/pip_install/pip_install.rs",
+          "name": "reject_case_variant_reserved_wheel_entrypoint_name"
+        },
+        {
+          "file": "crates/uv/tests/pip_install/pip_install.rs",
+          "name": "reject_free_threaded_python_wheel_entrypoint_name"
+        },
+        {
+          "file": "crates/uv/tests/pip_install/pip_install.rs",
+          "name": "reject_normalized_reserved_gui_wheel_entrypoint_name"
+        },
+        {
+          "file": "crates/uv/tests/pip_install/pip_install.rs",
+          "name": "reject_normalized_reserved_wheel_entrypoint_name"
+        },
+        {
+          "file": "crates/uv/tests/pip_install/pip_install.rs",
+          "name": "reject_pypy_major_wheel_entrypoint_name"
+        },
+        {
+          "file": "crates/uv/tests/pip_install/pip_install.rs",
+          "name": "reject_wheel_entrypoint_paths"
+        },
+        {
+          "file": "crates/uv/tests/pip_install/pip_install.rs",
+          "name": "reject_windowed_free_threaded_python_wheel_entrypoint_name"
+        },
+        {
+          "file": "crates/uv/tests/pip_install/pip_install.rs",
+          "name": "reject_windows_rewritten_free_threaded_python_wheel_entrypoint_name"
+        },
+        {
+          "file": "crates/uv/tests/pip_install/pip_install.rs",
+          "name": "reject_windows_rewritten_pypy_wheel_entrypoint_name"
+        },
+        {
+          "file": "crates/uv/tests/pip_install/pip_install.rs",
+          "name": "reject_windows_rewritten_python_wheel_entrypoint_name"
+        },
+        {
+          "file": "crates/uv/tests/pip_install/pip_install.rs",
+          "name": "warn_normalized_activation_wheel_entrypoint_name"
+        }
+      ]
     }
-   ],
-   "review": "First in the fixed order. Eight sites read: every receiver is axum's own WebSocketUpgrade. A rust-analyzer index of the checkout reports the same set (crosscheck.py).",
-   "track": "unique",
-   "keyed_by": "text"
-  },
-  {
-   "id": "axum-impact",
-   "repo": "axum",
-   "type": "impact",
-   "target": "is_self_pat_type",
-   "file": "axum-macros/src/debug_handler.rs",
-   "key": [
-    {
-     "file": "axum-macros/src/debug_handler.rs",
-     "name": "expand"
-    },
-    {
-     "file": "axum-macros/src/debug_handler.rs",
-     "name": "check_inputs_impls_from_request"
-    },
-    {
-     "file": "axum-macros/src/debug_handler.rs",
-     "name": "check_output_impls_into_response"
-    },
-    {
-     "file": "axum-macros/src/debug_handler.rs",
-     "name": "check_future_send"
-    },
-    {
-     "file": "axum-macros/src/debug_handler.rs",
-     "name": "self_receiver"
-    }
-   ],
-   "review": "First in the fixed order. Both hops read: two direct callers and three callers of those, all in one file. A rust-analyzer index of the checkout reports the same set (crosscheck.py).",
-   "track": "unique",
-   "keyed_by": "text"
-  },
-  {
-   "id": "axum-tests",
-   "repo": "axum",
-   "type": "tests",
-   "target": "add_tsr_redirect_route",
-   "file": "axum-extra/src/routing/mod.rs",
-   "key": [
-    {
-     "file": "axum-extra/src/routing/mod.rs",
-     "name": "test_tsr"
-    },
-    {
-     "file": "axum-extra/src/routing/mod.rs",
-     "name": "tsr_with_params"
-    },
-    {
-     "file": "axum-extra/src/routing/mod.rs",
-     "name": "tsr_maintains_query_params"
-    },
-    {
-     "file": "axum-extra/src/routing/mod.rs",
-     "name": "tsr_works_in_nested_router"
-    },
-    {
-     "file": "axum-extra/src/routing/mod.rs",
-     "name": "tsr_at_root"
-    }
-   ],
-   "review": "First in the fixed order. No test calls the target directly; five reach it through route_with_tsr. A rust-analyzer index of the checkout reports the same set (crosscheck.py).",
-   "track": "unique",
-   "keyed_by": "text"
-  },
-  {
-   "id": "axum-path",
-   "repo": "axum",
-   "type": "path",
-   "source": "reset_fallback",
-   "target": "replace_endpoint",
-   "file": "axum/src/routing/path_router.rs",
-   "source_file": "axum/src/routing/mod.rs",
-   "key": [
-    {
-     "file": "axum/src/routing/mod.rs",
-     "name": "reset_fallback"
-    },
-    {
-     "file": "axum/src/routing/path_router.rs",
-     "name": "new_fallback"
-    },
-    {
-     "file": "axum/src/routing/path_router.rs",
-     "name": "set_fallback"
-    },
-    {
-     "file": "axum/src/routing/path_router.rs",
-     "name": "replace_endpoint"
-    }
-   ],
-   "review": "First in the fixed order. Shortest chain has three calls; each hop read. A rust-analyzer index of the checkout reports the same set (crosscheck.py).",
-   "track": "unique",
-   "keyed_by": "text"
-  },
-  {
-   "id": "axum-string",
-   "repo": "axum",
-   "type": "string",
-   "needle": "to set up the WebSocket connection, this response must be returned",
-   "key": [
-    {
-     "file": "axum/src/extract/ws.rs"
-    }
-   ],
-   "review": "First literal in the fixed order that occurs exactly once.",
-   "track": "unique",
-   "keyed_by": "text"
-  },
-  {
-   "id": "django-callers",
-   "repo": "django",
-   "type": "callers",
-   "target": "set_unusable_password",
-   "file": "django/contrib/auth/base_user.py",
-   "key": [
-    {
-     "file": "django/contrib/auth/forms.py",
-     "name": "set_password_and_save"
-    },
-    {
-     "file": "tests/admin_views/tests.py",
-     "name": "test_hide_change_password"
-    },
-    {
-     "file": "tests/auth_tests/test_basic.py",
-     "name": "test_user"
-    },
-    {
-     "file": "tests/auth_tests/test_forms.py",
-     "name": "test_unusable_password"
-    },
-    {
-     "file": "tests/auth_tests/test_views.py",
-     "name": "test_user_with_unusable_password_change_password"
-    },
-    {
-     "file": "tests/multiple_database/tests.py",
-     "name": "test_o2o_cross_database_protection"
-    }
-   ],
-   "review": "First in the fixed order. Six sites read: every receiver is a user model instance.",
-   "track": "unique",
-   "keyed_by": "text"
-  },
-  {
-   "id": "django-impact",
-   "repo": "django",
-   "type": "impact",
-   "target": "garbage_collect",
-   "file": "django/test/utils.py",
-   "key": [
-    {
-     "file": "tests/backends/postgresql/test_server_side_cursors.py",
-     "name": "test_closed_server_side_cursor"
-    },
-    {
-     "file": "tests/dispatch/tests.py",
-     "name": "test_garbage_collected_receiver"
-    },
-    {
-     "file": "tests/dispatch/tests.py",
-     "name": "test_garbage_collected_sender"
-    },
-    {
-     "file": "tests/dispatch/tests.py",
-     "name": "test_cached_garbaged_collected"
-    },
-    {
-     "file": "tests/dispatch/tests.py",
-     "name": "test_multiple_registration"
-    },
-    {
-     "file": "tests/dispatch/tests.py",
-     "name": "test_disconnection"
-    },
-    {
-     "file": "tests/model_regress/test_state.py",
-     "name": "test_one_to_one_field_cycle_collection"
-    },
-    {
-     "file": "tests/select_related/tests.py",
-     "name": "setup_gc_debug"
-    },
-    {
-     "file": "tests/select_related/tests.py",
-     "name": "assert_no_memory_leaks"
-    },
-    {
-     "file": "tests/select_related/tests.py",
-     "name": "test_select_related_memory_leak"
-    }
-   ],
-   "review": "First in the fixed order. Nine direct callers, one more through two helper methods.",
-   "track": "unique",
-   "keyed_by": "text"
-  },
-  {
-   "id": "django-tests",
-   "repo": "django",
-   "type": "tests",
-   "target": "get_references",
-   "file": "django/db/migrations/utils.py",
-   "key": [
-    {
-     "file": "tests/migrations/test_autodetector.py",
-     "name": "test_does_not_crash_after_rename_on_unique_together"
-    },
-    {
-     "file": "tests/migrations/test_state.py",
-     "name": "test_rename_model"
-    },
-    {
-     "file": "tests/migrations/test_state.py",
-     "name": "test_rename_model_no_relations"
-    },
-    {
-     "file": "tests/migrations/test_state.py",
-     "name": "test_rename_field"
-    },
-    {
-     "file": "tests/migrations/test_state.py",
-     "name": "test_rename_field_no_relations"
-    },
-    {
-     "file": "tests/migrations/test_state.py",
-     "name": "test_many_relations_to_same_model"
-    }
-   ],
-   "review": "First in the fixed order. No test calls the target directly; six reach it through rename_model or rename_field.",
-   "track": "unique",
-   "keyed_by": "text"
-  },
-  {
-   "id": "django-path",
-   "repo": "django",
-   "type": "path",
-   "source": "collect_replacements",
-   "target": "django_file_prefixes",
-   "file": "django/utils/deprecation.py",
-   "source_file": "django/db/models/sql/compiler.py",
-   "key": [
-    {
-     "file": "django/db/models/sql/compiler.py",
-     "name": "collect_replacements"
-    },
-    {
-     "file": "django/db/models/sql/query.py",
-     "name": "add_annotation"
-    },
-    {
-     "file": "django/db/models/sql/query.py",
-     "name": "check_alias"
-    },
-    {
-     "file": "django/utils/deprecation.py",
-     "name": "django_file_prefixes"
-    }
-   ],
-   "review": "First in the fixed order. Shortest chain has three calls; each hop read.",
-   "track": "unique",
-   "keyed_by": "text"
-  },
-  {
-   "id": "django-string",
-   "repo": "django",
-   "type": "string",
-   "needle": "The user tried to call a sync-only function from an async context.",
-   "key": [
-    {
-     "file": "django/core/exceptions.py"
-    }
-   ],
-   "review": "First literal in the fixed order that occurs exactly once.",
-   "track": "unique",
-   "keyed_by": "text"
-  },
-  {
-   "id": "rust-callers",
-   "repo": "rust",
-   "type": "callers",
-   "target": "print_generics",
-   "file": "src/librustdoc/html/format.rs",
-   "key": [
-    {
-     "file": "src/librustdoc/html/format.rs",
-     "name": "print_impl"
-    },
-    {
-     "file": "src/librustdoc/html/render/mod.rs",
-     "name": "assoc_const"
-    },
-    {
-     "file": "src/librustdoc/html/render/mod.rs",
-     "name": "assoc_type"
-    },
-    {
-     "file": "src/librustdoc/html/render/mod.rs",
-     "name": "assoc_method"
-    },
-    {
-     "file": "src/librustdoc/html/render/print_item.rs",
-     "name": "item_function"
-    },
-    {
-     "file": "src/librustdoc/html/render/print_item.rs",
-     "name": "item_trait"
-    },
-    {
-     "file": "src/librustdoc/html/render/print_item.rs",
-     "name": "item_trait_alias"
-    },
-    {
-     "file": "src/librustdoc/html/render/print_item.rs",
-     "name": "item_type_alias"
-    },
-    {
-     "file": "src/librustdoc/html/render/print_item.rs",
-     "name": "render_into"
-    },
-    {
-     "file": "src/librustdoc/html/render/print_item.rs",
-     "name": "item_constant"
-    },
-    {
-     "file": "src/librustdoc/html/render/print_item.rs",
-     "name": "render_union"
-    },
-    {
-     "file": "src/librustdoc/html/render/print_item.rs",
-     "name": "render_struct"
-    }
-   ],
-   "review": "First in the fixed order. Twelve callers in librustdoc, every site a bare call.",
-   "track": "unique",
-   "keyed_by": "text"
-  },
-  {
-   "id": "rust-impact",
-   "repo": "rust",
-   "type": "impact",
-   "target": "_mm256_fmsubadd_ps",
-   "file": "library/stdarch/crates/core_arch/src/x86/fma.rs",
-   "key": [
-    {
-     "file": "library/stdarch/crates/core_arch/src/x86/avx512f.rs",
-     "name": "_mm256_mask_fmsubadd_ps"
-    },
-    {
-     "file": "library/stdarch/crates/core_arch/src/x86/avx512f.rs",
-     "name": "_mm256_maskz_fmsubadd_ps"
-    },
-    {
-     "file": "library/stdarch/crates/core_arch/src/x86/avx512f.rs",
-     "name": "_mm256_mask3_fmsubadd_ps"
-    },
-    {
-     "file": "library/stdarch/crates/core_arch/src/x86/avx512f.rs",
-     "name": "test_mm256_mask_fmsubadd_ps"
-    },
-    {
-     "file": "library/stdarch/crates/core_arch/src/x86/avx512f.rs",
-     "name": "test_mm256_maskz_fmsubadd_ps"
-    },
-    {
-     "file": "library/stdarch/crates/core_arch/src/x86/avx512f.rs",
-     "name": "test_mm256_mask3_fmsubadd_ps"
-    },
-    {
-     "file": "library/stdarch/crates/core_arch/src/x86/fma.rs",
-     "name": "test_mm256_fmsubadd_ps"
-    }
-   ],
-   "review": "First in the fixed order. Four direct callers, three more through the masked variants.",
-   "track": "unique",
-   "keyed_by": "text"
-  },
-  {
-   "id": "rust-tests",
-   "repo": "rust",
-   "type": "tests",
-   "target": "moniker_to_symbol",
-   "file": "src/tools/rust-analyzer/crates/rust-analyzer/src/cli/scip.rs",
-   "key": [
-    {
-     "file": "src/tools/rust-analyzer/crates/rust-analyzer/src/cli/scip.rs",
-     "name": "basic"
-    },
-    {
-     "file": "src/tools/rust-analyzer/crates/rust-analyzer/src/cli/scip.rs",
-     "name": "operator_overload"
-    },
-    {
-     "file": "src/tools/rust-analyzer/crates/rust-analyzer/src/cli/scip.rs",
-     "name": "symbol_for_trait"
-    },
-    {
-     "file": "src/tools/rust-analyzer/crates/rust-analyzer/src/cli/scip.rs",
-     "name": "symbol_for_trait_alias"
-    },
-    {
-     "file": "src/tools/rust-analyzer/crates/rust-analyzer/src/cli/scip.rs",
-     "name": "symbol_for_trait_constant"
-    },
-    {
-     "file": "src/tools/rust-analyzer/crates/rust-analyzer/src/cli/scip.rs",
-     "name": "symbol_for_trait_type"
-    },
-    {
-     "file": "src/tools/rust-analyzer/crates/rust-analyzer/src/cli/scip.rs",
-     "name": "symbol_for_trait_impl_function"
-    },
-    {
-     "file": "src/tools/rust-analyzer/crates/rust-analyzer/src/cli/scip.rs",
-     "name": "symbol_for_field"
-    },
-    {
-     "file": "src/tools/rust-analyzer/crates/rust-analyzer/src/cli/scip.rs",
-     "name": "symbol_for_param"
-    },
-    {
-     "file": "src/tools/rust-analyzer/crates/rust-analyzer/src/cli/scip.rs",
-     "name": "symbol_for_closure_param"
-    },
-    {
-     "file": "src/tools/rust-analyzer/crates/rust-analyzer/src/cli/scip.rs",
-     "name": "local_symbol_for_local"
-    },
-    {
-     "file": "src/tools/rust-analyzer/crates/rust-analyzer/src/cli/scip.rs",
-     "name": "global_symbol_for_pub_struct"
-    },
-    {
-     "file": "src/tools/rust-analyzer/crates/rust-analyzer/src/cli/scip.rs",
-     "name": "global_symbol_for_pub_struct_reference"
-    },
-    {
-     "file": "src/tools/rust-analyzer/crates/rust-analyzer/src/cli/scip.rs",
-     "name": "symbol_for_type_alias"
-    },
-    {
-     "file": "src/tools/rust-analyzer/crates/rust-analyzer/src/cli/scip.rs",
-     "name": "symbol_for_nested_function"
-    },
-    {
-     "file": "src/tools/rust-analyzer/crates/rust-analyzer/src/cli/scip.rs",
-     "name": "symbol_for_struct_in_function"
-    },
-    {
-     "file": "src/tools/rust-analyzer/crates/rust-analyzer/src/cli/scip.rs",
-     "name": "symbol_for_const_in_function"
-    },
-    {
-     "file": "src/tools/rust-analyzer/crates/rust-analyzer/src/cli/scip.rs",
-     "name": "symbol_for_static_in_function"
-    }
-   ],
-   "review": "First in the fixed order. No test calls the target directly; eighteen reach it through check_symbol.",
-   "track": "unique",
-   "keyed_by": "text"
-  },
-  {
-   "id": "rust-path",
-   "repo": "rust",
-   "type": "path",
-   "source": "collect_nonexhaustive_missing_variants",
-   "target": "is_variant_list_non_exhaustive",
-   "file": "compiler/rustc_middle/src/ty/adt.rs",
-   "source_file": "compiler/rustc_pattern_analysis/src/lints.rs",
-   "key": [
-    {
-     "file": "compiler/rustc_pattern_analysis/src/lints.rs",
-     "name": "collect_nonexhaustive_missing_variants"
-    },
-    {
-     "file": "compiler/rustc_pattern_analysis/src/rustc.rs",
-     "name": "is_foreign_non_exhaustive_enum"
-    },
-    {
-     "file": "compiler/rustc_middle/src/ty/adt.rs",
-     "name": "variant_list_has_applicable_non_exhaustive"
-    },
-    {
-     "file": "compiler/rustc_middle/src/ty/adt.rs",
-     "name": "is_variant_list_non_exhaustive"
-    }
-   ],
-   "review": "First in the fixed order. Shortest chain has three calls across two crates; each hop read.",
-   "track": "unique",
-   "keyed_by": "text"
-  },
-  {
-   "id": "rust-string",
-   "repo": "rust",
-   "type": "string",
-   "needle": "proc-macro crate did not build proc-macro artifact",
-   "key": [
-    {
-     "file": "src/tools/rust-analyzer/crates/base-db/src/input.rs"
-    }
-   ],
-   "review": "First literal in the fixed order that occurs exactly once.",
-   "track": "unique",
-   "keyed_by": "text"
-  },
-  {
-   "id": "axum-callers-typed-1",
-   "repo": "axum",
-   "type": "callers",
-   "track": "typed",
-   "keyed_by": "compiler",
-   "target": "into_make_service_with_connect_info",
-   "file": "axum/src/routing/mod.rs",
-   "line": 537,
-   "key": [
-    {
-     "file": "axum/src/extract/connect_info.rs",
-     "name": "both_mock_and_real_connect_info"
-    },
-    {
-     "file": "axum/src/extract/connect_info.rs",
-     "name": "custom"
-    },
-    {
-     "file": "axum/src/extract/connect_info.rs",
-     "name": "socket_addr"
-    },
-    {
-     "file": "axum/src/serve/mod.rs",
-     "name": "if_it_compiles_it_works"
-    },
-    {
-     "file": "examples/serve-with-hyper/src/main.rs",
-     "name": "serve_with_connect_info"
-    },
-    {
-     "file": "examples/unix-domain-socket/src/main.rs",
-     "name": "server"
-    },
-    {
-     "file": "examples/websockets/src/main.rs",
-     "name": "main"
-    }
-   ],
-   "review": "First in the fixed order. `into_make_service_with_connect_info` is defined five times; the compiler names seven functions that call this one. Each site read."
-  },
-  {
-   "id": "axum-callers-typed-2",
-   "repo": "axum",
-   "type": "callers",
-   "track": "typed",
-   "keyed_by": "compiler",
-   "target": "nest_service",
-   "file": "axum/src/routing/mod.rs",
-   "line": 235,
-   "key": [
-    {
-     "file": "axum/src/extract/matched_path.rs",
-     "name": "cannot_extract_nested_matched_path_in_middleware"
-    },
-    {
-     "file": "axum/src/extract/matched_path.rs",
-     "name": "cannot_extract_nested_matched_path_in_middleware_via_extension"
-    },
-    {
-     "file": "axum/src/extract/matched_path.rs",
-     "name": "extracting_on_nested_handler"
-    },
-    {
-     "file": "axum/src/routing/tests/fallback.rs",
-     "name": "doesnt_panic_if_used_with_nested_router"
-    },
-    {
-     "file": "axum/src/routing/tests/nest.rs",
-     "name": "nest_service_at_empty_path"
-    },
-    {
-     "file": "axum/src/routing/tests/nest.rs",
-     "name": "nest_service_at_root"
-    },
-    {
-     "file": "axum/src/routing/tests/nest.rs",
-     "name": "nest_static_file_server"
-    },
-    {
-     "file": "axum/src/routing/tests/nest.rs",
-     "name": "nest_with_and_without_trailing"
-    },
-    {
-     "file": "axum/src/routing/tests/nest.rs",
-     "name": "nesting_with_root_inner_router"
-    },
-    {
-     "file": "examples/static-file-server/src/main.rs",
-     "name": "calling_serve_dir_from_a_handler"
-    },
-    {
-     "file": "examples/static-file-server/src/main.rs",
-     "name": "two_serve_dirs"
-    },
-    {
-     "file": "examples/static-file-server/src/main.rs",
-     "name": "using_serve_dir"
-    },
-    {
-     "file": "examples/static-file-server/src/main.rs",
-     "name": "using_serve_dir_with_assets_fallback"
-    }
-   ],
-   "review": "Second in the fixed order. `nest_service` is defined on Router and on PathRouter; the compiler names thirteen callers of the Router method."
-  },
-  {
-   "id": "axum-impact-typed",
-   "repo": "axum",
-   "type": "impact",
-   "track": "typed",
-   "keyed_by": "compiler",
-   "target": "route_service",
-   "file": "axum/src/routing/path_router.rs",
-   "line": 128,
-   "key": [
-    {
-     "file": "axum-extra/src/routing/mod.rs",
-     "name": "route_service_with_tsr"
-    },
-    {
-     "file": "axum-extra/src/routing/resource.rs",
-     "name": "works"
-    },
-    {
-     "file": "axum/benches/benches.rs",
-     "name": "main"
-    },
-    {
-     "file": "axum/src/routing/mod.rs",
-     "name": "merge"
-    },
-    {
-     "file": "axum/src/routing/mod.rs",
-     "name": "route_service"
-    },
-    {
-     "file": "axum/src/routing/path_router.rs",
-     "name": "merge"
-    },
-    {
-     "file": "axum/src/routing/tests/fallback.rs",
-     "name": "issue_2072"
-    },
-    {
-     "file": "axum/src/routing/tests/fallback.rs",
-     "name": "issue_2072_outer_fallback_after_merge"
-    },
-    {
-     "file": "axum/src/routing/tests/fallback.rs",
-     "name": "issue_2072_outer_fallback_before_merge"
-    },
-    {
-     "file": "axum/src/routing/tests/fallback.rs",
-     "name": "merge_empty_into_router_with_fallback"
-    },
-    {
-     "file": "axum/src/routing/tests/fallback.rs",
-     "name": "merge_router_with_fallback_into_empty"
-    },
-    {
-     "file": "axum/src/routing/tests/fallback.rs",
-     "name": "merge_router_with_fallback_into_nested_router_with_fallback"
-    },
-    {
-     "file": "axum/src/routing/tests/fallback.rs",
-     "name": "merging_nested_router_with_fallback_into_router_with_fallback"
-    },
-    {
-     "file": "axum/src/routing/tests/fallback.rs",
-     "name": "or"
-    },
-    {
-     "file": "axum/src/routing/tests/merge.rs",
-     "name": "basic"
-    },
-    {
-     "file": "axum/src/routing/tests/merge.rs",
-     "name": "boxed"
-    },
-    {
-     "file": "axum/src/routing/tests/merge.rs",
-     "name": "layer"
-    },
-    {
-     "file": "axum/src/routing/tests/merge.rs",
-     "name": "layer_and_handle_error"
-    },
-    {
-     "file": "axum/src/routing/tests/merge.rs",
-     "name": "many_ors"
-    },
-    {
-     "file": "axum/src/routing/tests/merge.rs",
-     "name": "middleware_that_return_early"
-    },
-    {
-     "file": "axum/src/routing/tests/merge.rs",
-     "name": "multiple_ors_balanced_differently"
-    },
-    {
-     "file": "axum/src/routing/tests/merge.rs",
-     "name": "nested_or"
-    },
-    {
-     "file": "axum/src/routing/tests/merge.rs",
-     "name": "nesting"
-    },
-    {
-     "file": "axum/src/routing/tests/merge.rs",
-     "name": "nesting_and_seeing_the_right_uri"
-    },
-    {
-     "file": "axum/src/routing/tests/merge.rs",
-     "name": "nesting_and_seeing_the_right_uri_at_more_levels_of_nesting"
-    },
-    {
-     "file": "axum/src/routing/tests/merge.rs",
-     "name": "nesting_and_seeing_the_right_uri_ors_with_multi_segment_uris"
-    },
-    {
-     "file": "axum/src/routing/tests/merge.rs",
-     "name": "nesting_and_seeing_the_right_uri_ors_with_nesting"
-    },
-    {
-     "file": "axum/src/routing/tests/merge.rs",
-     "name": "or_with_route_following"
-    },
-    {
-     "file": "axum/src/routing/tests/merge.rs",
-     "name": "services"
-    },
-    {
-     "file": "axum/src/routing/tests/mod.rs",
-     "name": "explicitly_set_state"
-    },
-    {
-     "file": "axum/src/routing/tests/mod.rs",
-     "name": "merging_routers_with_fallbacks_panics"
-    },
-    {
-     "file": "axum/src/routing/tests/mod.rs",
-     "name": "merging_routers_with_same_paths_but_different_methods"
-    },
-    {
-     "file": "axum/src/routing/tests/mod.rs",
-     "name": "merging_with_overlapping_method_routes"
-    },
-    {
-     "file": "axum/src/routing/tests/mod.rs",
-     "name": "routing_to_router_panics"
-    },
-    {
-     "file": "axum/src/routing/tests/nest.rs",
-     "name": "nested_service_sees_stripped_uri"
-    },
-    {
-     "file": "examples/routes-and-handlers-close-together/src/main.rs",
-     "name": "main"
-    },
-    {
-     "file": "examples/static-file-server/src/main.rs",
-     "name": "main"
-    },
-    {
-     "file": "examples/static-file-server/src/main.rs",
-     "name": "using_serve_file_from_a_route"
-    }
-   ],
-   "review": "First in the fixed order. Every function that reaches PathRouter::route_service through any number of calls: 38, by the compiler's call edges."
-  },
-  {
-   "id": "axum-tests-typed",
-   "repo": "axum",
-   "type": "tests",
-   "track": "typed",
-   "keyed_by": "compiler",
-   "target": "fallback",
-   "file": "axum/src/routing/method_routing.rs",
-   "line": 654,
-   "key": [
-    {
-     "file": "axum/src/extract/matched_path.rs",
-     "name": "doesnt_panic_if_router_called_from_wildcard_route"
-    },
-    {
-     "file": "axum/src/extract/ws.rs",
-     "name": "rejects_http_1_0_requests"
-    },
-    {
-     "file": "axum/src/routing/method_routing.rs",
-     "name": "allow_header_any"
-    },
-    {
-     "file": "axum/src/routing/method_routing.rs",
-     "name": "allow_header_with_fallback"
-    },
-    {
-     "file": "axum/src/routing/method_routing.rs",
-     "name": "allow_header_with_fallback_that_sets_allow"
-    },
-    {
-     "file": "axum/src/routing/method_routing.rs",
-     "name": "fallback_accessing_state"
-    },
-    {
-     "file": "axum/src/routing/tests/fallback.rs",
-     "name": "mna_fallback_with_existing_fallback"
-    }
-   ],
-   "review": "Second in the fixed order; the first, route_service, is already the impact target. `fallback` is defined five times; seven tests reach this one within two calls."
-  }
- ]
+  ]
 }

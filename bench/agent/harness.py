@@ -219,7 +219,7 @@ def spend(run_id, label, budget):
 def prompt_for(task, repo):
     kind = task["type"]
     fields = dict(task)
-    typed = task.get("track") == "typed"
+    typed = task.get("track") in ("typed", "hard")
     rules = TEST_RULE_TYPED if typed else TEST_RULE
     fields["test_rule"] = rules.get(repo["language"], "")
     if "line" in task:
@@ -781,22 +781,27 @@ def tool_surface(arm, checkout):
 def gate(args):
     """The M3 exit check: is the arm better than grep-only, at no more cost?
 
-    Grep-only's score for a task and tier is the mean of its scores in the
-    baseline runs. See README.md, "The surface gate".
+    A pair is a task and a tier. Each side's score for a pair is its mean
+    over the runs named for it that hold the pair. See README.md, "The
+    surface gate" and "Amendment after run 4".
     """
-    ours = [r for r in collect(args.run) if r["arm"] == args.arm and r["type"] in STRUCTURAL]
-    baseline = collections.defaultdict(list)
-    for run_id in args.baseline:
-        for r in collect(run_id):
-            if r["arm"] == "grep" and r["type"] in STRUCTURAL:
-                baseline[(r["task"], r["tier"])].append(r)
-    pairs = [(r, baseline[(r["task"], r["tier"])]) for r in ours if baseline[(r["task"], r["tier"])]]
+    def by_pair(run_ids, arm):
+        found = collections.defaultdict(list)
+        for run_id in run_ids:
+            for r in collect(run_id):
+                if r["arm"] == arm and r["type"] in STRUCTURAL:
+                    found[(r["task"], r["tier"])].append(r)
+        return found
+
+    ours, baseline = by_pair(args.run, args.arm), by_pair(args.baseline, "grep")
+    pairs = [(ours[key], baseline[key]) for key in ours if baseline[key]]
     if not pairs:
-        sys.exit(f"no runs of `{args.arm}` in {args.run} to compare")
-    differences = [r["score"] - mean([g["score"] for g in grep]) for r, grep in pairs]
+        sys.exit(f"no runs of `{args.arm}` in {', '.join(args.run)} to compare")
+    score = lambda rows: mean([r["score"] for r in rows])  # noqa: E731
+    differences = [score(mine) - score(grep) for mine, grep in pairs]
     p_value = paired_permutation(differences)
-    accuracy = mean([r["score"] for r, _ in pairs])
-    grep_accuracy = mean([mean([g["score"] for g in grep]) for _, grep in pairs])
+    accuracy = mean([score(mine) for mine, _ in pairs])
+    grep_accuracy = mean([score(grep) for _, grep in pairs])
     checks = [(
         "structural accuracy above grep-only, p < 0.05",
         mean(differences) > 0 and p_value < 0.05,
@@ -806,8 +811,8 @@ def gate(args):
         f"p = {p_value:.4f}",
     )]
     for size in ("medium", "large"):
-        mine = [r["billed_tokens"] for r, _ in pairs if r["size"] == size]
-        theirs = [g["billed_tokens"] for r, grep in pairs if r["size"] == size for g in grep]
+        mine = [r["billed_tokens"] for rows, _ in pairs for r in rows if r["size"] == size]
+        theirs = [g["billed_tokens"] for _, grep in pairs for g in grep if g["size"] == size]
         if not mine:
             checks.append((f"median billed tokens no higher, {size}", False, "no runs"))
             continue
@@ -821,7 +826,10 @@ def gate(args):
     count, size = tool_surface(arm, common.checkout_path(common.load_repos(["small"])[0]))
     checks.append(("at most 5 tools in at most 4 KB", count <= 5 and size <= 4000, f"{count} tools, {size:,} bytes"))
 
-    print(f"Surface gate: `{args.arm}` in {args.run} against grep-only in {', '.join(args.baseline)}\n")
+    print(
+        f"Surface gate: `{args.arm}` in {', '.join(args.run)} "
+        f"against grep-only in {', '.join(args.baseline)}\n"
+    )
     print("| Check | Result | Measured |\n|---|---|---|")
     for name, passed, detail in checks:
         print(f"| {name} | {'PASS' if passed else 'FAIL'} | {detail} |")
@@ -852,7 +860,7 @@ def main():
     p.add_argument("second")
     p = sub.add_parser("gate", help="is an arm better than grep-only at no more cost?")
     p.add_argument("--arm", required=True)
-    p.add_argument("--run", required=True, help="run holding the arm's results")
+    p.add_argument("--run", nargs="+", required=True, help="runs holding the arm's results")
     p.add_argument("--baseline", nargs="+", required=True, help="runs holding grep-only's results")
     args = parser.parse_args()
     commands = {"prepare": prepare, "run": run, "report": report, "compare": compare, "gate": gate}

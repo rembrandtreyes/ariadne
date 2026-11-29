@@ -1,0 +1,27 @@
+{
+  "source": "https://raw.githubusercontent.com/EvanLi/Github-Ranking/master/Top100/Rust.md",
+  "read": "2026-11-29",
+  "note": "The first 60 rows, in the order given: rank, repository, stars.",
+  "rows": [
+    [1, "ultraworkers/claw-code", 194700], [2, "farion1231/cc-switch", 157844], [3, "openai/codex", 136715],
+    [4, "rustdesk/rustdesk", 131969], [5, "rust-lang/rust", 122505], [6, "pbakaus/impeccable", 118589],
+    [7, "tauri-apps/tauri", 113235], [8, "denoland/deno", 108986], [9, "ruvnet/RuView", 105444],
+    [10, "oven-sh/bun", 97029], [11, "zed-industries/zed", 95929], [12, "astral-sh/uv", 92686],
+    [13, "rtk-ai/rtk", 88140], [14, "storytold/photocraft", 82022], [15, "unionlabs/union", 73703],
+    [16, "dani-garcia/vaultwarden", 71784], [17, "BurntSushi/ripgrep", 70473], [18, "LadybirdBrowser/ladybird", 69858],
+    [19, "openinterpreter/openinterpreter", 68998], [20, "alacritty/alacritty", 66360], [21, "warpdotdev/warp", 66167],
+    [22, "rust-lang/rustlings", 64849], [23, "tw93/Pake", 64106], [24, "sharkdp/bat", 61563],
+    [25, "FuelLabs/sway", 61319], [26, "starship/starship", 60991], [27, "rust-unofficial/awesome-rust", 60897],
+    [28, "meilisearch/meilisearch", 60036], [29, "typst/typst", 57513], [30, "aaif-goose/goose", 57113],
+    [31, "FuelLabs/fuel-core", 56731], [32, "lencx/ChatGPT", 54687], [33, "vercel-labs/agent-browser", 54513],
+    [34, "herdrdev/herdr", 53439], [35, "astral-sh/ruff", 51514], [36, "bevyengine/bevy", 50076],
+    [37, "helix-editor/helix", 47092], [38, "janhq/jan", 46271], [39, "juspay/hyperswitch", 45939],
+    [40, "storytold/craft-anything", 45279], [41, "sharkdp/fd", 45270], [42, "parcel-bundler/parcel", 44031],
+    [43, "sxyazi/yazi", 43714], [44, "GyulyVGC/sniffnet", 43376], [45, "tinyhumansai/openhuman", 42947],
+    [46, "FuelLabs/fuels-rs", 42909], [47, "storytold/artcraft", 42627], [48, "codewhale-hq/Codewhale", 41223],
+    [49, "nushell/nushell", 41165], [50, "ajeetdsouza/zoxide", 40841], [51, "cjpais/Handy", 40662],
+    [52, "pola-rs/polars", 40568], [53, "DioxusLabs/dioxus", 39950], [54, "spacedriveapp/spacedrive", 39634],
+    [55, "AlexsJones/llmfit", 39470], [56, "lapce/lapce", 39138], [57, "servo/servo", 38695],
+    [58, "firecracker-microvm/firecracker", 38266], [59, "h4ckf0r0day/obscura", 37994], [60, "block/buzz", 37830]
+  ]
+}

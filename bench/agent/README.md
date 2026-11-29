@@ -293,6 +293,29 @@ target and the next candidate in order takes its place, and the log says so.
 **No arm, Ariadne included, is queried about a target before `tasks.json`
 holds it.**
 
+*What the rules gave* (`results/hard-track.json` has every step):
+
+- **Repositories:** `pbakaus/impeccable` (rank 6, 552 Rust files),
+  `tauri-apps/tauri` (rank 7, 337) and `astral-sh/uv` (rank 12, 772).
+  Skipped on the way for the compiler index: `rustdesk/rustdesk` (a
+  workspace member depends on a git submodule) and `ruvnet/RuView` (no
+  Cargo workspace at its root, so the index is empty). The indexer is the
+  stable toolchain's rust-analyzer, called by its path for every
+  repository; through rustup's proxy a repository that pins its own
+  toolchain is handed that toolchain's, which need not have one.
+- **Fourteen tasks:** five in impeccable, three in tauri, six in uv. tauri
+  has two `callers` candidates and no `impact` candidate; impeccable has
+  one `impact` candidate.
+- **One more exclusion, found by reading the keys.** In uv the compiler
+  index names `uvx.rs::run` as a caller of `Cache::root`, where `lib.rs::run`
+  calls it: the package's library and its binaries define `run` under one
+  symbol. A target whose key rests on a symbol defined in more than one
+  place is now left out, and the next candidate in order took the place of
+  five targets. The four typed tasks on axum were checked for the same:
+  their keys do not change.
+- Every one of the 250 key entries is a function of the named file, and
+  every caller in a `callers` key holds a call by that name.
+
 **Runs.** `run-5` runs `grep` and `ariadne` on the new tasks, both tiers.
 `codegraph` and `codebase-memory-mcp` run on them afterwards; they do not
 enter the gate.
