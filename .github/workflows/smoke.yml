@@ -28,6 +28,20 @@ jobs:
       - name: Installer and server, end to end
         run: cargo test --test test_e2e --test test_install
 
+  plugins:
+    name: parser plugins
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: plugins
+      - name: Build the example plugin, install it, index with it
+        run: cargo test --features plugins --test test_plugins
+
   check:
     name: ariadne check against main
     runs-on: ubuntu-latest
