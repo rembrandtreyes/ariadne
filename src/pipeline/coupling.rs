@@ -23,48 +23,24 @@ pub fn analyze_coupling(db: &Database, root: &Path) -> anyhow::Result<()> {
         }
     };
 
-    // Walk the commit history (limited to recent commits for performance)
-    let mut revwalk = repo.revwalk()?;
-    revwalk.push_head()?;
-    revwalk.set_sorting(git2::Sort::TIME)?;
+    // Walk the commit history (limited to recent commits for performance).
+    // History is read as far as it goes: a repository with no commit yet
+    // has none, and in a shallow clone a commit can name a parent that is
+    // not there. Neither is a reason to fail an index of the working tree.
+    let Some(mut revwalk) = head_walk(&repo) else {
+        return Ok(());
+    };
 
     let mut commit_files: Vec<Vec<String>> = Vec::new();
     let max_commits = 500;
-    let mut count = 0;
 
-    for oid in revwalk {
-        if count >= max_commits {
+    for oid in revwalk.by_ref().take(max_commits) {
+        let Some(files_in_commit) = oid.ok().and_then(|oid| changed_files(&repo, oid)) else {
             break;
-        }
-        let oid = oid?;
-        let commit = repo.find_commit(oid)?;
-
-        if commit.parent_count() == 0 {
-            count += 1;
-            continue;
-        }
-
-        let parent = commit.parent(0)?;
-        let diff = repo.diff_tree_to_tree(Some(&parent.tree()?), Some(&commit.tree()?), None)?;
-
-        let mut files_in_commit = Vec::new();
-        diff.foreach(
-            &mut |delta, _| {
-                if let Some(path) = delta.new_file().path() {
-                    files_in_commit.push(path.to_string_lossy().to_string());
-                }
-                true
-            },
-            None,
-            None,
-            None,
-        )?;
-
+        };
         if files_in_commit.len() > 1 && files_in_commit.len() <= 20 {
             commit_files.push(files_in_commit);
         }
-
-        count += 1;
     }
 
     // Count co-changes between file pairs
@@ -118,4 +94,39 @@ pub fn analyze_coupling(db: &Database, root: &Path) -> anyhow::Result<()> {
     }
 
     Ok(())
+}
+
+/// A walk from HEAD, newest first; `None` when there is no commit to start at.
+fn head_walk(repo: &git2::Repository) -> Option<git2::Revwalk<'_>> {
+    let mut revwalk = repo.revwalk().ok()?;
+    revwalk.push_head().ok()?;
+    revwalk.set_sorting(git2::Sort::TIME).ok()?;
+    Some(revwalk)
+}
+
+/// The files a commit changed against its first parent: empty for a root
+/// commit, `None` when the commit, its parent or a tree cannot be read.
+fn changed_files(repo: &git2::Repository, oid: git2::Oid) -> Option<Vec<String>> {
+    let commit = repo.find_commit(oid).ok()?;
+    if commit.parent_count() == 0 {
+        return Some(Vec::new());
+    }
+    let parent = commit.parent(0).ok()?;
+    let diff = repo
+        .diff_tree_to_tree(Some(&parent.tree().ok()?), Some(&commit.tree().ok()?), None)
+        .ok()?;
+    let mut files = Vec::new();
+    diff.foreach(
+        &mut |delta, _| {
+            if let Some(path) = delta.new_file().path() {
+                files.push(path.to_string_lossy().to_string());
+            }
+            true
+        },
+        None,
+        None,
+        None,
+    )
+    .ok()?;
+    Some(files)
 }

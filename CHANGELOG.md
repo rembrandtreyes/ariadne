@@ -241,6 +241,14 @@ has the method, the limits, and the check that was not met.
 
 ### Fixed
 
+**A repository with no commit yet, or a worktree of a shallow clone, could
+not be indexed** — the co-change phase walked history from `HEAD` and
+failed the whole index when there was no `HEAD` to start at (`git init`,
+then `ariadne index` or `ariadne install`) or when a commit named a parent
+that is not in the clone. History is now read as far as it goes and the
+index is built either way. Found by indexing a worktree of a
+one-commit-deep clone for the edit benchmark.
+
 **`type = "no-circular"` rules flagged every import** — the rule type was
 never read, so the README's own example, `from = "src/**"`, `to =
 "src/**"`, `type = "no-circular"`, reported each import inside `src/` as a
