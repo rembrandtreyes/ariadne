@@ -60,43 +60,54 @@ Three open-source code-graph servers lead this field. The table records what eac
 
 ## Install
 
-**Cargo (from git):**
+In your project, one command sets up your coding agent and builds the index:
+
+```bash
+ariadne install
+```
+
+It writes the MCP server entry each agent reads and a marked section in the project's instruction file (`CLAUDE.md` or `AGENTS.md`) saying when to use the tools. Claude Code, Cursor and Codex CLI are set up when found on the machine; `--agent` names others, `--dry-run` prints every file as it would be and writes nothing, and `ariadne uninstall` removes exactly what was added. Then start your agent and ask it who calls a function.
+
+To get the `ariadne` binary:
+
+**macOS and Linux**
+```bash
+curl -fsSL https://raw.githubusercontent.com/rembrandtreyes/ariadne/main/install.sh | bash
+```
+
+**Windows (PowerShell)**
+```powershell
+irm https://raw.githubusercontent.com/rembrandtreyes/ariadne/main/install.ps1 | iex
+```
+
+**npm**
+```bash
+npx ariadne-graph install
+```
+
+**Cargo**
 ```bash
 cargo install --git https://github.com/rembrandtreyes/ariadne
 ```
 
-> Not on crates.io yet — the `ariadne` crate name belongs to the
-> (excellent, unrelated) diagnostics library. A publish under a distinct
-> package name is planned; the binary will stay `ariadne`.
-
-**From source:**
-```bash
-git clone https://github.com/rembrandtreyes/ariadne
-cd ariadne
-cargo build --release
-```
-
-There are no prebuilt binaries or package-manager installs yet.
+> **No release has been tagged yet.** Until one is, `install.sh` and Cargo build from source, which needs a Rust toolchain; the PowerShell script, the npm package and the Homebrew formula in `homebrew/` need a release and do not work yet. The installers check every download against the release's `checksums.txt`.
+>
+> The crate will be published as `ariadne-graph`: the `ariadne` name on crates.io belongs to the (excellent, unrelated) diagnostics library. The binary is `ariadne` either way.
 
 ## Quick Start
 
 ```bash
-# Index your codebase
+# Set up your agent and build the index (once per project)
+ariadne install
+
+# Or use it from the command line
 ariadne index .
-
-# Search for any symbol
 ariadne search "UserService"
-
-# See what breaks if you change a function
 ariadne blast-radius "auth::validate_token" --depth 5
-
-# Find dead code
 ariadne dead-code --json
-
-# Which tests need to run for your changes?
 ariadne affected-tests --diff origin/main..HEAD
 
-# Start the MCP server for your AI agent
+# The MCP server your agent starts; it builds and follows the index itself
 ariadne serve
 
 # Launch the visual dashboard
@@ -132,7 +143,7 @@ severity = "error"
 ```
 
 ### MCP Integration
-Ariadne speaks the Model Context Protocol natively. Point your AI agent at Ariadne and it gains full codebase awareness:
+Ariadne speaks the Model Context Protocol over stdio. `ariadne install` registers it with your agent; by hand, the entry is:
 
 ```json
 {
@@ -184,30 +195,24 @@ parse-file: func(source: string, file-path: string) -> parse-result;
 ```
 
 ### File Watcher
-Keep your index fresh automatically. Ariadne watches for file changes and incrementally re-indexes only what changed — one transaction per save batch, honoring the same exclude rules as full indexing. Each batch re-resolves imports, calls, heritage, entry points, dead code, and execution flows; the heavier analytical layers (coupling, git history, communities) refresh on the next full `ariadne index`.
-
-```bash
-ariadne watch --serve
-```
+`ariadne serve` keeps the index current by itself. It builds the index when there is none, catches up with files changed since the last run, and then follows file changes: one transaction per save batch, honoring the same exclude rules as full indexing. Each batch re-resolves imports, calls, heritage, entry points, dead code, and execution flows; the heavier analytical layers (coupling, git history, communities) refresh on the next full `ariadne index`. `--no-watch` turns the following off; `ariadne watch` follows changes without serving.
 
 ## Claude Code Integration
 
-Ariadne is purpose-built for AI coding agents. Add it to Claude Code's MCP config and your agent gains full codebase awareness — no more blind grep loops.
-
-**`~/.claude/claude_desktop_config.json` (or Claude Code MCP settings):**
-
-```json
-{
-  "mcpServers": {
-    "ariadne": {
-      "command": "ariadne",
-      "args": ["serve"]
-    }
-  }
-}
+```bash
+ariadne install
 ```
 
-Run `ariadne index .` once in your project root first. The MCP server reads from the local `.ariadne.db` index.
+in the project writes `.mcp.json` and a marked section in `CLAUDE.md`. Claude Code asks once whether to trust the project's MCP server, then starts `ariadne serve` itself; nothing has to be indexed or kept running by hand.
+
+As a plugin instead, with the MCP server, a skill and a session hook:
+
+```
+/plugin marketplace add rembrandtreyes/ariadne
+/plugin install ariadne@ariadne
+```
+
+The plugin starts the `ariadne` binary, which has to be on `PATH`.
 
 ### Available MCP Tools
 
@@ -250,57 +255,38 @@ impact(symbol: "generatePost", depth: 2)
 
 ### Keep your index fresh
 
-Run Ariadne as a background service that watches for file changes and keeps the MCP server alive:
-
-```bash
-ariadne watch --serve
-```
-
-This does two things at once: re-indexes only changed files when they save, and keeps the MCP server resident so queries skip process start-up. [Performance](#performance) has measured figures for both.
-
-For CI or one-shot use, `ariadne serve` starts the server against a static index.
+Nothing to do: the server your agent starts catches the index up with the working tree and then follows file changes. An answer that mentions a file edited since it was indexed says so in a `stale` block. [Performance](#performance) has measured figures for indexing and re-indexing.
 
 ### Steer your AI agent
 
-Claude Code and other MCP-compatible agents will pick up Ariadne's tools automatically. Adding a `CLAUDE.md` (or equivalent project instruction file) makes their tool preference consistent:
+`ariadne install` adds this between `<!-- ariadne:start -->` and `<!-- ariadne:end -->` in `CLAUDE.md` (and `AGENTS.md` for Cursor and Codex CLI), and replaces it in place when run again:
 
 ```markdown
-# Code structure — ask Ariadne first
+## Ariadne
 
-Ariadne is indexed for this codebase. For questions about structure, call
-its MCP tools before searching text: they resolve calls by type and answer
-in one call.
+This repository has an Ariadne call-graph index, served as the `ariadne` MCP tools.
+Call them first, before Grep or Read, for questions about how code is connected:
 
-| Question                                  | Tool      |
-|-------------------------------------------|-----------|
-| Who calls X? What breaks if X changes?    | `impact`  |
-| Which tests reach X?                      | `impact`  |
-| How does A reach B? What does A call?     | `trace`   |
-| Where is X defined? What is in this file? | `explore` |
-| Dead code, cycles, hotspots, rules        | `audit`   |
-
-Use the built-in tools for string literals and comments, for reading an
-implementation in full, and for editing: Ariadne is read-only.
+- `impact`: who calls a function, what a change to it breaks, which tests reach it
+- `trace`: how one function reaches another, or what a function calls
+- `explore`: where a function, method or type is defined, with its source
+- `audit`: dead code, call cycles, hotspots, architecture rules
 ```
 
 ### Setup checklist
 
 ```bash
-# 1. Index your project (run once per project, re-run after major changes)
-ariadne index .
+# 1. In the project: set up the agent, build the index
+ariadne install
 
-# 2. Add to .gitignore — the DB is local, not for committing
-echo ".ariadne.db" >> .gitignore
+# 2. The index is local, not for committing
+echo ".ariadne.db*" >> .gitignore
 
-# 3. Start the watch server (persistent MCP + live re-index)
-ariadne watch --serve
-
-# 4. Verify Claude Code sees the tools — in a Claude Code session:
-#    "List the available Ariadne MCP tools"
+# 3. In a Claude Code session: "List the available Ariadne MCP tools"
 #    Should return: impact, trace, explore, audit
 ```
 
-Add `ariadne watch --serve` to your project's dev startup script (Makefile, `package.json` scripts, Procfile) so it runs alongside your dev server.
+Cursor's and Codex CLI's file formats were written from their public documentation and are not exercised by this repository's tests the way Claude Code's is; `--dry-run` shows what would be written.
 
 ## How It Works
 

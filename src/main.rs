@@ -121,6 +121,13 @@ enum Commands {
         path: Option<PathBuf>,
     },
 
+    /// Run by a coding agent's hooks; prints context for the agent
+    #[command(hide = true)]
+    Hook {
+        /// The hook event, such as `session-start`
+        event: String,
+    },
+
     /// Start the MCP server for AI agent integration
     Serve {
         /// Not supported: HTTP/SSE transport is deliberately disabled (it
@@ -303,6 +310,7 @@ async fn main() -> anyhow::Result<()> {
             dry_run,
             path,
         } => commands::install::cmd_uninstall(path.as_deref(), &agent, dry_run),
+        Commands::Hook { event } => commands::hook::cmd_hook(&event),
         Commands::ExportScip { output } => commands::serve::cmd_export_scip(&output),
         Commands::Plugin { action } => commands::plugin::cmd_plugin(action),
         #[cfg(feature = "lsp")]

@@ -1,0 +1,13 @@
+{
+  "name": "ariadne",
+  "owner": {
+    "name": "Ariadne contributors"
+  },
+  "plugins": [
+    {
+      "name": "ariadne",
+      "source": "./plugin",
+      "description": "A call graph of your repository for Claude Code: impact, trace, explore, audit."
+    }
+  ]
+}

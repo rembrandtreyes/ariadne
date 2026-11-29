@@ -698,6 +698,39 @@ fn install_without_index_then_uninstall() {
     assert!(!repo.path().join("CLAUDE.md").exists());
 }
 
+/// A hook is run by the agent: it prints one line of context, and never
+/// fails the session, whatever state the repository is in.
+#[test]
+fn the_session_start_hook_says_what_the_session_has() {
+    let repo = repo(STORE_REPO);
+    let hook = |args: &[&str]| -> String {
+        let out = Command::new(bin())
+            .args(args)
+            .current_dir(repo.path())
+            .env_remove("CLAUDE_PROJECT_DIR")
+            .output()
+            .expect("failed to run ariadne");
+        assert!(out.status.success(), "a hook must exit 0");
+        String::from_utf8_lossy(&out.stdout).to_string()
+    };
+
+    let before = hook(&["hook", "session-start"]);
+    assert!(before.contains("`impact`"), "{before}");
+    assert!(before.contains("built on the first question"), "{before}");
+    assert_eq!(before.lines().count(), 1, "one line of context: {before}");
+    assert!(
+        !repo.path().join(".ariadne.db").exists(),
+        "a hook does not build the index"
+    );
+
+    index(repo.path());
+    let after = hook(&["hook", "session-start"]);
+    assert!(after.contains("symbols in 1 file."), "{after}");
+
+    // An event from a newer agent is not an error.
+    assert_eq!(hook(&["hook", "some-future-event"]), "");
+}
+
 #[cfg(unix)]
 #[test]
 fn baseline_script_reports_edge_counts_for_the_built_binary() {

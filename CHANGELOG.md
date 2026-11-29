@@ -9,6 +9,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+**The crate is named `ariadne-graph`** — for publishing; `ariadne` on
+crates.io is another project. The library is still `ariadne`, the binary
+still `ariadne`, and `cargo install --git` works as before.
+
 **Four MCP tools in place of 32** — `ariadne serve` now lists `impact`,
 `trace`, `explore` and `audit`. Each answers a whole question in one call:
 
@@ -174,6 +178,22 @@ there, instead of exiting with "Run `ariadne index` first". It then follows
 file changes by itself; `--no-watch` turns that off. `--path` names the
 repository; without it the server uses the directory the client names in
 `CLAUDE_PROJECT_DIR`, else the current one.
+
+**Ways to get the binary, each checked before it is used** — `install.sh`
+(macOS, Linux) and the new `install.ps1` (Windows) download a release
+binary and refuse it unless it matches the release's `checksums.txt`. The
+`npm/` directory is the `ariadne-graph` package (`npx ariadne-graph
+install`), which does the same on install. The Homebrew formula is filled
+from `checksums.txt` by `scripts/release/update_formula.py`. The release
+workflow writes `checksums.txt` and, on any push that touches these files,
+builds the five binaries and runs every installer against them without
+publishing. None of the downloads work until a release is tagged;
+`install.sh` builds from source until then.
+
+**A Claude Code plugin** — `plugin/` bundles the MCP server entry, a skill
+that says how to read the answers, and a session-start hook. The
+repository is its own marketplace: `/plugin marketplace add
+rembrandtreyes/ariadne`, then `/plugin install ariadne@ariadne`.
 
 **Agent benchmark results** — `bench/agent/` now holds five runs of a
 headless coding agent on 30 structural tasks over six pinned repositories.

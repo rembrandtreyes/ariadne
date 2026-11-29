@@ -1,0 +1,8 @@
+{
+  "mcpServers": {
+    "ariadne": {
+      "command": "ariadne",
+      "args": ["serve"]
+    }
+  }
+}
