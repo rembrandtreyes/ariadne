@@ -89,6 +89,9 @@ pub const NULLABLE: &str = "?";
 pub const NON_NULL: &str = "#nonnull";
 /// A function type.
 pub const FUNCTION: &str = "->";
+/// Name of the pseudo call that owns a lambda written where a function
+/// type is declared (`val f: (A) -> B = { … }`): the type is its facts.
+pub const TYPED: &str = "#typed";
 /// `*` among type arguments: some type, not said which.
 pub const STAR: &str = "*";
 /// Prefix of the decorator a class carries when its primary constructor is
@@ -1083,7 +1086,8 @@ impl<'a> Walker<'a> {
                     if let Some(last) = out.last_mut() {
                         last.has_default = true;
                     }
-                    self.expr(child);
+                    let declared = out.last().map(|p| p.ty.clone());
+                    self.typed_value(child, declared.as_ref());
                 }
                 _ => {}
             }
@@ -1284,11 +1288,11 @@ impl<'a> Walker<'a> {
                             index,
                             kind: DefKind::Property,
                         });
-                        self.expr(default);
+                        self.typed_value(default, Some(&ty));
                         self.defs.pop();
                     }
                     None => {
-                        self.expr(default);
+                        self.typed_value(default, Some(&ty));
                     }
                 }
             }
@@ -1525,8 +1529,12 @@ impl<'a> Walker<'a> {
             declarations.remove(0);
         }
         if local || destructured {
+            let written = match declarations.as_slice() {
+                [only] if !destructured => self.variable(*only).1,
+                _ => None,
+            };
             let value = match (initializer, delegate) {
-                (Some(init), _) => self.expr(init),
+                (Some(init), _) => self.typed_value(init, written.as_ref()),
                 (None, Some(delegate)) => self.delegate(delegate),
                 (None, None) => TypeExpr::Unknown,
             };
@@ -1571,7 +1579,7 @@ impl<'a> Walker<'a> {
             kind: DefKind::Property,
         });
         let mut value = match (initializer, delegate) {
-            (Some(init), _) => Some(self.expr(init)),
+            (Some(init), _) => Some(self.typed_value(init, declared.as_ref())),
             (None, Some(delegate)) => Some(self.delegate(delegate)),
             (None, None) => None,
         };
@@ -2882,6 +2890,39 @@ impl<'a> Walker<'a> {
             name,
             qualifier: Vec::new(),
             receiver: Some(Box::new(TypeExpr::Tuple(facts(&args)))),
+        }
+    }
+
+    /// A value written where a type is declared. A lambda there has the
+    /// parameters and the receiver that the declared function type names.
+    fn typed_value(&mut self, node: Node, declared: Option<&TypeExpr>) -> TypeExpr {
+        let function = declared
+            .map(|ty| match ty {
+                TypeExpr::Named { path, args } if path.len() == 1 && path[0] == NULLABLE => {
+                    args.first().unwrap_or(ty)
+                }
+                other => other,
+            })
+            .filter(|ty| {
+                matches!(ty, TypeExpr::Named { path, .. } if path.first().is_some_and(|p| p == FUNCTION))
+            });
+        let is_lambda = matches!(node.kind(), "lambda_literal" | "annotated_lambda");
+        match function {
+            Some(function) if is_lambda => {
+                let owner = TypeExpr::Bound(vec![TypeExpr::Call {
+                    form: CallForm::Free,
+                    name: TYPED.to_string(),
+                    qualifier: vec![
+                        TYPED.to_string(),
+                        format!("#d{}", self.defs.len()),
+                        format!("#l{}", self.lambdas.len()),
+                    ],
+                    receiver: Some(Box::new(function.clone())),
+                }]);
+                self.lambda(node, Some(owner));
+                marker(LAMBDA)
+            }
+            _ => self.expr(node),
         }
     }
 

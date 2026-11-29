@@ -2024,3 +2024,37 @@ fn what_the_library_gives_where_the_language_fixes_it() {
         ]
     );
 }
+
+#[test]
+fn a_lambda_written_where_a_function_type_is_declared_has_its_parameters_and_receiver() {
+    let rows = sqlite_lines(&[(
+        "src/A.kt",
+        "package app\n\
+         class Spec {\n\
+         \x20 fun emit() {}\n\
+         }\n\
+         class Writer {\n\
+         \x20 fun line() {}\n\
+         }\n\
+         fun line() {}\n\
+         val each: (Spec) -> Unit = { it.emit() }\n\
+         val block: Writer.() -> Unit = { line() }\n\
+         fun all(each: (Spec) -> Unit = { it.emit() }, last: Writer.(Spec) -> Unit = { spec -> spec.emit() }) {\n\
+         \x20 val local: (Spec) -> Unit = { spec -> spec.emit() }\n\
+         \x20 val plain = { line() }\n\
+         }\n",
+    )]);
+    assert_eq!(
+        rows,
+        [
+            (9, Some(3)),
+            // `this` is a `Writer` there: its `line`, not the one above.
+            (10, Some(6)),
+            (11, Some(3)),
+            (11, Some(3)),
+            (12, Some(3)),
+            // No type is declared: no receiver.
+            (13, Some(8)),
+        ]
+    );
+}

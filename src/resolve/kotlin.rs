@@ -18,7 +18,7 @@ use std::rc::Rc;
 
 use crate::parse::kotlin::{
     CONSTRUCTOR, CONTEXT, FUNCTION, INT, LAMBDA, LOCAL_FN, NON_NULL, NULL, NULLABLE, STAR, SUPER,
-    THIS, TRAILING, UNREAD,
+    THIS, TRAILING, TYPED, UNREAD,
 };
 use crate::parse::types::{BindingKind, CallForm, Language, TypeExpr};
 
@@ -1212,6 +1212,19 @@ impl<'m> KotlinResolver<'m> {
             return LambdaShape {
                 receiver: Some(self.eval(facts, ctx)),
                 params: Vec::new(),
+            };
+        }
+        if name == TYPED {
+            // A lambda written where a function type is declared.
+            return match self.eval(facts, ctx).strip() {
+                Ty::Fun(fun) => LambdaShape {
+                    receiver: fun.receiver.clone(),
+                    params: fun.params.clone(),
+                },
+                _ => LambdaShape {
+                    receiver: Some(Ty::Unknown),
+                    params: Vec::new(),
+                },
             };
         }
         let Some(site) = site_of(*form, name, facts) else {
