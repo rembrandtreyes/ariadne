@@ -107,7 +107,14 @@ def ask(server, task):
         arguments["line"] = task["line"]
     reply, size = server.call("impact", arguments)
     if kind == "tests":
-        linked = [{"file": t["file"], "name": t["name"]} for t in reply.get("tests", [])]
+        # The group marked `possible` holds calls the index could not link;
+        # those come back below, with the other possible callers.
+        linked = [
+            {"file": t["file"], "name": t["name"]}
+            for group in reply.get("tests", [])
+            if not group.get("possible")
+            for t in group["tests"]
+        ]
         extra = [c for c in reply.get("possible_callers", []) if c.get("test")]
     else:
         linked = [{"file": c["file"], "name": c["name"]} for c in reply.get("callers", [])]

@@ -63,6 +63,22 @@ fn ok(server: &AriadneServer, tool: &str, arguments: Value) -> Value {
     value
 }
 
+/// The tests of an `impact` answer as `(distance, file::name …)`, one entry
+/// per distance, nearest first.
+fn tests_by_distance(reply: &Value) -> Vec<(u64, Vec<String>)> {
+    reply["tests"]
+        .as_array()
+        .expect("tests")
+        .iter()
+        .map(|group| {
+            (
+                group["distance"].as_u64().expect("distance"),
+                names(&group["tests"]),
+            )
+        })
+        .collect()
+}
+
 /// `file::name` of every entry of a list, sorted.
 fn names(list: &Value) -> Vec<String> {
     let mut out: Vec<String> = list
@@ -224,7 +240,10 @@ fn impact_depth_adds_callers_of_callers_and_names_the_tests() {
         names(&one["callers"]),
         ["src/lib.rs::direct", "src/lib.rs::middle"]
     );
-    assert_eq!(names(&one["tests"]), ["src/lib.rs::direct"]);
+    assert_eq!(
+        tests_by_distance(&one),
+        [(1, vec!["src/lib.rs::direct".to_string()])]
+    );
     for caller in one["callers"].as_array().unwrap() {
         assert_eq!(caller["distance"], 1);
         assert_eq!(caller["evidence"], "receiver_type", "{caller}");
@@ -244,8 +263,11 @@ fn impact_depth_adds_callers_of_callers_and_names_the_tests() {
     );
     // `setup` is test code but not a test; `through_setup` is three calls away.
     assert_eq!(
-        names(&two["tests"]),
-        ["src/lib.rs::direct", "src/lib.rs::through_middle"]
+        tests_by_distance(&two),
+        [
+            (1, vec!["src/lib.rs::direct".to_string()]),
+            (2, vec!["src/lib.rs::through_middle".to_string()]),
+        ]
     );
     let start = two["callers"]
         .as_array()
@@ -260,14 +282,17 @@ fn impact_depth_adds_callers_of_callers_and_names_the_tests() {
 
     let all = with(0);
     assert_eq!(all["depth"], "unlimited");
+    // Asked without a limit, the answer still keeps the distances apart: a
+    // question about tests within two calls can be read off it.
     assert_eq!(
-        names(&all["tests"]),
+        tests_by_distance(&all),
         [
-            "src/lib.rs::direct",
-            "src/lib.rs::through_middle",
-            "src/lib.rs::through_setup"
+            (1, vec!["src/lib.rs::direct".to_string()]),
+            (2, vec!["src/lib.rs::through_middle".to_string()]),
+            (3, vec!["src/lib.rs::through_setup".to_string()]),
         ]
     );
+    assert_eq!(all["counts"]["tests"], 3);
     assert_eq!(all["counts"]["callers"], 6);
 }
 
@@ -293,6 +318,47 @@ fn impact_lists_calls_it_could_not_link_apart_from_callers() {
     assert_eq!(
         reply["possible_callers"][0]["call"], "thing.ignite(…)",
         "{reply}"
+    );
+}
+
+#[test]
+fn impact_keeps_tests_with_an_unlinked_call_apart_from_the_certain_ones() {
+    let (server, _dir) = server(
+        &[
+            (
+                "app.py",
+                "class Engine:\n\
+                 \x20   def ignite(self):\n        pass\n",
+            ),
+            (
+                "tests/test_app.py",
+                "from app import Engine\n\n\n\
+                 def test_typed():\n    engine = Engine()\n    engine.ignite()\n\n\n\
+                 def test_untyped(thing):\n    thing.ignite()\n",
+            ),
+        ],
+        ToolProfile::Default,
+    );
+    let reply = ok(&server, "impact", json!({"symbol": "ignite"}));
+    let groups = reply["tests"].as_array().expect("tests");
+    assert_eq!(groups.len(), 2, "{reply}");
+    assert_eq!(groups[0]["distance"], 1);
+    assert_eq!(
+        names(&groups[0]["tests"]),
+        ["tests/test_app.py::test_typed"]
+    );
+    // The test whose call could not be linked is not passed off as certain,
+    // and not left for the reader to dig out of `possible_callers` either.
+    assert_eq!(groups[1]["possible"], true, "{reply}");
+    assert!(groups[1].get("distance").is_none(), "{reply}");
+    assert_eq!(
+        names(&groups[1]["tests"]),
+        ["tests/test_app.py::test_untyped"]
+    );
+    assert_eq!(groups[1]["tests"][0]["call"], "thing.ignite(…)");
+    assert_eq!(
+        reply["counts"]["tests"], 1,
+        "only certain tests are counted"
     );
 }
 

@@ -1,0 +1,118 @@
+{
+  "arms": {
+    "ariadne": {
+      "runs": 32,
+      "unfinished": 0,
+      "structural_accuracy": 0.9461,
+      "structural_interval": [
+        0.8786,
+        0.9955
+      ],
+      "control_accuracy": null,
+      "median_billed_tokens": 25603,
+      "median_tool_calls": 2.0,
+      "median_turns": 3.0,
+      "median_wall_seconds": 9.190000000000001,
+      "total_cost_usd": 0.45
+    }
+  },
+  "by_size": {
+    "small": {
+      "ariadne": {
+        "runs": 16,
+        "unfinished": 0,
+        "structural_accuracy": 0.91,
+        "structural_interval": [
+          0.775,
+          1.0
+        ],
+        "control_accuracy": null,
+        "median_billed_tokens": 25308,
+        "median_tool_calls": 2.0,
+        "median_turns": 3.0,
+        "median_wall_seconds": 8.34,
+        "total_cost_usd": 0.24
+      }
+    },
+    "medium": {
+      "ariadne": {
+        "runs": 8,
+        "unfinished": 0,
+        "structural_accuracy": 0.9643,
+        "structural_interval": [
+          0.9107,
+          1.0
+        ],
+        "control_accuracy": null,
+        "median_billed_tokens": 25566,
+        "median_tool_calls": 2.0,
+        "median_turns": 3.0,
+        "median_wall_seconds": 8.77,
+        "total_cost_usd": 0.1
+      }
+    },
+    "large": {
+      "ariadne": {
+        "runs": 8,
+        "unfinished": 0,
+        "structural_accuracy": 1.0,
+        "structural_interval": [
+          1.0,
+          1.0
+        ],
+        "control_accuracy": null,
+        "median_billed_tokens": 25991,
+        "median_tool_calls": 2.0,
+        "median_turns": 3.0,
+        "median_wall_seconds": 10.235,
+        "total_cost_usd": 0.11
+      }
+    }
+  },
+  "by_track": {
+    "unique": {
+      "ariadne": {
+        "runs": 24,
+        "unfinished": 0,
+        "structural_accuracy": 0.9881,
+        "structural_interval": [
+          0.9702,
+          1.0
+        ],
+        "control_accuracy": null,
+        "median_billed_tokens": 25308,
+        "median_tool_calls": 2.0,
+        "median_turns": 3.0,
+        "median_wall_seconds": 8.875,
+        "total_cost_usd": 0.29
+      }
+    },
+    "typed": {
+      "ariadne": {
+        "runs": 8,
+        "unfinished": 0,
+        "structural_accuracy": 0.82,
+        "structural_interval": [
+          0.55,
+          1.0
+        ],
+        "control_accuracy": null,
+        "median_billed_tokens": 28383,
+        "median_tool_calls": 2.0,
+        "median_turns": 3.0,
+        "median_wall_seconds": 11.705,
+        "total_cost_usd": 0.16
+      }
+    }
+  },
+  "versus_grep": {
+    "ariadne": {
+      "pairs": 0,
+      "mean_difference": null,
+      "wins": 0,
+      "losses": 0,
+      "p_value": null,
+      "structural_tokens": {}
+    }
+  }
+}

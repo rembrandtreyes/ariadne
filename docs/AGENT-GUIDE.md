@@ -32,8 +32,8 @@ impact(symbol, file?, line?, depth?)
   (`Parser::parse`, `Parser.parse`).
 - `file`, `line`: where it is defined, when several definitions share the
   name.
-- `depth`: `1` lists direct callers (the default), `2` adds the callers of
-  those, `0` lists every function that can reach the target.
+- `depth`: how far to follow callers. `1` lists direct callers only (the
+  default), `2` adds the callers of those, `0` follows them without limit.
 
 The answer has:
 
@@ -41,8 +41,12 @@ The answer has:
   target. A direct caller also has `call_line` and `evidence`, the reason
   the call was linked. A more distant one has `via`, the function it calls
   on the way.
-- `tests`: the test functions among the callers, with their distance.
-  "Which tests reach X within two calls" is `depth: 2`, then this list.
+- `tests`: the test functions among the callers, grouped by `distance`:
+  `[{"distance": 1, "tests": [...]}, {"distance": 2, "tests": [...]}]`.
+  Tests that call the target are in the first group, tests that call one
+  of its direct callers in the second, and so on, whatever `depth` was
+  asked for. A last group marked `"possible": true` holds tests with a
+  call the index could not link, each with the `call` as written.
 - `possible_callers` and `possible_callers_note`: calls by this name that
   the index could not link, because the receiver's type is unknown or
   several definitions fit. They are not in `callers`. Each has `call`, the

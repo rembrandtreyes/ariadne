@@ -101,16 +101,17 @@ pub(crate) fn tools() -> Vec<Tool> {
              breaks if it changes, or which tests exercise it. One call returns every calling \
              function with file and line: no grepping for the name and opening each match to \
              find the function around it. Calls are resolved by type, so same-named methods of \
-             other types are not mixed in. `tests` lists the test functions among the callers. \
-             `possible_callers` are calls by that name the index could not link; judge each by \
-             its `call` text.",
+             other types are not mixed in. `distance` 1 is a direct caller, 2 calls a direct \
+             caller, and so on; `tests` groups the test functions among the callers by it. \
+             `possible_callers`, and the `tests` group marked `possible`, are calls by that name \
+             the index could not link; judge each by its `call` text.",
             json!({
                 "type": "object",
                 "properties": {
                     "symbol": text("Function or method name, e.g. `parse` or `Parser::parse`"),
                     "file": text("File that defines it, when the name is defined more than once"),
                     "line": number("Line of that definition"),
-                    "depth": number("1 direct callers (default), 2 also their callers, 0 every function that can reach it"),
+                    "depth": number("How far to follow callers: 1 direct callers only (default), 2 also the callers of those, 0 no limit"),
                 },
                 "required": ["symbol"],
             }),

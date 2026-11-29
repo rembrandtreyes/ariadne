@@ -1,0 +1,2693 @@
+[
+ {
+  "arm": "ariadne",
+  "task": "axum-callers",
+  "type": "callers",
+  "track": "unique",
+  "repo": "axum",
+  "size": "small",
+  "tier": "haiku",
+  "score": 1.0,
+  "judged": "7/7 found, 7 given",
+  "answer": [
+   {
+    "file": "axum/src/extract/ws.rs",
+    "name": "handler"
+   },
+   {
+    "file": "axum/src/extract/ws.rs",
+    "name": "handler"
+   },
+   {
+    "file": "axum/src/extract/ws.rs",
+    "name": "echo_app"
+   },
+   {
+    "file": "examples/chat/src/main.rs",
+    "name": "websocket_handler"
+   },
+   {
+    "file": "examples/testing-websockets/src/main.rs",
+    "name": "integration_testable_handler"
+   },
+   {
+    "file": "examples/testing-websockets/src/main.rs",
+    "name": "unit_testable_handler"
+   },
+   {
+    "file": "examples/websockets-http2/src/main.rs",
+    "name": "ws_handler"
+   },
+   {
+    "file": "examples/websockets/src/main.rs",
+    "name": "ws_handler"
+   }
+  ],
+  "finished": true,
+  "stop": "success",
+  "turns": 3,
+  "tool_calls": 2,
+  "tool_calls_by_name": {
+   "ToolSearch": 1,
+   "mcp__ariadne__impact": 1
+  },
+  "graph_tool_calls": 1,
+  "billed_tokens": 25351,
+  "usage": {
+   "input_tokens": 6,
+   "cache_creation_input_tokens": 3468,
+   "cache_read_input_tokens": 21296,
+   "output_tokens": 581
+  },
+  "cost_usd": 0.0011976600000000001,
+  "wall_seconds": 7.35,
+  "model": "claude-haiku-5-5",
+  "tools_offered": 8,
+  "mcp_servers": [
+   "ariadne:connected"
+  ]
+ },
+ {
+  "arm": "ariadne",
+  "task": "axum-callers",
+  "type": "callers",
+  "track": "unique",
+  "repo": "axum",
+  "size": "small",
+  "tier": "sonnet",
+  "score": 1.0,
+  "judged": "7/7 found, 7 given",
+  "answer": [
+   {
+    "file": "axum/src/extract/ws.rs",
+    "name": "handler"
+   },
+   {
+    "file": "axum/src/extract/ws.rs",
+    "name": "echo_app"
+   },
+   {
+    "file": "examples/chat/src/main.rs",
+    "name": "websocket_handler"
+   },
+   {
+    "file": "examples/testing-websockets/src/main.rs",
+    "name": "integration_testable_handler"
+   },
+   {
+    "file": "examples/testing-websockets/src/main.rs",
+    "name": "unit_testable_handler"
+   },
+   {
+    "file": "examples/websockets-http2/src/main.rs",
+    "name": "ws_handler"
+   },
+   {
+    "file": "examples/websockets/src/main.rs",
+    "name": "ws_handler"
+   }
+  ],
+  "finished": true,
+  "stop": "success",
+  "turns": 3,
+  "tool_calls": 2,
+  "tool_calls_by_name": {
+   "ToolSearch": 1,
+   "mcp__ariadne__impact": 1
+  },
+  "graph_tool_calls": 1,
+  "billed_tokens": 22547,
+  "usage": {
+   "input_tokens": 8,
+   "cache_creation_input_tokens": 3326,
+   "cache_read_input_tokens": 18768,
+   "output_tokens": 445
+  },
+  "cost_usd": 0.0196468,
+  "wall_seconds": 7.81,
+  "model": "claude-sonnet-5-5",
+  "tools_offered": 8,
+  "mcp_servers": [
+   "ariadne:connected"
+  ]
+ },
+ {
+  "arm": "ariadne",
+  "task": "axum-impact",
+  "type": "impact",
+  "track": "unique",
+  "repo": "axum",
+  "size": "small",
+  "tier": "haiku",
+  "score": 1.0,
+  "judged": "5/5 found, 5 given",
+  "answer": [
+   {
+    "file": "axum-macros/src/debug_handler.rs",
+    "name": "check_inputs_impls_from_request"
+   },
+   {
+    "file": "axum-macros/src/debug_handler.rs",
+    "name": "self_receiver"
+   },
+   {
+    "file": "axum-macros/src/debug_handler.rs",
+    "name": "expand"
+   },
+   {
+    "file": "axum-macros/src/debug_handler.rs",
+    "name": "check_output_impls_into_response"
+   },
+   {
+    "file": "axum-macros/src/debug_handler.rs",
+    "name": "check_future_send"
+   }
+  ],
+  "finished": true,
+  "stop": "success",
+  "turns": 3,
+  "tool_calls": 2,
+  "tool_calls_by_name": {
+   "ToolSearch": 1,
+   "mcp__ariadne__impact": 1
+  },
+  "graph_tool_calls": 1,
+  "billed_tokens": 25266,
+  "usage": {
+   "input_tokens": 6,
+   "cache_creation_input_tokens": 3304,
+   "cache_read_input_tokens": 21332,
+   "output_tokens": 624
+  },
+  "cost_usd": 0.00118672,
+  "wall_seconds": 7.84,
+  "model": "claude-haiku-5-5",
+  "tools_offered": 8,
+  "mcp_servers": [
+   "ariadne:connected"
+  ]
+ },
+ {
+  "arm": "ariadne",
+  "task": "axum-impact",
+  "type": "impact",
+  "track": "unique",
+  "repo": "axum",
+  "size": "small",
+  "tier": "sonnet",
+  "score": 1.0,
+  "judged": "5/5 found, 5 given",
+  "answer": [
+   {
+    "file": "axum-macros/src/debug_handler.rs",
+    "name": "check_inputs_impls_from_request"
+   },
+   {
+    "file": "axum-macros/src/debug_handler.rs",
+    "name": "self_receiver"
+   },
+   {
+    "file": "axum-macros/src/debug_handler.rs",
+    "name": "expand"
+   },
+   {
+    "file": "axum-macros/src/debug_handler.rs",
+    "name": "check_output_impls_into_response"
+   },
+   {
+    "file": "axum-macros/src/debug_handler.rs",
+    "name": "check_future_send"
+   }
+  ],
+  "finished": true,
+  "stop": "success",
+  "turns": 3,
+  "tool_calls": 2,
+  "tool_calls_by_name": {
+   "ToolSearch": 1,
+   "mcp__ariadne__impact": 1
+  },
+  "graph_tool_calls": 1,
+  "billed_tokens": 22449,
+  "usage": {
+   "input_tokens": 8,
+   "cache_creation_input_tokens": 3197,
+   "cache_read_input_tokens": 18820,
+   "output_tokens": 424
+  },
+  "cost_usd": 0.018926000000000002,
+  "wall_seconds": 8.73,
+  "model": "claude-sonnet-5-5",
+  "tools_offered": 8,
+  "mcp_servers": [
+   "ariadne:connected"
+  ]
+ },
+ {
+  "arm": "ariadne",
+  "task": "axum-tests",
+  "type": "tests",
+  "track": "unique",
+  "repo": "axum",
+  "size": "small",
+  "tier": "haiku",
+  "score": 1.0,
+  "judged": "5/5 found, 5 given",
+  "answer": [
+   {
+    "file": "axum-extra/src/routing/mod.rs",
+    "name": "test_tsr"
+   },
+   {
+    "file": "axum-extra/src/routing/mod.rs",
+    "name": "tsr_with_params"
+   },
+   {
+    "file": "axum-extra/src/routing/mod.rs",
+    "name": "tsr_maintains_query_params"
+   },
+   {
+    "file": "axum-extra/src/routing/mod.rs",
+    "name": "tsr_works_in_nested_router"
+   },
+   {
+    "file": "axum-extra/src/routing/mod.rs",
+    "name": "tsr_at_root"
+   }
+  ],
+  "finished": true,
+  "stop": "success",
+  "turns": 3,
+  "tool_calls": 2,
+  "tool_calls_by_name": {
+   "ToolSearch": 1,
+   "mcp__ariadne__impact": 1
+  },
+  "graph_tool_calls": 1,
+  "billed_tokens": 25550,
+  "usage": {
+   "input_tokens": 6,
+   "cache_creation_input_tokens": 3679,
+   "cache_read_input_tokens": 21358,
+   "output_tokens": 507
+  },
+  "cost_usd": 0.00120348,
+  "wall_seconds": 6.64,
+  "model": "claude-haiku-5-5",
+  "tools_offered": 8,
+  "mcp_servers": [
+   "ariadne:connected"
+  ]
+ },
+ {
+  "arm": "ariadne",
+  "task": "axum-tests",
+  "type": "tests",
+  "track": "unique",
+  "repo": "axum",
+  "size": "small",
+  "tier": "sonnet",
+  "score": 1.0,
+  "judged": "5/5 found, 5 given",
+  "answer": [
+   {
+    "file": "axum-extra/src/routing/mod.rs",
+    "name": "test_tsr"
+   },
+   {
+    "file": "axum-extra/src/routing/mod.rs",
+    "name": "tsr_with_params"
+   },
+   {
+    "file": "axum-extra/src/routing/mod.rs",
+    "name": "tsr_maintains_query_params"
+   },
+   {
+    "file": "axum-extra/src/routing/mod.rs",
+    "name": "tsr_works_in_nested_router"
+   },
+   {
+    "file": "axum-extra/src/routing/mod.rs",
+    "name": "tsr_at_root"
+   }
+  ],
+  "finished": true,
+  "stop": "success",
+  "turns": 3,
+  "tool_calls": 2,
+  "tool_calls_by_name": {
+   "ToolSearch": 1,
+   "mcp__ariadne__impact": 1
+  },
+  "graph_tool_calls": 1,
+  "billed_tokens": 22749,
+  "usage": {
+   "input_tokens": 8,
+   "cache_creation_input_tokens": 3542,
+   "cache_read_input_tokens": 18852,
+   "output_tokens": 347
+  },
+  "cost_usd": 0.0195392,
+  "wall_seconds": 7.14,
+  "model": "claude-sonnet-5-5",
+  "tools_offered": 8,
+  "mcp_servers": [
+   "ariadne:connected"
+  ]
+ },
+ {
+  "arm": "ariadne",
+  "task": "axum-path",
+  "type": "path",
+  "track": "unique",
+  "repo": "axum",
+  "size": "small",
+  "tier": "haiku",
+  "score": 1.0,
+  "judged": "chain is real",
+  "answer": [
+   {
+    "file": "axum/src/routing/mod.rs",
+    "name": "reset_fallback"
+   },
+   {
+    "file": "axum/src/routing/path_router.rs",
+    "name": "new_fallback"
+   },
+   {
+    "file": "axum/src/routing/path_router.rs",
+    "name": "set_fallback"
+   },
+   {
+    "file": "axum/src/routing/path_router.rs",
+    "name": "replace_endpoint"
+   }
+  ],
+  "finished": true,
+  "stop": "success",
+  "turns": 3,
+  "tool_calls": 2,
+  "tool_calls_by_name": {
+   "ToolSearch": 1,
+   "mcp__ariadne__trace": 1
+  },
+  "graph_tool_calls": 1,
+  "billed_tokens": 24940,
+  "usage": {
+   "input_tokens": 6,
+   "cache_creation_input_tokens": 3202,
+   "cache_read_input_tokens": 21334,
+   "output_tokens": 398
+  },
+  "cost_usd": 0.0010533399999999998,
+  "wall_seconds": 6.5,
+  "model": "claude-haiku-5-5",
+  "tools_offered": 8,
+  "mcp_servers": [
+   "ariadne:connected"
+  ]
+ },
+ {
+  "arm": "ariadne",
+  "task": "axum-path",
+  "type": "path",
+  "track": "unique",
+  "repo": "axum",
+  "size": "small",
+  "tier": "sonnet",
+  "score": 1.0,
+  "judged": "chain is real",
+  "answer": [
+   {
+    "file": "axum/src/routing/mod.rs",
+    "name": "reset_fallback"
+   },
+   {
+    "file": "axum/src/routing/path_router.rs",
+    "name": "new_fallback"
+   },
+   {
+    "file": "axum/src/routing/path_router.rs",
+    "name": "set_fallback"
+   },
+   {
+    "file": "axum/src/routing/path_router.rs",
+    "name": "replace_endpoint"
+   }
+  ],
+  "finished": true,
+  "stop": "success",
+  "turns": 3,
+  "tool_calls": 2,
+  "tool_calls_by_name": {
+   "ToolSearch": 1,
+   "mcp__ariadne__trace": 1
+  },
+  "graph_tool_calls": 1,
+  "billed_tokens": 22290,
+  "usage": {
+   "input_tokens": 8,
+   "cache_creation_input_tokens": 3098,
+   "cache_read_input_tokens": 18825,
+   "output_tokens": 359
+  },
+  "cost_usd": 0.0178805,
+  "wall_seconds": 8.08,
+  "model": "claude-sonnet-5-5",
+  "tools_offered": 8,
+  "mcp_servers": [
+   "ariadne:connected"
+  ]
+ },
+ {
+  "arm": "ariadne",
+  "task": "django-callers",
+  "type": "callers",
+  "track": "unique",
+  "repo": "django",
+  "size": "medium",
+  "tier": "haiku",
+  "score": 1.0,
+  "judged": "6/6 found, 6 given",
+  "answer": [
+   {
+    "file": "tests/multiple_database/tests.py",
+    "name": "test_o2o_cross_database_protection"
+   },
+   {
+    "file": "tests/admin_views/tests.py",
+    "name": "test_hide_change_password"
+   },
+   {
+    "file": "tests/auth_tests/test_forms.py",
+    "name": "test_unusable_password"
+   },
+   {
+    "file": "tests/auth_tests/test_basic.py",
+    "name": "test_user"
+   },
+   {
+    "file": "tests/auth_tests/test_views.py",
+    "name": "test_user_with_unusable_password_change_password"
+   },
+   {
+    "file": "django/contrib/auth/forms.py",
+    "name": "set_password_and_save"
+   }
+  ],
+  "finished": true,
+  "stop": "success",
+  "turns": 4,
+  "tool_calls": 3,
+  "tool_calls_by_name": {
+   "ToolSearch": 1,
+   "mcp__ariadne__impact": 1,
+   "Grep": 1
+  },
+  "graph_tool_calls": 1,
+  "billed_tokens": 35832,
+  "usage": {
+   "input_tokens": 8,
+   "cache_creation_input_tokens": 3499,
+   "cache_read_input_tokens": 31015,
+   "output_tokens": 1310
+  },
+  "cost_usd": 0.0016657500000000001,
+  "wall_seconds": 12.68,
+  "model": "claude-haiku-5-5",
+  "tools_offered": 8,
+  "mcp_servers": [
+   "ariadne:connected"
+  ]
+ },
+ {
+  "arm": "ariadne",
+  "task": "django-callers",
+  "type": "callers",
+  "track": "unique",
+  "repo": "django",
+  "size": "medium",
+  "tier": "sonnet",
+  "score": 1.0,
+  "judged": "6/6 found, 6 given",
+  "answer": [
+   {
+    "file": "tests/multiple_database/tests.py",
+    "name": "test_o2o_cross_database_protection"
+   },
+   {
+    "file": "tests/admin_views/tests.py",
+    "name": "test_hide_change_password"
+   },
+   {
+    "file": "tests/auth_tests/test_forms.py",
+    "name": "test_unusable_password"
+   },
+   {
+    "file": "tests/auth_tests/test_basic.py",
+    "name": "test_user"
+   },
+   {
+    "file": "tests/auth_tests/test_views.py",
+    "name": "test_user_with_unusable_password_change_password"
+   },
+   {
+    "file": "django/contrib/auth/forms.py",
+    "name": "set_password_and_save"
+   }
+  ],
+  "finished": true,
+  "stop": "success",
+  "turns": 3,
+  "tool_calls": 2,
+  "tool_calls_by_name": {
+   "ToolSearch": 1,
+   "mcp__ariadne__impact": 1
+  },
+  "graph_tool_calls": 1,
+  "billed_tokens": 22638,
+  "usage": {
+   "input_tokens": 8,
+   "cache_creation_input_tokens": 2737,
+   "cache_read_input_tokens": 19476,
+   "output_tokens": 417
+  },
+  "cost_usd": 0.017081600000000002,
+  "wall_seconds": 7.06,
+  "model": "claude-sonnet-5-5",
+  "tools_offered": 8,
+  "mcp_servers": [
+   "ariadne:connected"
+  ]
+ },
+ {
+  "arm": "ariadne",
+  "task": "django-impact",
+  "type": "impact",
+  "track": "unique",
+  "repo": "django",
+  "size": "medium",
+  "tier": "haiku",
+  "score": 1.0,
+  "judged": "10/10 found, 10 given",
+  "answer": [
+   {
+    "file": "tests/backends/postgresql/test_server_side_cursors.py",
+    "name": "test_closed_server_side_cursor"
+   },
+   {
+    "file": "tests/dispatch/tests.py",
+    "name": "test_garbage_collected_receiver"
+   },
+   {
+    "file": "tests/dispatch/tests.py",
+    "name": "test_garbage_collected_sender"
+   },
+   {
+    "file": "tests/dispatch/tests.py",
+    "name": "test_cached_garbaged_collected"
+   },
+   {
+    "file": "tests/dispatch/tests.py",
+    "name": "test_multiple_registration"
+   },
+   {
+    "file": "tests/dispatch/tests.py",
+    "name": "test_disconnection"
+   },
+   {
+    "file": "tests/model_regress/test_state.py",
+    "name": "test_one_to_one_field_cycle_collection"
+   },
+   {
+    "file": "tests/select_related/tests.py",
+    "name": "setup_gc_debug"
+   },
+   {
+    "file": "tests/select_related/tests.py",
+    "name": "assert_no_memory_leaks"
+   },
+   {
+    "file": "tests/select_related/tests.py",
+    "name": "test_select_related_memory_leak"
+   }
+  ],
+  "finished": true,
+  "stop": "success",
+  "turns": 3,
+  "tool_calls": 2,
+  "tool_calls_by_name": {
+   "ToolSearch": 1,
+   "mcp__ariadne__impact": 1
+  },
+  "graph_tool_calls": 1,
+  "billed_tokens": 26250,
+  "usage": {
+   "input_tokens": 6,
+   "cache_creation_input_tokens": 3940,
+   "cache_read_input_tokens": 21289,
+   "output_tokens": 1015
+  },
+  "cost_usd": 0.00150899,
+  "wall_seconds": 10.84,
+  "model": "claude-haiku-5-5",
+  "tools_offered": 8,
+  "mcp_servers": [
+   "ariadne:connected"
+  ]
+ },
+ {
+  "arm": "ariadne",
+  "task": "django-impact",
+  "type": "impact",
+  "track": "unique",
+  "repo": "django",
+  "size": "medium",
+  "tier": "sonnet",
+  "score": 1.0,
+  "judged": "10/10 found, 10 given",
+  "answer": [
+   {
+    "file": "tests/backends/postgresql/test_server_side_cursors.py",
+    "name": "test_closed_server_side_cursor"
+   },
+   {
+    "file": "tests/dispatch/tests.py",
+    "name": "test_garbage_collected_receiver"
+   },
+   {
+    "file": "tests/dispatch/tests.py",
+    "name": "test_garbage_collected_sender"
+   },
+   {
+    "file": "tests/dispatch/tests.py",
+    "name": "test_cached_garbaged_collected"
+   },
+   {
+    "file": "tests/dispatch/tests.py",
+    "name": "test_multiple_registration"
+   },
+   {
+    "file": "tests/dispatch/tests.py",
+    "name": "test_disconnection"
+   },
+   {
+    "file": "tests/model_regress/test_state.py",
+    "name": "test_one_to_one_field_cycle_collection"
+   },
+   {
+    "file": "tests/select_related/tests.py",
+    "name": "setup_gc_debug"
+   },
+   {
+    "file": "tests/select_related/tests.py",
+    "name": "assert_no_memory_leaks"
+   },
+   {
+    "file": "tests/select_related/tests.py",
+    "name": "test_select_related_memory_leak"
+   }
+  ],
+  "finished": true,
+  "stop": "success",
+  "turns": 5,
+  "tool_calls": 4,
+  "tool_calls_by_name": {
+   "ToolSearch": 1,
+   "mcp__ariadne__impact": 1,
+   "Read": 1,
+   "Grep": 1
+  },
+  "graph_tool_calls": 1,
+  "billed_tokens": 42068,
+  "usage": {
+   "input_tokens": 12,
+   "cache_creation_input_tokens": 4727,
+   "cache_read_input_tokens": 36413,
+   "output_tokens": 916
+  },
+  "cost_usd": 0.031733300000000006,
+  "wall_seconds": 12.87,
+  "model": "claude-sonnet-5-5",
+  "tools_offered": 8,
+  "mcp_servers": [
+   "ariadne:connected"
+  ]
+ },
+ {
+  "arm": "ariadne",
+  "task": "django-tests",
+  "type": "tests",
+  "track": "unique",
+  "repo": "django",
+  "size": "medium",
+  "tier": "haiku",
+  "score": 0.8571,
+  "judged": "6/6 found, 8 given",
+  "answer": [
+   {
+    "file": "tests/migrations/test_autodetector.py",
+    "name": "test_does_not_crash_after_rename_on_unique_together"
+   },
+   {
+    "file": "tests/migrations/test_state.py",
+    "name": "test_rename_model"
+   },
+   {
+    "file": "tests/migrations/test_state.py",
+    "name": "test_rename_model_no_relations"
+   },
+   {
+    "file": "tests/migrations/test_state.py",
+    "name": "test_rename_field"
+   },
+   {
+    "file": "tests/migrations/test_state.py",
+    "name": "test_rename_field_no_relations"
+   },
+   {
+    "file": "tests/migrations/test_state.py",
+    "name": "test_many_relations_to_same_model"
+   },
+   {
+    "file": "tests/migrations/test_state.py",
+    "name": "test_alter_field"
+   },
+   {
+    "file": "tests/migrations/test_state.py",
+    "name": "test_alter_field_m2m_to_fk"
+   }
+  ],
+  "finished": true,
+  "stop": "success",
+  "turns": 3,
+  "tool_calls": 2,
+  "tool_calls_by_name": {
+   "ToolSearch": 1,
+   "mcp__ariadne__impact": 1
+  },
+  "graph_tool_calls": 1,
+  "billed_tokens": 25914,
+  "usage": {
+   "input_tokens": 6,
+   "cache_creation_input_tokens": 4017,
+   "cache_read_input_tokens": 21335,
+   "output_tokens": 556
+  },
+  "cost_usd": 0.00129535,
+  "wall_seconds": 8.4,
+  "model": "claude-haiku-5-5",
+  "tools_offered": 8,
+  "mcp_servers": [
+   "ariadne:connected"
+  ]
+ },
+ {
+  "arm": "ariadne",
+  "task": "django-tests",
+  "type": "tests",
+  "track": "unique",
+  "repo": "django",
+  "size": "medium",
+  "tier": "sonnet",
+  "score": 0.8571,
+  "judged": "6/6 found, 8 given",
+  "answer": [
+   {
+    "file": "tests/migrations/test_autodetector.py",
+    "name": "test_does_not_crash_after_rename_on_unique_together"
+   },
+   {
+    "file": "tests/migrations/test_state.py",
+    "name": "test_rename_model"
+   },
+   {
+    "file": "tests/migrations/test_state.py",
+    "name": "test_rename_model_no_relations"
+   },
+   {
+    "file": "tests/migrations/test_state.py",
+    "name": "test_rename_field"
+   },
+   {
+    "file": "tests/migrations/test_state.py",
+    "name": "test_rename_field_no_relations"
+   },
+   {
+    "file": "tests/migrations/test_state.py",
+    "name": "test_many_relations_to_same_model"
+   },
+   {
+    "file": "tests/migrations/test_state.py",
+    "name": "test_alter_field"
+   },
+   {
+    "file": "tests/migrations/test_state.py",
+    "name": "test_alter_field_m2m_to_fk"
+   }
+  ],
+  "finished": true,
+  "stop": "success",
+  "turns": 3,
+  "tool_calls": 2,
+  "tool_calls_by_name": {
+   "ToolSearch": 1,
+   "mcp__ariadne__impact": 1
+  },
+  "graph_tool_calls": 1,
+  "billed_tokens": 23190,
+  "usage": {
+   "input_tokens": 8,
+   "cache_creation_input_tokens": 3907,
+   "cache_read_input_tokens": 18816,
+   "output_tokens": 459
+  },
+  "cost_usd": 0.0221156,
+  "wall_seconds": 8.52,
+  "model": "claude-sonnet-5-5",
+  "tools_offered": 8,
+  "mcp_servers": [
+   "ariadne:connected"
+  ]
+ },
+ {
+  "arm": "ariadne",
+  "task": "django-path",
+  "type": "path",
+  "track": "unique",
+  "repo": "django",
+  "size": "medium",
+  "tier": "haiku",
+  "score": 1.0,
+  "judged": "chain is real",
+  "answer": [
+   {
+    "file": "django/db/models/sql/compiler.py",
+    "name": "collect_replacements"
+   },
+   {
+    "file": "django/db/models/sql/query.py",
+    "name": "add_annotation"
+   },
+   {
+    "file": "django/db/models/sql/query.py",
+    "name": "check_alias"
+   },
+   {
+    "file": "django/utils/deprecation.py",
+    "name": "django_file_prefixes"
+   }
+  ],
+  "finished": true,
+  "stop": "success",
+  "turns": 3,
+  "tool_calls": 2,
+  "tool_calls_by_name": {
+   "ToolSearch": 1,
+   "mcp__ariadne__trace": 1
+  },
+  "graph_tool_calls": 1,
+  "billed_tokens": 25219,
+  "usage": {
+   "input_tokens": 6,
+   "cache_creation_input_tokens": 3291,
+   "cache_read_input_tokens": 21322,
+   "output_tokens": 600
+  },
+  "cost_usd": 0.0011720200000000002,
+  "wall_seconds": 9.02,
+  "model": "claude-haiku-5-5",
+  "tools_offered": 8,
+  "mcp_servers": [
+   "ariadne:connected"
+  ]
+ },
+ {
+  "arm": "ariadne",
+  "task": "django-path",
+  "type": "path",
+  "track": "unique",
+  "repo": "django",
+  "size": "medium",
+  "tier": "sonnet",
+  "score": 1.0,
+  "judged": "chain is real",
+  "answer": [
+   {
+    "file": "django/db/models/sql/compiler.py",
+    "name": "collect_replacements"
+   },
+   {
+    "file": "django/db/models/sql/query.py",
+    "name": "add_annotation"
+   },
+   {
+    "file": "django/db/models/sql/query.py",
+    "name": "check_alias"
+   },
+   {
+    "file": "django/utils/deprecation.py",
+    "name": "django_file_prefixes"
+   }
+  ],
+  "finished": true,
+  "stop": "success",
+  "turns": 3,
+  "tool_calls": 2,
+  "tool_calls_by_name": {
+   "ToolSearch": 1,
+   "mcp__ariadne__trace": 1
+  },
+  "graph_tool_calls": 1,
+  "billed_tokens": 22405,
+  "usage": {
+   "input_tokens": 8,
+   "cache_creation_input_tokens": 3192,
+   "cache_read_input_tokens": 18817,
+   "output_tokens": 388
+  },
+  "cost_usd": 0.018545700000000002,
+  "wall_seconds": 6.59,
+  "model": "claude-sonnet-5-5",
+  "tools_offered": 8,
+  "mcp_servers": [
+   "ariadne:connected"
+  ]
+ },
+ {
+  "arm": "ariadne",
+  "task": "rust-callers",
+  "type": "callers",
+  "track": "unique",
+  "repo": "rust",
+  "size": "large",
+  "tier": "haiku",
+  "score": 1.0,
+  "judged": "12/12 found, 12 given",
+  "answer": [
+   {
+    "file": "src/librustdoc/html/format.rs",
+    "name": "print_impl"
+   },
+   {
+    "file": "src/librustdoc/html/render/mod.rs",
+    "name": "assoc_const"
+   },
+   {
+    "file": "src/librustdoc/html/render/mod.rs",
+    "name": "assoc_type"
+   },
+   {
+    "file": "src/librustdoc/html/render/mod.rs",
+    "name": "assoc_method"
+   },
+   {
+    "file": "src/librustdoc/html/render/print_item.rs",
+    "name": "item_function"
+   },
+   {
+    "file": "src/librustdoc/html/render/print_item.rs",
+    "name": "item_trait"
+   },
+   {
+    "file": "src/librustdoc/html/render/print_item.rs",
+    "name": "item_trait_alias"
+   },
+   {
+    "file": "src/librustdoc/html/render/print_item.rs",
+    "name": "item_type_alias"
+   },
+   {
+    "file": "src/librustdoc/html/render/print_item.rs",
+    "name": "render_into"
+   },
+   {
+    "file": "src/librustdoc/html/render/print_item.rs",
+    "name": "item_constant"
+   },
+   {
+    "file": "src/librustdoc/html/render/print_item.rs",
+    "name": "render_union"
+   },
+   {
+    "file": "src/librustdoc/html/render/print_item.rs",
+    "name": "render_struct"
+   }
+  ],
+  "finished": true,
+  "stop": "success",
+  "turns": 3,
+  "tool_calls": 2,
+  "tool_calls_by_name": {
+   "ToolSearch": 1,
+   "mcp__ariadne__impact": 1
+  },
+  "graph_tool_calls": 1,
+  "billed_tokens": 25657,
+  "usage": {
+   "input_tokens": 6,
+   "cache_creation_input_tokens": 3705,
+   "cache_read_input_tokens": 21275,
+   "output_tokens": 671
+  },
+  "cost_usd": 0.00128985,
+  "wall_seconds": 9.07,
+  "model": "claude-haiku-5-5",
+  "tools_offered": 8,
+  "mcp_servers": [
+   "ariadne:connected"
+  ]
+ },
+ {
+  "arm": "ariadne",
+  "task": "rust-callers",
+  "type": "callers",
+  "track": "unique",
+  "repo": "rust",
+  "size": "large",
+  "tier": "sonnet",
+  "score": 1.0,
+  "judged": "12/12 found, 12 given",
+  "answer": [
+   {
+    "file": "src/librustdoc/html/format.rs",
+    "name": "print_impl"
+   },
+   {
+    "file": "src/librustdoc/html/render/mod.rs",
+    "name": "assoc_const"
+   },
+   {
+    "file": "src/librustdoc/html/render/mod.rs",
+    "name": "assoc_type"
+   },
+   {
+    "file": "src/librustdoc/html/render/mod.rs",
+    "name": "assoc_method"
+   },
+   {
+    "file": "src/librustdoc/html/render/print_item.rs",
+    "name": "item_function"
+   },
+   {
+    "file": "src/librustdoc/html/render/print_item.rs",
+    "name": "item_trait"
+   },
+   {
+    "file": "src/librustdoc/html/render/print_item.rs",
+    "name": "item_trait_alias"
+   },
+   {
+    "file": "src/librustdoc/html/render/print_item.rs",
+    "name": "item_type_alias"
+   },
+   {
+    "file": "src/librustdoc/html/render/print_item.rs",
+    "name": "render_into"
+   },
+   {
+    "file": "src/librustdoc/html/render/print_item.rs",
+    "name": "item_constant"
+   },
+   {
+    "file": "src/librustdoc/html/render/print_item.rs",
+    "name": "render_union"
+   },
+   {
+    "file": "src/librustdoc/html/render/print_item.rs",
+    "name": "render_struct"
+   }
+  ],
+  "finished": true,
+  "stop": "success",
+  "turns": 3,
+  "tool_calls": 2,
+  "tool_calls_by_name": {
+   "ToolSearch": 1,
+   "mcp__ariadne__impact": 1
+  },
+  "graph_tool_calls": 1,
+  "billed_tokens": 22909,
+  "usage": {
+   "input_tokens": 8,
+   "cache_creation_input_tokens": 3577,
+   "cache_read_input_tokens": 18764,
+   "output_tokens": 560
+  },
+  "cost_usd": 0.0218004,
+  "wall_seconds": 9.49,
+  "model": "claude-sonnet-5-5",
+  "tools_offered": 8,
+  "mcp_servers": [
+   "ariadne:connected"
+  ]
+ },
+ {
+  "arm": "ariadne",
+  "task": "rust-impact",
+  "type": "impact",
+  "track": "unique",
+  "repo": "rust",
+  "size": "large",
+  "tier": "haiku",
+  "score": 1.0,
+  "judged": "7/7 found, 7 given",
+  "answer": [
+   {
+    "file": "library/stdarch/crates/core_arch/src/x86/avx512f.rs",
+    "name": "_mm256_mask_fmsubadd_ps"
+   },
+   {
+    "file": "library/stdarch/crates/core_arch/src/x86/avx512f.rs",
+    "name": "_mm256_maskz_fmsubadd_ps"
+   },
+   {
+    "file": "library/stdarch/crates/core_arch/src/x86/avx512f.rs",
+    "name": "_mm256_mask3_fmsubadd_ps"
+   },
+   {
+    "file": "library/stdarch/crates/core_arch/src/x86/fma.rs",
+    "name": "test_mm256_fmsubadd_ps"
+   },
+   {
+    "file": "library/stdarch/crates/core_arch/src/x86/avx512f.rs",
+    "name": "test_mm256_mask_fmsubadd_ps"
+   },
+   {
+    "file": "library/stdarch/crates/core_arch/src/x86/avx512f.rs",
+    "name": "test_mm256_maskz_fmsubadd_ps"
+   },
+   {
+    "file": "library/stdarch/crates/core_arch/src/x86/avx512f.rs",
+    "name": "test_mm256_mask3_fmsubadd_ps"
+   }
+  ],
+  "finished": true,
+  "stop": "success",
+  "turns": 3,
+  "tool_calls": 2,
+  "tool_calls_by_name": {
+   "ToolSearch": 1,
+   "mcp__ariadne__impact": 1
+  },
+  "graph_tool_calls": 1,
+  "billed_tokens": 26012,
+  "usage": {
+   "input_tokens": 6,
+   "cache_creation_input_tokens": 3666,
+   "cache_read_input_tokens": 21356,
+   "output_tokens": 984
+  },
+  "cost_usd": 0.00143936,
+  "wall_seconds": 10.02,
+  "model": "claude-haiku-5-5",
+  "tools_offered": 8,
+  "mcp_servers": [
+   "ariadne:connected"
+  ]
+ },
+ {
+  "arm": "ariadne",
+  "task": "rust-impact",
+  "type": "impact",
+  "track": "unique",
+  "repo": "rust",
+  "size": "large",
+  "tier": "sonnet",
+  "score": 1.0,
+  "judged": "7/7 found, 7 given",
+  "answer": [
+   {
+    "file": "library/stdarch/crates/core_arch/src/x86/avx512f.rs",
+    "name": "_mm256_mask_fmsubadd_ps"
+   },
+   {
+    "file": "library/stdarch/crates/core_arch/src/x86/avx512f.rs",
+    "name": "_mm256_maskz_fmsubadd_ps"
+   },
+   {
+    "file": "library/stdarch/crates/core_arch/src/x86/avx512f.rs",
+    "name": "_mm256_mask3_fmsubadd_ps"
+   },
+   {
+    "file": "library/stdarch/crates/core_arch/src/x86/fma.rs",
+    "name": "test_mm256_fmsubadd_ps"
+   },
+   {
+    "file": "library/stdarch/crates/core_arch/src/x86/avx512f.rs",
+    "name": "test_mm256_mask_fmsubadd_ps"
+   },
+   {
+    "file": "library/stdarch/crates/core_arch/src/x86/avx512f.rs",
+    "name": "test_mm256_maskz_fmsubadd_ps"
+   },
+   {
+    "file": "library/stdarch/crates/core_arch/src/x86/avx512f.rs",
+    "name": "test_mm256_mask3_fmsubadd_ps"
+   }
+  ],
+  "finished": true,
+  "stop": "success",
+  "turns": 3,
+  "tool_calls": 2,
+  "tool_calls_by_name": {
+   "ToolSearch": 1,
+   "mcp__ariadne__impact": 1
+  },
+  "graph_tool_calls": 1,
+  "billed_tokens": 23019,
+  "usage": {
+   "input_tokens": 8,
+   "cache_creation_input_tokens": 3559,
+   "cache_read_input_tokens": 18840,
+   "output_tokens": 612
+  },
+  "cost_usd": 0.022256,
+  "wall_seconds": 9.95,
+  "model": "claude-sonnet-5-5",
+  "tools_offered": 8,
+  "mcp_servers": [
+   "ariadne:connected"
+  ]
+ },
+ {
+  "arm": "ariadne",
+  "task": "rust-tests",
+  "type": "tests",
+  "track": "unique",
+  "repo": "rust",
+  "size": "large",
+  "tier": "haiku",
+  "score": 1.0,
+  "judged": "18/18 found, 18 given",
+  "answer": [
+   {
+    "file": "src/tools/rust-analyzer/crates/rust-analyzer/src/cli/scip.rs",
+    "name": "basic"
+   },
+   {
+    "file": "src/tools/rust-analyzer/crates/rust-analyzer/src/cli/scip.rs",
+    "name": "operator_overload"
+   },
+   {
+    "file": "src/tools/rust-analyzer/crates/rust-analyzer/src/cli/scip.rs",
+    "name": "symbol_for_trait"
+   },
+   {
+    "file": "src/tools/rust-analyzer/crates/rust-analyzer/src/cli/scip.rs",
+    "name": "symbol_for_trait_alias"
+   },
+   {
+    "file": "src/tools/rust-analyzer/crates/rust-analyzer/src/cli/scip.rs",
+    "name": "symbol_for_trait_constant"
+   },
+   {
+    "file": "src/tools/rust-analyzer/crates/rust-analyzer/src/cli/scip.rs",
+    "name": "symbol_for_trait_type"
+   },
+   {
+    "file": "src/tools/rust-analyzer/crates/rust-analyzer/src/cli/scip.rs",
+    "name": "symbol_for_trait_impl_function"
+   },
+   {
+    "file": "src/tools/rust-analyzer/crates/rust-analyzer/src/cli/scip.rs",
+    "name": "symbol_for_field"
+   },
+   {
+    "file": "src/tools/rust-analyzer/crates/rust-analyzer/src/cli/scip.rs",
+    "name": "symbol_for_param"
+   },
+   {
+    "file": "src/tools/rust-analyzer/crates/rust-analyzer/src/cli/scip.rs",
+    "name": "symbol_for_closure_param"
+   },
+   {
+    "file": "src/tools/rust-analyzer/crates/rust-analyzer/src/cli/scip.rs",
+    "name": "local_symbol_for_local"
+   },
+   {
+    "file": "src/tools/rust-analyzer/crates/rust-analyzer/src/cli/scip.rs",
+    "name": "global_symbol_for_pub_struct"
+   },
+   {
+    "file": "src/tools/rust-analyzer/crates/rust-analyzer/src/cli/scip.rs",
+    "name": "global_symbol_for_pub_struct_reference"
+   },
+   {
+    "file": "src/tools/rust-analyzer/crates/rust-analyzer/src/cli/scip.rs",
+    "name": "symbol_for_type_alias"
+   },
+   {
+    "file": "src/tools/rust-analyzer/crates/rust-analyzer/src/cli/scip.rs",
+    "name": "symbol_for_nested_function"
+   },
+   {
+    "file": "src/tools/rust-analyzer/crates/rust-analyzer/src/cli/scip.rs",
+    "name": "symbol_for_struct_in_function"
+   },
+   {
+    "file": "src/tools/rust-analyzer/crates/rust-analyzer/src/cli/scip.rs",
+    "name": "symbol_for_const_in_function"
+   },
+   {
+    "file": "src/tools/rust-analyzer/crates/rust-analyzer/src/cli/scip.rs",
+    "name": "symbol_for_static_in_function"
+   }
+  ],
+  "finished": true,
+  "stop": "success",
+  "turns": 3,
+  "tool_calls": 2,
+  "tool_calls_by_name": {
+   "ToolSearch": 1,
+   "mcp__ariadne__impact": 1
+  },
+  "graph_tool_calls": 1,
+  "billed_tokens": 28767,
+  "usage": {
+   "input_tokens": 6,
+   "cache_creation_input_tokens": 5985,
+   "cache_read_input_tokens": 21385,
+   "output_tokens": 1391
+  },
+  "cost_usd": 0.00210695,
+  "wall_seconds": 12.32,
+  "model": "claude-haiku-5-5",
+  "tools_offered": 8,
+  "mcp_servers": [
+   "ariadne:connected"
+  ]
+ },
+ {
+  "arm": "ariadne",
+  "task": "rust-tests",
+  "type": "tests",
+  "track": "unique",
+  "repo": "rust",
+  "size": "large",
+  "tier": "sonnet",
+  "score": 1.0,
+  "judged": "18/18 found, 18 given",
+  "answer": [
+   {
+    "file": "src/tools/rust-analyzer/crates/rust-analyzer/src/cli/scip.rs",
+    "name": "basic"
+   },
+   {
+    "file": "src/tools/rust-analyzer/crates/rust-analyzer/src/cli/scip.rs",
+    "name": "operator_overload"
+   },
+   {
+    "file": "src/tools/rust-analyzer/crates/rust-analyzer/src/cli/scip.rs",
+    "name": "symbol_for_trait"
+   },
+   {
+    "file": "src/tools/rust-analyzer/crates/rust-analyzer/src/cli/scip.rs",
+    "name": "symbol_for_trait_alias"
+   },
+   {
+    "file": "src/tools/rust-analyzer/crates/rust-analyzer/src/cli/scip.rs",
+    "name": "symbol_for_trait_constant"
+   },
+   {
+    "file": "src/tools/rust-analyzer/crates/rust-analyzer/src/cli/scip.rs",
+    "name": "symbol_for_trait_type"
+   },
+   {
+    "file": "src/tools/rust-analyzer/crates/rust-analyzer/src/cli/scip.rs",
+    "name": "symbol_for_trait_impl_function"
+   },
+   {
+    "file": "src/tools/rust-analyzer/crates/rust-analyzer/src/cli/scip.rs",
+    "name": "symbol_for_field"
+   },
+   {
+    "file": "src/tools/rust-analyzer/crates/rust-analyzer/src/cli/scip.rs",
+    "name": "symbol_for_param"
+   },
+   {
+    "file": "src/tools/rust-analyzer/crates/rust-analyzer/src/cli/scip.rs",
+    "name": "symbol_for_closure_param"
+   },
+   {
+    "file": "src/tools/rust-analyzer/crates/rust-analyzer/src/cli/scip.rs",
+    "name": "local_symbol_for_local"
+   },
+   {
+    "file": "src/tools/rust-analyzer/crates/rust-analyzer/src/cli/scip.rs",
+    "name": "global_symbol_for_pub_struct"
+   },
+   {
+    "file": "src/tools/rust-analyzer/crates/rust-analyzer/src/cli/scip.rs",
+    "name": "global_symbol_for_pub_struct_reference"
+   },
+   {
+    "file": "src/tools/rust-analyzer/crates/rust-analyzer/src/cli/scip.rs",
+    "name": "symbol_for_type_alias"
+   },
+   {
+    "file": "src/tools/rust-analyzer/crates/rust-analyzer/src/cli/scip.rs",
+    "name": "symbol_for_nested_function"
+   },
+   {
+    "file": "src/tools/rust-analyzer/crates/rust-analyzer/src/cli/scip.rs",
+    "name": "symbol_for_struct_in_function"
+   },
+   {
+    "file": "src/tools/rust-analyzer/crates/rust-analyzer/src/cli/scip.rs",
+    "name": "symbol_for_const_in_function"
+   },
+   {
+    "file": "src/tools/rust-analyzer/crates/rust-analyzer/src/cli/scip.rs",
+    "name": "symbol_for_static_in_function"
+   }
+  ],
+  "finished": true,
+  "stop": "success",
+  "turns": 3,
+  "tool_calls": 2,
+  "tool_calls_by_name": {
+   "ToolSearch": 1,
+   "mcp__ariadne__impact": 1
+  },
+  "graph_tool_calls": 1,
+  "billed_tokens": 25971,
+  "usage": {
+   "input_tokens": 8,
+   "cache_creation_input_tokens": 5877,
+   "cache_read_input_tokens": 18868,
+   "output_tokens": 1218
+  },
+  "cost_usd": 0.03759080000000001,
+  "wall_seconds": 11.09,
+  "model": "claude-sonnet-5-5",
+  "tools_offered": 8,
+  "mcp_servers": [
+   "ariadne:connected"
+  ]
+ },
+ {
+  "arm": "ariadne",
+  "task": "rust-path",
+  "type": "path",
+  "track": "unique",
+  "repo": "rust",
+  "size": "large",
+  "tier": "haiku",
+  "score": 1.0,
+  "judged": "chain is real",
+  "answer": [
+   {
+    "file": "compiler/rustc_pattern_analysis/src/lints.rs",
+    "name": "collect_nonexhaustive_missing_variants"
+   },
+   {
+    "file": "compiler/rustc_pattern_analysis/src/rustc.rs",
+    "name": "is_foreign_non_exhaustive_enum"
+   },
+   {
+    "file": "compiler/rustc_middle/src/ty/adt.rs",
+    "name": "variant_list_has_applicable_non_exhaustive"
+   },
+   {
+    "file": "compiler/rustc_middle/src/ty/adt.rs",
+    "name": "is_variant_list_non_exhaustive"
+   }
+  ],
+  "finished": true,
+  "stop": "success",
+  "turns": 5,
+  "tool_calls": 4,
+  "tool_calls_by_name": {
+   "ToolSearch": 1,
+   "mcp__ariadne__trace": 1,
+   "Read": 2
+  },
+  "graph_tool_calls": 1,
+  "billed_tokens": 35763,
+  "usage": {
+   "input_tokens": 8,
+   "cache_creation_input_tokens": 4345,
+   "cache_read_input_tokens": 30416,
+   "output_tokens": 994
+  },
+  "cost_usd": 0.0016709600000000002,
+  "wall_seconds": 10.56,
+  "model": "claude-haiku-5-5",
+  "tools_offered": 8,
+  "mcp_servers": [
+   "ariadne:connected"
+  ]
+ },
+ {
+  "arm": "ariadne",
+  "task": "rust-path",
+  "type": "path",
+  "track": "unique",
+  "repo": "rust",
+  "size": "large",
+  "tier": "sonnet",
+  "score": 1.0,
+  "judged": "chain is real",
+  "answer": [
+   {
+    "file": "compiler/rustc_pattern_analysis/src/lints.rs",
+    "name": "collect_nonexhaustive_missing_variants"
+   },
+   {
+    "file": "compiler/rustc_pattern_analysis/src/rustc.rs",
+    "name": "is_foreign_non_exhaustive_enum"
+   },
+   {
+    "file": "compiler/rustc_middle/src/ty/adt.rs",
+    "name": "variant_list_has_applicable_non_exhaustive"
+   },
+   {
+    "file": "compiler/rustc_middle/src/ty/adt.rs",
+    "name": "is_variant_list_non_exhaustive"
+   }
+  ],
+  "finished": true,
+  "stop": "success",
+  "turns": 5,
+  "tool_calls": 4,
+  "tool_calls_by_name": {
+   "ToolSearch": 1,
+   "mcp__ariadne__trace": 1,
+   "Grep": 2
+  },
+  "graph_tool_calls": 1,
+  "billed_tokens": 31618,
+  "usage": {
+   "input_tokens": 10,
+   "cache_creation_input_tokens": 4006,
+   "cache_read_input_tokens": 26916,
+   "output_tokens": 686
+  },
+  "cost_usd": 0.0255956,
+  "wall_seconds": 10.45,
+  "model": "claude-sonnet-5-5",
+  "tools_offered": 8,
+  "mcp_servers": [
+   "ariadne:connected"
+  ]
+ },
+ {
+  "arm": "ariadne",
+  "task": "axum-callers-typed-1",
+  "type": "callers",
+  "track": "typed",
+  "repo": "axum",
+  "size": "small",
+  "tier": "haiku",
+  "score": 1.0,
+  "judged": "7/7 found, 7 given",
+  "answer": [
+   {
+    "file": "axum/src/extract/connect_info.rs",
+    "name": "socket_addr"
+   },
+   {
+    "file": "axum/src/extract/connect_info.rs",
+    "name": "custom"
+   },
+   {
+    "file": "axum/src/extract/connect_info.rs",
+    "name": "both_mock_and_real_connect_info"
+   },
+   {
+    "file": "axum/src/serve/mod.rs",
+    "name": "if_it_compiles_it_works"
+   },
+   {
+    "file": "examples/serve-with-hyper/src/main.rs",
+    "name": "serve_with_connect_info"
+   },
+   {
+    "file": "examples/unix-domain-socket/src/main.rs",
+    "name": "server"
+   },
+   {
+    "file": "examples/websockets/src/main.rs",
+    "name": "main"
+   }
+  ],
+  "finished": true,
+  "stop": "success",
+  "turns": 4,
+  "tool_calls": 3,
+  "tool_calls_by_name": {
+   "ToolSearch": 1,
+   "mcp__ariadne__impact": 1,
+   "Read": 1
+  },
+  "graph_tool_calls": 1,
+  "billed_tokens": 36098,
+  "usage": {
+   "input_tokens": 8,
+   "cache_creation_input_tokens": 4551,
+   "cache_read_input_tokens": 30452,
+   "output_tokens": 1087
+  },
+  "cost_usd": 0.00175902,
+  "wall_seconds": 10.94,
+  "model": "claude-haiku-5-5",
+  "tools_offered": 8,
+  "mcp_servers": [
+   "ariadne:connected"
+  ]
+ },
+ {
+  "arm": "ariadne",
+  "task": "axum-callers-typed-1",
+  "type": "callers",
+  "track": "typed",
+  "repo": "axum",
+  "size": "small",
+  "tier": "sonnet",
+  "score": 1.0,
+  "judged": "7/7 found, 7 given",
+  "answer": [
+   {
+    "file": "axum/src/extract/connect_info.rs",
+    "name": "socket_addr"
+   },
+   {
+    "file": "axum/src/extract/connect_info.rs",
+    "name": "custom"
+   },
+   {
+    "file": "axum/src/extract/connect_info.rs",
+    "name": "both_mock_and_real_connect_info"
+   },
+   {
+    "file": "axum/src/serve/mod.rs",
+    "name": "if_it_compiles_it_works"
+   },
+   {
+    "file": "examples/serve-with-hyper/src/main.rs",
+    "name": "serve_with_connect_info"
+   },
+   {
+    "file": "examples/unix-domain-socket/src/main.rs",
+    "name": "server"
+   },
+   {
+    "file": "examples/websockets/src/main.rs",
+    "name": "main"
+   }
+  ],
+  "finished": true,
+  "stop": "success",
+  "turns": 3,
+  "tool_calls": 2,
+  "tool_calls_by_name": {
+   "ToolSearch": 1,
+   "mcp__ariadne__impact": 1
+  },
+  "graph_tool_calls": 1,
+  "billed_tokens": 22897,
+  "usage": {
+   "input_tokens": 8,
+   "cache_creation_input_tokens": 3628,
+   "cache_read_input_tokens": 18792,
+   "output_tokens": 469
+  },
+  "cost_usd": 0.021097200000000003,
+  "wall_seconds": 7.85,
+  "model": "claude-sonnet-5-5",
+  "tools_offered": 8,
+  "mcp_servers": [
+   "ariadne:connected"
+  ]
+ },
+ {
+  "arm": "ariadne",
+  "task": "axum-callers-typed-2",
+  "type": "callers",
+  "track": "typed",
+  "repo": "axum",
+  "size": "small",
+  "tier": "haiku",
+  "score": 1.0,
+  "judged": "13/13 found, 13 given",
+  "answer": [
+   {
+    "file": "axum/src/extract/matched_path.rs",
+    "name": "cannot_extract_nested_matched_path_in_middleware"
+   },
+   {
+    "file": "axum/src/extract/matched_path.rs",
+    "name": "cannot_extract_nested_matched_path_in_middleware_via_extension"
+   },
+   {
+    "file": "axum/src/extract/matched_path.rs",
+    "name": "extracting_on_nested_handler"
+   },
+   {
+    "file": "axum/src/routing/tests/fallback.rs",
+    "name": "doesnt_panic_if_used_with_nested_router"
+   },
+   {
+    "file": "axum/src/routing/tests/nest.rs",
+    "name": "nest_service_at_root"
+   },
+   {
+    "file": "axum/src/routing/tests/nest.rs",
+    "name": "nest_service_at_empty_path"
+   },
+   {
+    "file": "axum/src/routing/tests/nest.rs",
+    "name": "nest_static_file_server"
+   },
+   {
+    "file": "axum/src/routing/tests/nest.rs",
+    "name": "nest_with_and_without_trailing"
+   },
+   {
+    "file": "axum/src/routing/tests/nest.rs",
+    "name": "nesting_with_root_inner_router"
+   },
+   {
+    "file": "examples/static-file-server/src/main.rs",
+    "name": "using_serve_dir"
+   },
+   {
+    "file": "examples/static-file-server/src/main.rs",
+    "name": "using_serve_dir_with_assets_fallback"
+   },
+   {
+    "file": "examples/static-file-server/src/main.rs",
+    "name": "two_serve_dirs"
+   },
+   {
+    "file": "examples/static-file-server/src/main.rs",
+    "name": "calling_serve_dir_from_a_handler"
+   }
+  ],
+  "finished": true,
+  "stop": "success",
+  "turns": 3,
+  "tool_calls": 2,
+  "tool_calls_by_name": {
+   "ToolSearch": 1,
+   "mcp__ariadne__impact": 1
+  },
+  "graph_tool_calls": 1,
+  "billed_tokens": 26514,
+  "usage": {
+   "input_tokens": 6,
+   "cache_creation_input_tokens": 4335,
+   "cache_read_input_tokens": 21300,
+   "output_tokens": 873
+  },
+  "cost_usd": 0.0015171,
+  "wall_seconds": 8.6,
+  "model": "claude-haiku-5-5",
+  "tools_offered": 8,
+  "mcp_servers": [
+   "ariadne:connected"
+  ]
+ },
+ {
+  "arm": "ariadne",
+  "task": "axum-callers-typed-2",
+  "type": "callers",
+  "track": "typed",
+  "repo": "axum",
+  "size": "small",
+  "tier": "sonnet",
+  "score": 1.0,
+  "judged": "13/13 found, 13 given",
+  "answer": [
+   {
+    "file": "axum/src/extract/matched_path.rs",
+    "name": "cannot_extract_nested_matched_path_in_middleware"
+   },
+   {
+    "file": "axum/src/extract/matched_path.rs",
+    "name": "cannot_extract_nested_matched_path_in_middleware_via_extension"
+   },
+   {
+    "file": "axum/src/extract/matched_path.rs",
+    "name": "extracting_on_nested_handler"
+   },
+   {
+    "file": "axum/src/routing/tests/fallback.rs",
+    "name": "doesnt_panic_if_used_with_nested_router"
+   },
+   {
+    "file": "axum/src/routing/tests/nest.rs",
+    "name": "nest_service_at_root"
+   },
+   {
+    "file": "axum/src/routing/tests/nest.rs",
+    "name": "nest_service_at_empty_path"
+   },
+   {
+    "file": "axum/src/routing/tests/nest.rs",
+    "name": "nest_static_file_server"
+   },
+   {
+    "file": "axum/src/routing/tests/nest.rs",
+    "name": "nest_with_and_without_trailing"
+   },
+   {
+    "file": "axum/src/routing/tests/nest.rs",
+    "name": "nesting_with_root_inner_router"
+   },
+   {
+    "file": "examples/static-file-server/src/main.rs",
+    "name": "using_serve_dir"
+   },
+   {
+    "file": "examples/static-file-server/src/main.rs",
+    "name": "using_serve_dir_with_assets_fallback"
+   },
+   {
+    "file": "examples/static-file-server/src/main.rs",
+    "name": "two_serve_dirs"
+   },
+   {
+    "file": "examples/static-file-server/src/main.rs",
+    "name": "calling_serve_dir_from_a_handler"
+   }
+  ],
+  "finished": true,
+  "stop": "success",
+  "turns": 3,
+  "tool_calls": 2,
+  "tool_calls_by_name": {
+   "ToolSearch": 1,
+   "mcp__ariadne__impact": 1
+  },
+  "graph_tool_calls": 1,
+  "billed_tokens": 23685,
+  "usage": {
+   "input_tokens": 8,
+   "cache_creation_input_tokens": 4199,
+   "cache_read_input_tokens": 18776,
+   "output_tokens": 702
+  },
+  "cost_usd": 0.0257096,
+  "wall_seconds": 9.31,
+  "model": "claude-sonnet-5-5",
+  "tools_offered": 8,
+  "mcp_servers": [
+   "ariadne:connected"
+  ]
+ },
+ {
+  "arm": "ariadne",
+  "task": "axum-impact-typed",
+  "type": "impact",
+  "track": "typed",
+  "repo": "axum",
+  "size": "small",
+  "tier": "haiku",
+  "score": 1.0,
+  "judged": "38/38 found, 38 given",
+  "answer": [
+   {
+    "file": "axum/src/routing/mod.rs",
+    "name": "route_service"
+   },
+   {
+    "file": "axum/src/routing/path_router.rs",
+    "name": "merge"
+   },
+   {
+    "file": "axum-extra/src/routing/mod.rs",
+    "name": "route_service_with_tsr"
+   },
+   {
+    "file": "axum/src/routing/mod.rs",
+    "name": "merge"
+   },
+   {
+    "file": "axum/src/routing/tests/mod.rs",
+    "name": "routing_to_router_panics"
+   },
+   {
+    "file": "axum/src/routing/tests/mod.rs",
+    "name": "explicitly_set_state"
+   },
+   {
+    "file": "axum/src/routing/tests/nest.rs",
+    "name": "nested_service_sees_stripped_uri"
+   },
+   {
+    "file": "examples/static-file-server/src/main.rs",
+    "name": "using_serve_file_from_a_route"
+   },
+   {
+    "file": "axum-extra/src/routing/resource.rs",
+    "name": "works"
+   },
+   {
+    "file": "axum/benches/benches.rs",
+    "name": "main"
+   },
+   {
+    "file": "axum/src/routing/tests/fallback.rs",
+    "name": "or"
+   },
+   {
+    "file": "axum/src/routing/tests/fallback.rs",
+    "name": "issue_2072"
+   },
+   {
+    "file": "axum/src/routing/tests/fallback.rs",
+    "name": "issue_2072_outer_fallback_before_merge"
+   },
+   {
+    "file": "axum/src/routing/tests/fallback.rs",
+    "name": "issue_2072_outer_fallback_after_merge"
+   },
+   {
+    "file": "axum/src/routing/tests/fallback.rs",
+    "name": "merge_router_with_fallback_into_nested_router_with_fallback"
+   },
+   {
+    "file": "axum/src/routing/tests/fallback.rs",
+    "name": "merging_nested_router_with_fallback_into_router_with_fallback"
+   },
+   {
+    "file": "axum/src/routing/tests/fallback.rs",
+    "name": "merge_empty_into_router_with_fallback"
+   },
+   {
+    "file": "axum/src/routing/tests/fallback.rs",
+    "name": "merge_router_with_fallback_into_empty"
+   },
+   {
+    "file": "axum/src/routing/tests/merge.rs",
+    "name": "basic"
+   },
+   {
+    "file": "axum/src/routing/tests/merge.rs",
+    "name": "multiple_ors_balanced_differently"
+   },
+   {
+    "file": "axum/src/routing/tests/merge.rs",
+    "name": "nested_or"
+   },
+   {
+    "file": "axum/src/routing/tests/merge.rs",
+    "name": "or_with_route_following"
+   },
+   {
+    "file": "axum/src/routing/tests/merge.rs",
+    "name": "layer"
+   },
+   {
+    "file": "axum/src/routing/tests/merge.rs",
+    "name": "layer_and_handle_error"
+   },
+   {
+    "file": "axum/src/routing/tests/merge.rs",
+    "name": "nesting"
+   },
+   {
+    "file": "axum/src/routing/tests/merge.rs",
+    "name": "boxed"
+   },
+   {
+    "file": "axum/src/routing/tests/merge.rs",
+    "name": "many_ors"
+   },
+   {
+    "file": "axum/src/routing/tests/merge.rs",
+    "name": "services"
+   },
+   {
+    "file": "axum/src/routing/tests/merge.rs",
+    "name": "nesting_and_seeing_the_right_uri"
+   },
+   {
+    "file": "axum/src/routing/tests/merge.rs",
+    "name": "nesting_and_seeing_the_right_uri_at_more_levels_of_nesting"
+   },
+   {
+    "file": "axum/src/routing/tests/merge.rs",
+    "name": "nesting_and_seeing_the_right_uri_ors_with_nesting"
+   },
+   {
+    "file": "axum/src/routing/tests/merge.rs",
+    "name": "nesting_and_seeing_the_right_uri_ors_with_multi_segment_uris"
+   },
+   {
+    "file": "axum/src/routing/tests/merge.rs",
+    "name": "middleware_that_return_early"
+   },
+   {
+    "file": "axum/src/routing/tests/mod.rs",
+    "name": "merging_routers_with_fallbacks_panics"
+   },
+   {
+    "file": "axum/src/routing/tests/mod.rs",
+    "name": "merging_with_overlapping_method_routes"
+   },
+   {
+    "file": "axum/src/routing/tests/mod.rs",
+    "name": "merging_routers_with_same_paths_but_different_methods"
+   },
+   {
+    "file": "examples/routes-and-handlers-close-together/src/main.rs",
+    "name": "main"
+   },
+   {
+    "file": "examples/static-file-server/src/main.rs",
+    "name": "main"
+   }
+  ],
+  "finished": true,
+  "stop": "success",
+  "turns": 3,
+  "tool_calls": 2,
+  "tool_calls_by_name": {
+   "ToolSearch": 1,
+   "mcp__ariadne__impact": 1
+  },
+  "graph_tool_calls": 1,
+  "billed_tokens": 30539,
+  "usage": {
+   "input_tokens": 6,
+   "cache_creation_input_tokens": 6651,
+   "cache_read_input_tokens": 21337,
+   "output_tokens": 2545
+  },
+  "cost_usd": 0.0028166700000000003,
+  "wall_seconds": 13.54,
+  "model": "claude-haiku-5-5",
+  "tools_offered": 8,
+  "mcp_servers": [
+   "ariadne:connected"
+  ]
+ },
+ {
+  "arm": "ariadne",
+  "task": "axum-impact-typed",
+  "type": "impact",
+  "track": "typed",
+  "repo": "axum",
+  "size": "small",
+  "tier": "sonnet",
+  "score": 1.0,
+  "judged": "38/38 found, 38 given",
+  "answer": [
+   {
+    "file": "axum/src/routing/mod.rs",
+    "name": "route_service"
+   },
+   {
+    "file": "axum/src/routing/path_router.rs",
+    "name": "merge"
+   },
+   {
+    "file": "axum-extra/src/routing/mod.rs",
+    "name": "route_service_with_tsr"
+   },
+   {
+    "file": "axum/src/routing/mod.rs",
+    "name": "merge"
+   },
+   {
+    "file": "axum/src/routing/tests/mod.rs",
+    "name": "routing_to_router_panics"
+   },
+   {
+    "file": "axum/src/routing/tests/mod.rs",
+    "name": "explicitly_set_state"
+   },
+   {
+    "file": "axum/src/routing/tests/nest.rs",
+    "name": "nested_service_sees_stripped_uri"
+   },
+   {
+    "file": "examples/static-file-server/src/main.rs",
+    "name": "using_serve_file_from_a_route"
+   },
+   {
+    "file": "axum-extra/src/routing/resource.rs",
+    "name": "works"
+   },
+   {
+    "file": "axum/benches/benches.rs",
+    "name": "main"
+   },
+   {
+    "file": "axum/src/routing/tests/fallback.rs",
+    "name": "or"
+   },
+   {
+    "file": "axum/src/routing/tests/fallback.rs",
+    "name": "issue_2072"
+   },
+   {
+    "file": "axum/src/routing/tests/fallback.rs",
+    "name": "issue_2072_outer_fallback_before_merge"
+   },
+   {
+    "file": "axum/src/routing/tests/fallback.rs",
+    "name": "issue_2072_outer_fallback_after_merge"
+   },
+   {
+    "file": "axum/src/routing/tests/fallback.rs",
+    "name": "merge_router_with_fallback_into_nested_router_with_fallback"
+   },
+   {
+    "file": "axum/src/routing/tests/fallback.rs",
+    "name": "merging_nested_router_with_fallback_into_router_with_fallback"
+   },
+   {
+    "file": "axum/src/routing/tests/fallback.rs",
+    "name": "merge_empty_into_router_with_fallback"
+   },
+   {
+    "file": "axum/src/routing/tests/fallback.rs",
+    "name": "merge_router_with_fallback_into_empty"
+   },
+   {
+    "file": "axum/src/routing/tests/merge.rs",
+    "name": "basic"
+   },
+   {
+    "file": "axum/src/routing/tests/merge.rs",
+    "name": "multiple_ors_balanced_differently"
+   },
+   {
+    "file": "axum/src/routing/tests/merge.rs",
+    "name": "nested_or"
+   },
+   {
+    "file": "axum/src/routing/tests/merge.rs",
+    "name": "or_with_route_following"
+   },
+   {
+    "file": "axum/src/routing/tests/merge.rs",
+    "name": "layer"
+   },
+   {
+    "file": "axum/src/routing/tests/merge.rs",
+    "name": "layer_and_handle_error"
+   },
+   {
+    "file": "axum/src/routing/tests/merge.rs",
+    "name": "nesting"
+   },
+   {
+    "file": "axum/src/routing/tests/merge.rs",
+    "name": "boxed"
+   },
+   {
+    "file": "axum/src/routing/tests/merge.rs",
+    "name": "many_ors"
+   },
+   {
+    "file": "axum/src/routing/tests/merge.rs",
+    "name": "services"
+   },
+   {
+    "file": "axum/src/routing/tests/merge.rs",
+    "name": "nesting_and_seeing_the_right_uri"
+   },
+   {
+    "file": "axum/src/routing/tests/merge.rs",
+    "name": "nesting_and_seeing_the_right_uri_at_more_levels_of_nesting"
+   },
+   {
+    "file": "axum/src/routing/tests/merge.rs",
+    "name": "nesting_and_seeing_the_right_uri_ors_with_nesting"
+   },
+   {
+    "file": "axum/src/routing/tests/merge.rs",
+    "name": "nesting_and_seeing_the_right_uri_ors_with_multi_segment_uris"
+   },
+   {
+    "file": "axum/src/routing/tests/merge.rs",
+    "name": "middleware_that_return_early"
+   },
+   {
+    "file": "axum/src/routing/tests/mod.rs",
+    "name": "merging_routers_with_fallbacks_panics"
+   },
+   {
+    "file": "axum/src/routing/tests/mod.rs",
+    "name": "merging_with_overlapping_method_routes"
+   },
+   {
+    "file": "axum/src/routing/tests/mod.rs",
+    "name": "merging_routers_with_same_paths_but_different_methods"
+   },
+   {
+    "file": "examples/routes-and-handlers-close-together/src/main.rs",
+    "name": "main"
+   },
+   {
+    "file": "examples/static-file-server/src/main.rs",
+    "name": "main"
+   }
+  ],
+  "finished": true,
+  "stop": "success",
+  "turns": 3,
+  "tool_calls": 2,
+  "tool_calls_by_name": {
+   "ToolSearch": 1,
+   "mcp__ariadne__impact": 1
+  },
+  "graph_tool_calls": 1,
+  "billed_tokens": 27044,
+  "usage": {
+   "input_tokens": 8,
+   "cache_creation_input_tokens": 6547,
+   "cache_read_input_tokens": 18832,
+   "output_tokens": 1657
+  },
+  "cost_usd": 0.0446572,
+  "wall_seconds": 12.47,
+  "model": "claude-sonnet-5-5",
+  "tools_offered": 8,
+  "mcp_servers": [
+   "ariadne:connected"
+  ]
+ },
+ {
+  "arm": "ariadne",
+  "task": "axum-tests-typed",
+  "type": "tests",
+  "track": "typed",
+  "repo": "axum",
+  "size": "small",
+  "tier": "haiku",
+  "score": 0.28,
+  "judged": "7/7 found, 43 given",
+  "answer": [
+   {
+    "file": "axum/src/routing/method_routing.rs",
+    "name": "fallback_accessing_state"
+   },
+   {
+    "file": "axum/src/extract/matched_path.rs",
+    "name": "doesnt_panic_if_router_called_from_wildcard_route"
+   },
+   {
+    "file": "axum/src/extract/ws.rs",
+    "name": "rejects_http_1_0_requests"
+   },
+   {
+    "file": "axum/src/routing/method_routing.rs",
+    "name": "allow_header_any"
+   },
+   {
+    "file": "axum/src/extract/matched_path.rs",
+    "name": "cant_extract_in_fallback"
+   },
+   {
+    "file": "axum/src/extract/nested_path.rs",
+    "name": "in_fallbacks"
+   },
+   {
+    "file": "axum/src/extract/ws.rs",
+    "name": "integration_test"
+   },
+   {
+    "file": "axum/src/extract/ws.rs",
+    "name": "http2"
+   },
+   {
+    "file": "axum/src/routing/tests/fallback.rs",
+    "name": "basic"
+   },
+   {
+    "file": "axum/src/routing/tests/fallback.rs",
+    "name": "nest"
+   },
+   {
+    "file": "axum/src/routing/tests/fallback.rs",
+    "name": "two"
+   },
+   {
+    "file": "axum/src/routing/tests/fallback.rs",
+    "name": "or"
+   },
+   {
+    "file": "axum/src/routing/tests/fallback.rs",
+    "name": "fallback_accessing_state"
+   },
+   {
+    "file": "axum/src/routing/tests/fallback.rs",
+    "name": "nested_router_inherits_fallback"
+   },
+   {
+    "file": "axum/src/routing/tests/fallback.rs",
+    "name": "doesnt_inherit_fallback_if_overridden"
+   },
+   {
+    "file": "axum/src/routing/tests/fallback.rs",
+    "name": "deeply_nested_inherit_from_top"
+   },
+   {
+    "file": "axum/src/routing/tests/fallback.rs",
+    "name": "deeply_nested_inherit_from_middle"
+   },
+   {
+    "file": "axum/src/routing/tests/fallback.rs",
+    "name": "with_middleware_on_inner_fallback"
+   },
+   {
+    "file": "axum/src/routing/tests/fallback.rs",
+    "name": "also_inherits_default_layered_fallback"
+   },
+   {
+    "file": "axum/src/routing/tests/fallback.rs",
+    "name": "nest_fallback_on_inner"
+   },
+   {
+    "file": "axum/src/routing/tests/fallback.rs",
+    "name": "issue_2072"
+   },
+   {
+    "file": "axum/src/routing/tests/fallback.rs",
+    "name": "issue_2072_outer_fallback_before_merge"
+   },
+   {
+    "file": "axum/src/routing/tests/fallback.rs",
+    "name": "issue_2072_outer_fallback_after_merge"
+   },
+   {
+    "file": "axum/src/routing/tests/fallback.rs",
+    "name": "merge_router_with_fallback_into_nested_router_with_fallback"
+   },
+   {
+    "file": "axum/src/routing/tests/fallback.rs",
+    "name": "merging_nested_router_with_fallback_into_router_with_fallback"
+   },
+   {
+    "file": "axum/src/routing/tests/fallback.rs",
+    "name": "merge_empty_into_router_with_fallback"
+   },
+   {
+    "file": "axum/src/routing/tests/fallback.rs",
+    "name": "merge_router_with_fallback_into_empty"
+   },
+   {
+    "file": "axum/src/routing/tests/fallback.rs",
+    "name": "state_isnt_cloned_too_much_with_fallback"
+   },
+   {
+    "file": "axum/src/routing/tests/mod.rs",
+    "name": "what_matches_wildcard"
+   },
+   {
+    "file": "axum/src/routing/tests/mod.rs",
+    "name": "merging_routers_with_fallbacks_panics"
+   },
+   {
+    "file": "axum/src/routing/tests/mod.rs",
+    "name": "head_content_length_through_hyper_server_that_hits_fallback"
+   },
+   {
+    "file": "axum/src/routing/tests/mod.rs",
+    "name": "connect_going_to_custom_fallback"
+   },
+   {
+    "file": "axum/src/routing/tests/nest.rs",
+    "name": "outer_middleware_still_see_whole_url"
+   },
+   {
+    "file": "axum-extra/src/routing/mod.rs",
+    "name": "test_tsr"
+   },
+   {
+    "file": "axum-extra/src/routing/mod.rs",
+    "name": "tsr_with_params"
+   },
+   {
+    "file": "axum-extra/src/routing/mod.rs",
+    "name": "tsr_maintains_query_params"
+   },
+   {
+    "file": "axum-extra/src/routing/mod.rs",
+    "name": "tsr_works_in_nested_router"
+   },
+   {
+    "file": "axum-extra/src/routing/mod.rs",
+    "name": "tsr_at_root"
+   },
+   {
+    "file": "axum/src/routing/tests/fallback.rs",
+    "name": "mna_fallback_with_existing_fallback"
+   },
+   {
+    "file": "axum/src/routing/tests/fallback.rs",
+    "name": "mna_fallback_with_state"
+   },
+   {
+    "file": "axum/src/routing/tests/fallback.rs",
+    "name": "mna_fallback_with_unused_state"
+   },
+   {
+    "file": "axum/src/routing/method_routing.rs",
+    "name": "allow_header_with_fallback"
+   },
+   {
+    "file": "axum/src/routing/method_routing.rs",
+    "name": "allow_header_with_fallback_that_sets_allow"
+   }
+  ],
+  "finished": true,
+  "stop": "success",
+  "turns": 5,
+  "tool_calls": 4,
+  "tool_calls_by_name": {
+   "ToolSearch": 1,
+   "mcp__ariadne__impact": 1,
+   "Grep": 2
+  },
+  "graph_tool_calls": 1,
+  "billed_tokens": 66505,
+  "usage": {
+   "input_tokens": 10,
+   "cache_creation_input_tokens": 10660,
+   "cache_read_input_tokens": 51205,
+   "output_tokens": 4630
+  },
+  "cost_usd": 0.00496005,
+  "wall_seconds": 23.6,
+  "model": "claude-haiku-5-5",
+  "tools_offered": 8,
+  "mcp_servers": [
+   "ariadne:connected"
+  ]
+ },
+ {
+  "arm": "ariadne",
+  "task": "axum-tests-typed",
+  "type": "tests",
+  "track": "typed",
+  "repo": "axum",
+  "size": "small",
+  "tier": "sonnet",
+  "score": 0.28,
+  "judged": "7/7 found, 43 given",
+  "answer": [
+   {
+    "file": "axum/src/routing/method_routing.rs",
+    "name": "fallback_accessing_state"
+   },
+   {
+    "file": "axum/src/extract/matched_path.rs",
+    "name": "doesnt_panic_if_router_called_from_wildcard_route"
+   },
+   {
+    "file": "axum/src/extract/ws.rs",
+    "name": "rejects_http_1_0_requests"
+   },
+   {
+    "file": "axum/src/routing/method_routing.rs",
+    "name": "allow_header_any"
+   },
+   {
+    "file": "axum/src/extract/matched_path.rs",
+    "name": "cant_extract_in_fallback"
+   },
+   {
+    "file": "axum/src/extract/nested_path.rs",
+    "name": "in_fallbacks"
+   },
+   {
+    "file": "axum/src/extract/ws.rs",
+    "name": "integration_test"
+   },
+   {
+    "file": "axum/src/extract/ws.rs",
+    "name": "http2"
+   },
+   {
+    "file": "axum/src/routing/tests/fallback.rs",
+    "name": "basic"
+   },
+   {
+    "file": "axum/src/routing/tests/fallback.rs",
+    "name": "nest"
+   },
+   {
+    "file": "axum/src/routing/tests/fallback.rs",
+    "name": "two"
+   },
+   {
+    "file": "axum/src/routing/tests/fallback.rs",
+    "name": "or"
+   },
+   {
+    "file": "axum/src/routing/tests/fallback.rs",
+    "name": "fallback_accessing_state"
+   },
+   {
+    "file": "axum/src/routing/tests/fallback.rs",
+    "name": "nested_router_inherits_fallback"
+   },
+   {
+    "file": "axum/src/routing/tests/fallback.rs",
+    "name": "doesnt_inherit_fallback_if_overridden"
+   },
+   {
+    "file": "axum/src/routing/tests/fallback.rs",
+    "name": "deeply_nested_inherit_from_top"
+   },
+   {
+    "file": "axum/src/routing/tests/fallback.rs",
+    "name": "deeply_nested_inherit_from_middle"
+   },
+   {
+    "file": "axum/src/routing/tests/fallback.rs",
+    "name": "with_middleware_on_inner_fallback"
+   },
+   {
+    "file": "axum/src/routing/tests/fallback.rs",
+    "name": "also_inherits_default_layered_fallback"
+   },
+   {
+    "file": "axum/src/routing/tests/fallback.rs",
+    "name": "nest_fallback_on_inner"
+   },
+   {
+    "file": "axum/src/routing/tests/fallback.rs",
+    "name": "issue_2072"
+   },
+   {
+    "file": "axum/src/routing/tests/fallback.rs",
+    "name": "issue_2072_outer_fallback_before_merge"
+   },
+   {
+    "file": "axum/src/routing/tests/fallback.rs",
+    "name": "issue_2072_outer_fallback_after_merge"
+   },
+   {
+    "file": "axum/src/routing/tests/fallback.rs",
+    "name": "merge_router_with_fallback_into_nested_router_with_fallback"
+   },
+   {
+    "file": "axum/src/routing/tests/fallback.rs",
+    "name": "merging_nested_router_with_fallback_into_router_with_fallback"
+   },
+   {
+    "file": "axum/src/routing/tests/fallback.rs",
+    "name": "merge_empty_into_router_with_fallback"
+   },
+   {
+    "file": "axum/src/routing/tests/fallback.rs",
+    "name": "merge_router_with_fallback_into_empty"
+   },
+   {
+    "file": "axum/src/routing/tests/fallback.rs",
+    "name": "state_isnt_cloned_too_much_with_fallback"
+   },
+   {
+    "file": "axum/src/routing/tests/mod.rs",
+    "name": "what_matches_wildcard"
+   },
+   {
+    "file": "axum/src/routing/tests/mod.rs",
+    "name": "merging_routers_with_fallbacks_panics"
+   },
+   {
+    "file": "axum/src/routing/tests/mod.rs",
+    "name": "head_content_length_through_hyper_server_that_hits_fallback"
+   },
+   {
+    "file": "axum/src/routing/tests/mod.rs",
+    "name": "connect_going_to_custom_fallback"
+   },
+   {
+    "file": "axum/src/routing/tests/nest.rs",
+    "name": "outer_middleware_still_see_whole_url"
+   },
+   {
+    "file": "axum-extra/src/routing/mod.rs",
+    "name": "test_tsr"
+   },
+   {
+    "file": "axum-extra/src/routing/mod.rs",
+    "name": "tsr_with_params"
+   },
+   {
+    "file": "axum-extra/src/routing/mod.rs",
+    "name": "tsr_maintains_query_params"
+   },
+   {
+    "file": "axum-extra/src/routing/mod.rs",
+    "name": "tsr_works_in_nested_router"
+   },
+   {
+    "file": "axum-extra/src/routing/mod.rs",
+    "name": "tsr_at_root"
+   },
+   {
+    "file": "axum/src/routing/tests/fallback.rs",
+    "name": "mna_fallback_with_existing_fallback"
+   },
+   {
+    "file": "axum/src/routing/tests/fallback.rs",
+    "name": "mna_fallback_with_state"
+   },
+   {
+    "file": "axum/src/routing/tests/fallback.rs",
+    "name": "mna_fallback_with_unused_state"
+   },
+   {
+    "file": "axum/src/routing/method_routing.rs",
+    "name": "allow_header_with_fallback"
+   },
+   {
+    "file": "axum/src/routing/method_routing.rs",
+    "name": "allow_header_with_fallback_that_sets_allow"
+   }
+  ],
+  "finished": true,
+  "stop": "success",
+  "turns": 3,
+  "tool_calls": 2,
+  "tool_calls_by_name": {
+   "ToolSearch": 1,
+   "mcp__ariadne__impact": 1
+  },
+  "graph_tool_calls": 1,
+  "billed_tokens": 29722,
+  "usage": {
+   "input_tokens": 8,
+   "cache_creation_input_tokens": 8789,
+   "cache_read_input_tokens": 18906,
+   "output_tokens": 2019
+  },
+  "cost_usd": 0.0572526,
+  "wall_seconds": 14.98,
+  "model": "claude-sonnet-5-5",
+  "tools_offered": 8,
+  "mcp_servers": [
+   "ariadne:connected"
+  ]
+ }
+]

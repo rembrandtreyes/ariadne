@@ -1231,6 +1231,66 @@
   {
    "run": "run-3",
    "what": "ariadne__axum-tests__haiku"
+  },
+  {
+   "run": "run-3",
+   "what": "ariadne__django-path__sonnet"
+  },
+  {
+   "run": "run-3",
+   "what": "ariadne__axum-impact__haiku"
+  },
+  {
+   "run": "run-3",
+   "what": "ariadne__axum-callers__haiku"
+  },
+  {
+   "run": "run-3",
+   "what": "ariadne__rust-tests__haiku"
+  },
+  {
+   "run": "run-3",
+   "what": "ariadne__axum-path__haiku"
+  },
+  {
+   "run": "run-3",
+   "what": "ariadne__axum-callers-typed-2__sonnet"
+  },
+  {
+   "run": "run-3",
+   "what": "ariadne__rust-path__sonnet"
+  },
+  {
+   "run": "run-3",
+   "what": "ariadne__axum-impact-typed__haiku"
+  },
+  {
+   "run": "run-3",
+   "what": "ariadne__django-tests__haiku"
+  },
+  {
+   "run": "run-3",
+   "what": "ariadne__axum-tests-typed__sonnet"
+  },
+  {
+   "run": "run-3",
+   "what": "ariadne__axum-tests__sonnet"
+  },
+  {
+   "run": "run-3",
+   "what": "ariadne__django-callers__sonnet"
+  },
+  {
+   "run": "run-3",
+   "what": "ariadne__rust-tests__sonnet"
+  },
+  {
+   "run": "run-3",
+   "what": "ariadne__django-tests__sonnet"
+  },
+  {
+   "run": "run-3",
+   "what": "ariadne__axum-callers__sonnet"
   }
  ]
 }

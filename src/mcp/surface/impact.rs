@@ -144,7 +144,7 @@ fn answer(db: &Database, graph: &CallGraph, target: &Def, depth: u32) -> anyhow:
     for (r, def) in &found {
         *by_distance.entry(r.distance).or_default() += 1;
         if def.test {
-            tests.push(json!({"file": def.file, "name": def.name, "distance": r.distance}));
+            tests.push((r.distance, json!({"file": def.file, "name": def.name})));
         }
         if callers.len() >= MAX_CALLERS {
             continue;
@@ -172,16 +172,39 @@ fn answer(db: &Database, graph: &CallGraph, target: &Def, depth: u32) -> anyhow:
 
     let mut possible = possible_callers(db, target, &direct)?;
     let possible_total = possible.len();
+    // Tests among them: shown with the tests, marked, so that a question
+    // about tests does not have to be pieced together from two lists.
+    let possible_tests: Vec<Value> = possible
+        .iter()
+        .filter(|entry| entry["test"] == json!(true))
+        .map(|entry| json!({"file": entry["file"], "name": entry["name"], "call": entry["call"]}))
+        .collect();
     possible.truncate(MAX_POSSIBLE);
 
+    // Tests by distance: which tests call the target, which call a caller
+    // of it, and so on, kept apart whatever depth was asked for.
     let test_count = tests.len();
+    let mut tests_by_distance: Vec<Value> = Vec::new();
+    for (distance, test) in tests {
+        match tests_by_distance.last_mut() {
+            Some(group) if group["distance"] == json!(distance) => {
+                if let Some(listed) = group["tests"].as_array_mut() {
+                    listed.push(test);
+                }
+            }
+            _ => tests_by_distance.push(json!({"distance": distance, "tests": [test]})),
+        }
+    }
+    if !possible_tests.is_empty() {
+        tests_by_distance.push(json!({"possible": true, "tests": possible_tests}));
+    }
     let mut distances: Vec<(u32, usize)> = by_distance.into_iter().collect();
     distances.sort_unstable();
     let mut reply = json!({
         "target": target.full(),
         "depth": if depth >= MAX_DEPTH { json!("unlimited") } else { json!(depth) },
         "callers": callers,
-        "tests": tests,
+        "tests": tests_by_distance,
         "counts": {
             "callers": reached.len(),
             "by_distance": distances.iter().map(|(d, n)| json!({"distance": d, "functions": n})).collect::<Vec<_>>(),
