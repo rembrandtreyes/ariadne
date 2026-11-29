@@ -6,8 +6,8 @@ Structural accuracy is the mean score over the callers, impact, call-path and te
 |---|---|---|---|---|---|---|---|---|---|
 | grep | 38 | 0.903 | 0.808 – 0.977 | 1.00 | 38,368 | 5.5 | 6.5 | 13 | 0 |
 | ariadne-32 | 38 | 0.906 | 0.818 – 0.975 | 1.00 | 40,178 | 5 | 6 | 15 | 0 |
-| codegraph | 28 | 0.857 | 0.736 – 0.963 | 1.00 | 50,088 | 5 | 6 | 14 | 0 |
-| codebase-memory-mcp | 28 | 0.840 | 0.717 – 0.944 | 1.00 | 48,616 | 5.5 | 6.5 | 17 | 0 |
+| codegraph | 38 | 0.893 | 0.798 – 0.975 | 1.00 | 49,519 | 4 | 5 | 15 | 0 |
+| codebase-memory-mcp | 38 | 0.878 | 0.783 – 0.964 | 1.00 | 39,851 | 4.5 | 5.5 | 14 | 0 |
 
 ## Small repository
 
@@ -33,6 +33,8 @@ Structural accuracy is the mean score over the callers, impact, call-path and te
 |---|---|---|---|---|---|---|---|---|---|
 | grep | 10 | 1.000 | 1.000 – 1.000 | 1.00 | 31,744 | 4 | 5 | 11 | 0 |
 | ariadne-32 | 10 | 1.000 | 1.000 – 1.000 | 1.00 | 35,615 | 4 | 5 | 14 | 0 |
+| codegraph | 10 | 1.000 | 1.000 – 1.000 | 1.00 | 47,179 | 3 | 4 | 18 | 0 |
+| codebase-memory-mcp | 10 | 0.990 | 0.969 – 1.000 | 1.00 | 33,738 | 4 | 5 | 13 | 0 |
 
 ## Tasks on uniquely named functions (keys from text)
 
@@ -40,8 +42,8 @@ Structural accuracy is the mean score over the callers, impact, call-path and te
 |---|---|---|---|---|---|---|---|---|---|
 | grep | 30 | 0.932 | 0.835 – 1.000 | 1.00 | 34,523 | 4.5 | 5.5 | 11 | 0 |
 | ariadne-32 | 30 | 0.908 | 0.812 – 0.995 | 1.00 | 36,077 | 4 | 5 | 14 | 0 |
-| codegraph | 20 | 0.902 | 0.759 – 1.000 | 1.00 | 43,216 | 3.5 | 4.5 | 10 | 0 |
-| codebase-memory-mcp | 20 | 0.852 | 0.701 – 0.979 | 1.00 | 31,835 | 4.5 | 5.5 | 13 | 0 |
+| codegraph | 30 | 0.934 | 0.839 – 1.000 | 1.00 | 43,451 | 3 | 4 | 12 | 0 |
+| codebase-memory-mcp | 30 | 0.898 | 0.792 – 0.986 | 1.00 | 33,036 | 4 | 5 | 13 | 0 |
 
 ## Tasks on colliding names (keys from the compiler)
 
@@ -59,8 +61,8 @@ Paired by task and model tier; two-sided sign-flip permutation test.
 | Arm | Pairs | Mean score difference | Better / worse | p | Median tokens, medium (arm / grep) | Median tokens, large (arm / grep) |
 |---|---|---|---|---|---|---|
 | ariadne-32 | 32 | +0.003 | 4 / 1 | 0.8122 | 57,959 / 51,287 | 40,718 / 34,523 |
-| codegraph | 24 | -0.013 | 5 / 4 | 0.7666 | 51,136 / 51,287 | n/a |
-| codebase-memory-mcp | 24 | -0.030 | 3 / 3 | 0.5004 | 60,479 / 51,287 | n/a |
+| codegraph | 32 | -0.010 | 5 / 4 | 0.7653 | 51,136 / 51,287 | 56,846 / 34,523 |
+| codebase-memory-mcp | 32 | -0.025 | 3 / 4 | 0.3755 | 60,479 / 51,287 | 39,601 / 34,523 |
 
 ## Every run
 
@@ -179,22 +181,42 @@ Paired by task and model tier; two-sided sign-flip permutation test.
 | django-tests | sonnet | codegraph | 0.14 | 6/6 found, 79 given | 197,475 | 15 | 16 | success |
 | django-tests | sonnet | grep | 0.14 | 6/6 found, 82 given | 377,324 | 23 | 24 | success |
 | rust-callers | haiku | ariadne-32 | 1.00 | 12/12 found, 12 given | 62,310 | 6 | 7 | success |
+| rust-callers | haiku | codebase-memory-mcp | 0.92 | 11/12 found, 12 given | 37,312 | 2 | 3 | success |
+| rust-callers | haiku | codegraph | 1.00 | 12/12 found, 12 given | 61,970 | 6 | 7 | success |
 | rust-callers | haiku | grep | 1.00 | 12/12 found, 12 given | 59,210 | 8 | 9 | success |
 | rust-callers | sonnet | ariadne-32 | 1.00 | 12/12 found, 12 given | 28,164 | 4 | 5 | success |
+| rust-callers | sonnet | codebase-memory-mcp | 1.00 | 12/12 found, 12 given | 30,165 | 4 | 5 | success |
+| rust-callers | sonnet | codegraph | 1.00 | 12/12 found, 12 given | 30,685 | 4 | 5 | success |
 | rust-callers | sonnet | grep | 1.00 | 12/12 found, 12 given | 26,443 | 4 | 5 | success |
 | rust-impact | haiku | ariadne-32 | 1.00 | 7/7 found, 7 given | 43,384 | 4 | 5 | success |
+| rust-impact | haiku | codebase-memory-mcp | 1.00 | 7/7 found, 7 given | 43,392 | 4 | 5 | success |
+| rust-impact | haiku | codegraph | 1.00 | 7/7 found, 7 given | 51,722 | 3 | 4 | success |
 | rust-impact | haiku | grep | 1.00 | 7/7 found, 7 given | 39,864 | 4 | 5 | success |
 | rust-impact | sonnet | ariadne-32 | 1.00 | 7/7 found, 7 given | 24,051 | 3 | 4 | success |
+| rust-impact | sonnet | codebase-memory-mcp | 1.00 | 7/7 found, 7 given | 25,765 | 3 | 4 | success |
+| rust-impact | sonnet | codegraph | 1.00 | 7/7 found, 7 given | 27,038 | 3 | 4 | success |
 | rust-impact | sonnet | grep | 1.00 | 7/7 found, 7 given | 32,174 | 4 | 5 | success |
 | rust-path | haiku | ariadne-32 | 1.00 | chain is real | 62,186 | 5 | 6 | success |
+| rust-path | haiku | codebase-memory-mcp | 1.00 | chain is real | 41,891 | 5 | 6 | success |
+| rust-path | haiku | codegraph | 1.00 | chain is real | 63,658 | 3 | 4 | success |
 | rust-path | haiku | grep | 1.00 | chain is real | 36,873 | 4 | 5 | success |
 | rust-path | sonnet | ariadne-32 | 1.00 | chain is real | 33,179 | 6 | 7 | success |
+| rust-path | sonnet | codebase-memory-mcp | 1.00 | chain is real | 28,011 | 4 | 5 | success |
+| rust-path | sonnet | codegraph | 1.00 | chain is real | 42,636 | 3 | 4 | success |
 | rust-path | sonnet | grep | 1.00 | chain is real | 30,162 | 5 | 6 | success |
 | rust-string | haiku | ariadne-32 | 1.00 | 1/1 files | 14,629 | 1 | 2 | success |
+| rust-string | haiku | codebase-memory-mcp | 1.00 | 1/1 files | 15,699 | 1 | 2 | success |
+| rust-string | haiku | codegraph | 1.00 | 1/1 files | 17,421 | 1 | 2 | success |
 | rust-string | haiku | grep | 1.00 | 1/1 files | 13,261 | 1 | 2 | success |
 | rust-string | sonnet | ariadne-32 | 1.00 | 1/1 files | 12,805 | 1 | 2 | success |
+| rust-string | sonnet | codebase-memory-mcp | 1.00 | 1/1 files | 13,941 | 1 | 2 | success |
+| rust-string | sonnet | codegraph | 1.00 | 1/1 files | 15,753 | 1 | 2 | success |
 | rust-string | sonnet | grep | 1.00 | 1/1 files | 11,509 | 1 | 2 | success |
 | rust-tests | haiku | ariadne-32 | 1.00 | 18/18 found, 18 given | 61,587 | 6 | 7 | success |
+| rust-tests | haiku | codebase-memory-mcp | 1.00 | 18/18 found, 18 given | 83,521 | 7 | 8 | success |
+| rust-tests | haiku | codegraph | 1.00 | 18/18 found, 18 given | 66,404 | 5 | 6 | success |
 | rust-tests | haiku | grep | 1.00 | 18/18 found, 18 given | 31,314 | 2 | 3 | success |
 | rust-tests | sonnet | ariadne-32 | 1.00 | 18/18 found, 18 given | 38,052 | 3 | 4 | success |
+| rust-tests | sonnet | codebase-memory-mcp | 1.00 | 18/18 found, 18 given | 73,011 | 4 | 5 | success |
+| rust-tests | sonnet | codegraph | 1.00 | 18/18 found, 18 given | 77,523 | 4 | 5 | success |
 | rust-tests | sonnet | grep | 1.00 | 18/18 found, 18 given | 48,662 | 6 | 7 | success |

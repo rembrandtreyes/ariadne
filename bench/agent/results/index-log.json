@@ -1,0 +1,56 @@
+{
+  "ariadne-32:axum:31872e2e543b": {
+    "exit": 0,
+    "peak_rss_mb": 45,
+    "seconds": 0.7,
+    "stderr_tail": ""
+  },
+  "ariadne-32:django:8896844298b2": {
+    "exit": 0,
+    "peak_rss_mb": 295,
+    "seconds": 14.6,
+    "stderr_tail": ""
+  },
+  "ariadne-32:rust:cb66036c6140": {
+    "exit": 0,
+    "peak_rss_mb": 2120,
+    "seconds": 72.7,
+    "stderr_tail": ""
+  },
+  "codebase-memory-mcp:axum:31872e2e543b": {
+    "exit": 0,
+    "peak_rss_mb": 38,
+    "seconds": 3.1,
+    "stderr_tail": ""
+  },
+  "codebase-memory-mcp:django:8896844298b2": {
+    "exit": 0,
+    "peak_rss_mb": 38,
+    "seconds": 22.1,
+    "stderr_tail": ""
+  },
+  "codebase-memory-mcp:rust:cb66036c6140": {
+    "exit": 1,
+    "peak_rss_mb": 36,
+    "seconds": 41.7,
+    "stderr_tail": "warning: passing raw JSON to 'cli index_repository' is deprecated and will be removed in a future release; use flags (run 'cli index_repository --help'), --args-file <path>, or piped stdin.\nindex worker ended with killed (exit=-1, signal=9); inspect log: /home/user/ariadne/bench/agent/.cache/home/.cache/codebase-memory-mcp/logs/.worker-log-2HthTJ\n"
+  },
+  "codegraph:axum:31872e2e543b": {
+    "exit": 0,
+    "peak_rss_mb": 315,
+    "seconds": 3.5,
+    "stderr_tail": ""
+  },
+  "codegraph:django:8896844298b2": {
+    "exit": 0,
+    "peak_rss_mb": 2053,
+    "seconds": 28.2,
+    "stderr_tail": ""
+  },
+  "codegraph:rust:cb66036c6140": {
+    "exit": null,
+    "peak_rss_mb": 38,
+    "seconds": 3600.0,
+    "stderr_tail": ""
+  }
+}

@@ -143,7 +143,8 @@ definition a call reaches depends on types.
   literally by one model on a repository whose tests use `#[tokio::test]`;
   it stays as it was for comparability.
 - To stay inside the run budget, the second run repeats structural tasks
-  only. The control tasks scored 1.00 in every arm in run 1.
+  only (`harness.py run --structural-only`). The control tasks scored 1.00
+  in every arm in run 1.
 
 Reports give the two tracks separately and together. Structural accuracy,
 wherever a single figure is quoted, is over all structural tasks of both

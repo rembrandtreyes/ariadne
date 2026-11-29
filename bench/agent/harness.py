@@ -381,6 +381,7 @@ def run(args):
     jobs = [
         (arm, task, tier, repos[task["repo"]])
         for task in tasks(args.tasks)
+        if task["type"] in STRUCTURAL or not args.structural_only
         for arm in arms(args.arms)
         for tier in (args.tiers or MODEL_TIERS)
     ]
@@ -762,6 +763,7 @@ def main():
     p.add_argument("--tiers", nargs="*")
     p.add_argument("--jobs", type=int, default=3, help="agents running at once")
     p.add_argument("--limit", type=int, help="stop after this many runs")
+    p.add_argument("--structural-only", action="store_true", help="leave the control tasks out")
     p.add_argument("--budget", type=int, default=400, help="headless runs allowed in total")
     p = sub.add_parser("report", help="score a run and write its report")
     p.add_argument("--run-id", required=True)

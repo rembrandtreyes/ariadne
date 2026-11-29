@@ -5540,6 +5540,341 @@
   ]
  },
  {
+  "arm": "codegraph",
+  "task": "rust-callers",
+  "type": "callers",
+  "track": "unique",
+  "repo": "rust",
+  "size": "large",
+  "tier": "haiku",
+  "score": 1.0,
+  "judged": "12/12 found, 12 given",
+  "answer": [
+   {
+    "file": "src/librustdoc/html/format.rs",
+    "name": "print_impl"
+   },
+   {
+    "file": "src/librustdoc/html/render/mod.rs",
+    "name": "assoc_const"
+   },
+   {
+    "file": "src/librustdoc/html/render/mod.rs",
+    "name": "assoc_type"
+   },
+   {
+    "file": "src/librustdoc/html/render/mod.rs",
+    "name": "assoc_method"
+   },
+   {
+    "file": "src/librustdoc/html/render/print_item.rs",
+    "name": "item_function"
+   },
+   {
+    "file": "src/librustdoc/html/render/print_item.rs",
+    "name": "item_trait"
+   },
+   {
+    "file": "src/librustdoc/html/render/print_item.rs",
+    "name": "item_trait_alias"
+   },
+   {
+    "file": "src/librustdoc/html/render/print_item.rs",
+    "name": "item_type_alias"
+   },
+   {
+    "file": "src/librustdoc/html/render/print_item.rs",
+    "name": "render_into"
+   },
+   {
+    "file": "src/librustdoc/html/render/print_item.rs",
+    "name": "item_constant"
+   },
+   {
+    "file": "src/librustdoc/html/render/print_item.rs",
+    "name": "render_union"
+   },
+   {
+    "file": "src/librustdoc/html/render/print_item.rs",
+    "name": "render_struct"
+   }
+  ],
+  "finished": true,
+  "stop": "success",
+  "turns": 7,
+  "tool_calls": 6,
+  "tool_calls_by_name": {
+   "Grep": 4,
+   "mcp__codegraph__codegraph_explore": 1,
+   "Read": 1
+  },
+  "graph_tool_calls": 1,
+  "billed_tokens": 61970,
+  "usage": {
+   "input_tokens": 10,
+   "cache_creation_input_tokens": 11309,
+   "cache_read_input_tokens": 48113,
+   "output_tokens": 2538
+  },
+  "cost_usd": 0.0040129300000000005,
+  "wall_seconds": 20.71,
+  "model": "claude-haiku-5-5",
+  "tools_offered": 5,
+  "mcp_servers": [
+   "codegraph:connected"
+  ]
+ },
+ {
+  "arm": "codegraph",
+  "task": "rust-callers",
+  "type": "callers",
+  "track": "unique",
+  "repo": "rust",
+  "size": "large",
+  "tier": "sonnet",
+  "score": 1.0,
+  "judged": "12/12 found, 12 given",
+  "answer": [
+   {
+    "file": "src/librustdoc/html/format.rs",
+    "name": "print_impl"
+   },
+   {
+    "file": "src/librustdoc/html/render/mod.rs",
+    "name": "assoc_const"
+   },
+   {
+    "file": "src/librustdoc/html/render/mod.rs",
+    "name": "assoc_type"
+   },
+   {
+    "file": "src/librustdoc/html/render/mod.rs",
+    "name": "assoc_method"
+   },
+   {
+    "file": "src/librustdoc/html/render/print_item.rs",
+    "name": "item_function"
+   },
+   {
+    "file": "src/librustdoc/html/render/print_item.rs",
+    "name": "item_trait"
+   },
+   {
+    "file": "src/librustdoc/html/render/print_item.rs",
+    "name": "item_trait_alias"
+   },
+   {
+    "file": "src/librustdoc/html/render/print_item.rs",
+    "name": "item_type_alias"
+   },
+   {
+    "file": "src/librustdoc/html/render/print_item.rs",
+    "name": "render_into"
+   },
+   {
+    "file": "src/librustdoc/html/render/print_item.rs",
+    "name": "item_constant"
+   },
+   {
+    "file": "src/librustdoc/html/render/print_item.rs",
+    "name": "render_union"
+   },
+   {
+    "file": "src/librustdoc/html/render/print_item.rs",
+    "name": "render_struct"
+   }
+  ],
+  "finished": true,
+  "stop": "success",
+  "turns": 5,
+  "tool_calls": 4,
+  "tool_calls_by_name": {
+   "Grep": 3,
+   "Read": 1
+  },
+  "graph_tool_calls": 0,
+  "billed_tokens": 30685,
+  "usage": {
+   "input_tokens": 6,
+   "cache_creation_input_tokens": 8684,
+   "cache_read_input_tokens": 20995,
+   "output_tokens": 1000
+  },
+  "cost_usd": 0.0468475,
+  "wall_seconds": 11.21,
+  "model": "claude-sonnet-5-5",
+  "tools_offered": 5,
+  "mcp_servers": [
+   "codegraph:connected"
+  ]
+ },
+ {
+  "arm": "codebase-memory-mcp",
+  "task": "rust-callers",
+  "type": "callers",
+  "track": "unique",
+  "repo": "rust",
+  "size": "large",
+  "tier": "haiku",
+  "score": 0.9167,
+  "judged": "11/12 found, 12 given",
+  "answer": [
+   {
+    "file": "src/librustdoc/html/format.rs",
+    "name": "print_impl"
+   },
+   {
+    "file": "src/librustdoc/html/render/mod.rs",
+    "name": "assoc_const"
+   },
+   {
+    "file": "src/librustdoc/html/render/mod.rs",
+    "name": "assoc_type"
+   },
+   {
+    "file": "src/librustdoc/html/render/mod.rs",
+    "name": "assoc_method"
+   },
+   {
+    "file": "src/librustdoc/html/render/print_item.rs",
+    "name": "item_function"
+   },
+   {
+    "file": "src/librustdoc/html/render/print_item.rs",
+    "name": "item_trait"
+   },
+   {
+    "file": "src/librustdoc/html/render/print_item.rs",
+    "name": "item_trait_alias"
+   },
+   {
+    "file": "src/librustdoc/html/render/print_item.rs",
+    "name": "item_type_alias"
+   },
+   {
+    "file": "src/librustdoc/html/render/print_item.rs",
+    "name": "render_into"
+   },
+   {
+    "file": "src/librustdoc/html/render/print_item.rs",
+    "name": "item_constant"
+   },
+   {
+    "file": "src/librustdoc/html/render/print_item.rs",
+    "name": "render_implementor"
+   },
+   {
+    "file": "src/librustdoc/html/render/print_item.rs",
+    "name": "render_struct"
+   }
+  ],
+  "finished": true,
+  "stop": "success",
+  "turns": 3,
+  "tool_calls": 2,
+  "tool_calls_by_name": {
+   "Grep": 2
+  },
+  "graph_tool_calls": 0,
+  "billed_tokens": 37312,
+  "usage": {
+   "input_tokens": 6,
+   "cache_creation_input_tokens": 13584,
+   "cache_read_input_tokens": 21785,
+   "output_tokens": 1937
+  },
+  "cost_usd": 0.00390375,
+  "wall_seconds": 13.01,
+  "model": "claude-haiku-5-5",
+  "tools_offered": 21,
+  "mcp_servers": [
+   "codebase-memory-mcp:connected"
+  ]
+ },
+ {
+  "arm": "codebase-memory-mcp",
+  "task": "rust-callers",
+  "type": "callers",
+  "track": "unique",
+  "repo": "rust",
+  "size": "large",
+  "tier": "sonnet",
+  "score": 1.0,
+  "judged": "12/12 found, 12 given",
+  "answer": [
+   {
+    "file": "src/librustdoc/html/format.rs",
+    "name": "print_impl"
+   },
+   {
+    "file": "src/librustdoc/html/render/mod.rs",
+    "name": "assoc_const"
+   },
+   {
+    "file": "src/librustdoc/html/render/mod.rs",
+    "name": "assoc_type"
+   },
+   {
+    "file": "src/librustdoc/html/render/mod.rs",
+    "name": "assoc_method"
+   },
+   {
+    "file": "src/librustdoc/html/render/print_item.rs",
+    "name": "item_function"
+   },
+   {
+    "file": "src/librustdoc/html/render/print_item.rs",
+    "name": "item_trait"
+   },
+   {
+    "file": "src/librustdoc/html/render/print_item.rs",
+    "name": "item_trait_alias"
+   },
+   {
+    "file": "src/librustdoc/html/render/print_item.rs",
+    "name": "item_type_alias"
+   },
+   {
+    "file": "src/librustdoc/html/render/print_item.rs",
+    "name": "render_into"
+   },
+   {
+    "file": "src/librustdoc/html/render/print_item.rs",
+    "name": "item_constant"
+   },
+   {
+    "file": "src/librustdoc/html/render/print_item.rs",
+    "name": "render_union"
+   },
+   {
+    "file": "src/librustdoc/html/render/print_item.rs",
+    "name": "render_struct"
+   }
+  ],
+  "finished": true,
+  "stop": "success",
+  "turns": 5,
+  "tool_calls": 4,
+  "tool_calls_by_name": {
+   "Grep": 4
+  },
+  "graph_tool_calls": 0,
+  "billed_tokens": 30165,
+  "usage": {
+   "input_tokens": 6,
+   "cache_creation_input_tokens": 9508,
+   "cache_read_input_tokens": 19284,
+   "output_tokens": 1367
+  },
+  "cost_usd": 0.05364239999999999,
+  "wall_seconds": 13.67,
+  "model": "claude-sonnet-5-5",
+  "tools_offered": 21,
+  "mcp_servers": [
+   "codebase-memory-mcp:connected"
+  ]
+ },
+ {
   "arm": "grep",
   "task": "rust-impact",
   "type": "impact",
@@ -5789,6 +6124,261 @@
   "tools_offered": 4,
   "mcp_servers": [
    "ariadne:connected"
+  ]
+ },
+ {
+  "arm": "codegraph",
+  "task": "rust-impact",
+  "type": "impact",
+  "track": "unique",
+  "repo": "rust",
+  "size": "large",
+  "tier": "haiku",
+  "score": 1.0,
+  "judged": "7/7 found, 7 given",
+  "answer": [
+   {
+    "file": "library/stdarch/crates/core_arch/src/x86/avx512f.rs",
+    "name": "_mm256_mask_fmsubadd_ps"
+   },
+   {
+    "file": "library/stdarch/crates/core_arch/src/x86/avx512f.rs",
+    "name": "_mm256_maskz_fmsubadd_ps"
+   },
+   {
+    "file": "library/stdarch/crates/core_arch/src/x86/avx512f.rs",
+    "name": "_mm256_mask3_fmsubadd_ps"
+   },
+   {
+    "file": "library/stdarch/crates/core_arch/src/x86/fma.rs",
+    "name": "test_mm256_fmsubadd_ps"
+   },
+   {
+    "file": "library/stdarch/crates/core_arch/src/x86/avx512f.rs",
+    "name": "test_mm256_mask_fmsubadd_ps"
+   },
+   {
+    "file": "library/stdarch/crates/core_arch/src/x86/avx512f.rs",
+    "name": "test_mm256_maskz_fmsubadd_ps"
+   },
+   {
+    "file": "library/stdarch/crates/core_arch/src/x86/avx512f.rs",
+    "name": "test_mm256_mask3_fmsubadd_ps"
+   }
+  ],
+  "finished": true,
+  "stop": "success",
+  "turns": 4,
+  "tool_calls": 3,
+  "tool_calls_by_name": {
+   "Grep": 2,
+   "mcp__codegraph__codegraph_explore": 1
+  },
+  "graph_tool_calls": 1,
+  "billed_tokens": 51722,
+  "usage": {
+   "input_tokens": 8,
+   "cache_creation_input_tokens": 11243,
+   "cache_read_input_tokens": 38327,
+   "output_tokens": 2144
+  },
+  "cost_usd": 0.00370467,
+  "wall_seconds": 21.06,
+  "model": "claude-haiku-5-5",
+  "tools_offered": 5,
+  "mcp_servers": [
+   "codegraph:connected"
+  ]
+ },
+ {
+  "arm": "codegraph",
+  "task": "rust-impact",
+  "type": "impact",
+  "track": "unique",
+  "repo": "rust",
+  "size": "large",
+  "tier": "sonnet",
+  "score": 1.0,
+  "judged": "7/7 found, 7 given",
+  "answer": [
+   {
+    "file": "library/stdarch/crates/core_arch/src/x86/avx512f.rs",
+    "name": "_mm256_mask_fmsubadd_ps"
+   },
+   {
+    "file": "library/stdarch/crates/core_arch/src/x86/avx512f.rs",
+    "name": "_mm256_maskz_fmsubadd_ps"
+   },
+   {
+    "file": "library/stdarch/crates/core_arch/src/x86/avx512f.rs",
+    "name": "_mm256_mask3_fmsubadd_ps"
+   },
+   {
+    "file": "library/stdarch/crates/core_arch/src/x86/fma.rs",
+    "name": "test_mm256_fmsubadd_ps"
+   },
+   {
+    "file": "library/stdarch/crates/core_arch/src/x86/avx512f.rs",
+    "name": "test_mm256_mask_fmsubadd_ps"
+   },
+   {
+    "file": "library/stdarch/crates/core_arch/src/x86/avx512f.rs",
+    "name": "test_mm256_maskz_fmsubadd_ps"
+   },
+   {
+    "file": "library/stdarch/crates/core_arch/src/x86/avx512f.rs",
+    "name": "test_mm256_mask3_fmsubadd_ps"
+   }
+  ],
+  "finished": true,
+  "stop": "success",
+  "turns": 4,
+  "tool_calls": 3,
+  "tool_calls_by_name": {
+   "Grep": 3
+  },
+  "graph_tool_calls": 0,
+  "billed_tokens": 27038,
+  "usage": {
+   "input_tokens": 6,
+   "cache_creation_input_tokens": 5238,
+   "cache_read_input_tokens": 20941,
+   "output_tokens": 853
+  },
+  "cost_usd": 0.031588099999999994,
+  "wall_seconds": 10.77,
+  "model": "claude-sonnet-5-5",
+  "tools_offered": 5,
+  "mcp_servers": [
+   "codegraph:connected"
+  ]
+ },
+ {
+  "arm": "codebase-memory-mcp",
+  "task": "rust-impact",
+  "type": "impact",
+  "track": "unique",
+  "repo": "rust",
+  "size": "large",
+  "tier": "haiku",
+  "score": 1.0,
+  "judged": "7/7 found, 7 given",
+  "answer": [
+   {
+    "file": "library/stdarch/crates/core_arch/src/x86/avx512f.rs",
+    "name": "_mm256_mask_fmsubadd_ps"
+   },
+   {
+    "file": "library/stdarch/crates/core_arch/src/x86/avx512f.rs",
+    "name": "_mm256_maskz_fmsubadd_ps"
+   },
+   {
+    "file": "library/stdarch/crates/core_arch/src/x86/avx512f.rs",
+    "name": "_mm256_mask3_fmsubadd_ps"
+   },
+   {
+    "file": "library/stdarch/crates/core_arch/src/x86/fma.rs",
+    "name": "test_mm256_fmsubadd_ps"
+   },
+   {
+    "file": "library/stdarch/crates/core_arch/src/x86/avx512f.rs",
+    "name": "test_mm256_mask_fmsubadd_ps"
+   },
+   {
+    "file": "library/stdarch/crates/core_arch/src/x86/avx512f.rs",
+    "name": "test_mm256_maskz_fmsubadd_ps"
+   },
+   {
+    "file": "library/stdarch/crates/core_arch/src/x86/avx512f.rs",
+    "name": "test_mm256_mask3_fmsubadd_ps"
+   }
+  ],
+  "finished": true,
+  "stop": "success",
+  "turns": 5,
+  "tool_calls": 4,
+  "tool_calls_by_name": {
+   "Grep": 2,
+   "Read": 2
+  },
+  "graph_tool_calls": 0,
+  "billed_tokens": 43392,
+  "usage": {
+   "input_tokens": 8,
+   "cache_creation_input_tokens": 8083,
+   "cache_read_input_tokens": 32975,
+   "output_tokens": 2326
+  },
+  "cost_usd": 0.00311015,
+  "wall_seconds": 14.82,
+  "model": "claude-haiku-5-5",
+  "tools_offered": 21,
+  "mcp_servers": [
+   "codebase-memory-mcp:connected"
+  ]
+ },
+ {
+  "arm": "codebase-memory-mcp",
+  "task": "rust-impact",
+  "type": "impact",
+  "track": "unique",
+  "repo": "rust",
+  "size": "large",
+  "tier": "sonnet",
+  "score": 1.0,
+  "judged": "7/7 found, 7 given",
+  "answer": [
+   {
+    "file": "library/stdarch/crates/core_arch/src/x86/avx512f.rs",
+    "name": "_mm256_mask_fmsubadd_ps"
+   },
+   {
+    "file": "library/stdarch/crates/core_arch/src/x86/avx512f.rs",
+    "name": "_mm256_maskz_fmsubadd_ps"
+   },
+   {
+    "file": "library/stdarch/crates/core_arch/src/x86/avx512f.rs",
+    "name": "_mm256_mask3_fmsubadd_ps"
+   },
+   {
+    "file": "library/stdarch/crates/core_arch/src/x86/fma.rs",
+    "name": "test_mm256_fmsubadd_ps"
+   },
+   {
+    "file": "library/stdarch/crates/core_arch/src/x86/avx512f.rs",
+    "name": "test_mm256_mask_fmsubadd_ps"
+   },
+   {
+    "file": "library/stdarch/crates/core_arch/src/x86/avx512f.rs",
+    "name": "test_mm256_maskz_fmsubadd_ps"
+   },
+   {
+    "file": "library/stdarch/crates/core_arch/src/x86/avx512f.rs",
+    "name": "test_mm256_mask3_fmsubadd_ps"
+   }
+  ],
+  "finished": true,
+  "stop": "success",
+  "turns": 4,
+  "tool_calls": 3,
+  "tool_calls_by_name": {
+   "Grep": 2,
+   "Read": 1
+  },
+  "graph_tool_calls": 0,
+  "billed_tokens": 25765,
+  "usage": {
+   "input_tokens": 6,
+   "cache_creation_input_tokens": 5742,
+   "cache_read_input_tokens": 19097,
+   "output_tokens": 920
+  },
+  "cost_usd": 0.0340897,
+  "wall_seconds": 11.58,
+  "model": "claude-sonnet-5-5",
+  "tools_offered": 21,
+  "mcp_servers": [
+   "codebase-memory-mcp:connected"
   ]
  },
  {
@@ -6220,6 +6810,439 @@
   ]
  },
  {
+  "arm": "codegraph",
+  "task": "rust-tests",
+  "type": "tests",
+  "track": "unique",
+  "repo": "rust",
+  "size": "large",
+  "tier": "haiku",
+  "score": 1.0,
+  "judged": "18/18 found, 18 given",
+  "answer": [
+   {
+    "file": "src/tools/rust-analyzer/crates/rust-analyzer/src/cli/scip.rs",
+    "name": "basic"
+   },
+   {
+    "file": "src/tools/rust-analyzer/crates/rust-analyzer/src/cli/scip.rs",
+    "name": "operator_overload"
+   },
+   {
+    "file": "src/tools/rust-analyzer/crates/rust-analyzer/src/cli/scip.rs",
+    "name": "symbol_for_trait"
+   },
+   {
+    "file": "src/tools/rust-analyzer/crates/rust-analyzer/src/cli/scip.rs",
+    "name": "symbol_for_trait_alias"
+   },
+   {
+    "file": "src/tools/rust-analyzer/crates/rust-analyzer/src/cli/scip.rs",
+    "name": "symbol_for_trait_constant"
+   },
+   {
+    "file": "src/tools/rust-analyzer/crates/rust-analyzer/src/cli/scip.rs",
+    "name": "symbol_for_trait_type"
+   },
+   {
+    "file": "src/tools/rust-analyzer/crates/rust-analyzer/src/cli/scip.rs",
+    "name": "symbol_for_trait_impl_function"
+   },
+   {
+    "file": "src/tools/rust-analyzer/crates/rust-analyzer/src/cli/scip.rs",
+    "name": "symbol_for_field"
+   },
+   {
+    "file": "src/tools/rust-analyzer/crates/rust-analyzer/src/cli/scip.rs",
+    "name": "symbol_for_param"
+   },
+   {
+    "file": "src/tools/rust-analyzer/crates/rust-analyzer/src/cli/scip.rs",
+    "name": "symbol_for_closure_param"
+   },
+   {
+    "file": "src/tools/rust-analyzer/crates/rust-analyzer/src/cli/scip.rs",
+    "name": "local_symbol_for_local"
+   },
+   {
+    "file": "src/tools/rust-analyzer/crates/rust-analyzer/src/cli/scip.rs",
+    "name": "global_symbol_for_pub_struct"
+   },
+   {
+    "file": "src/tools/rust-analyzer/crates/rust-analyzer/src/cli/scip.rs",
+    "name": "global_symbol_for_pub_struct_reference"
+   },
+   {
+    "file": "src/tools/rust-analyzer/crates/rust-analyzer/src/cli/scip.rs",
+    "name": "symbol_for_type_alias"
+   },
+   {
+    "file": "src/tools/rust-analyzer/crates/rust-analyzer/src/cli/scip.rs",
+    "name": "symbol_for_nested_function"
+   },
+   {
+    "file": "src/tools/rust-analyzer/crates/rust-analyzer/src/cli/scip.rs",
+    "name": "symbol_for_struct_in_function"
+   },
+   {
+    "file": "src/tools/rust-analyzer/crates/rust-analyzer/src/cli/scip.rs",
+    "name": "symbol_for_const_in_function"
+   },
+   {
+    "file": "src/tools/rust-analyzer/crates/rust-analyzer/src/cli/scip.rs",
+    "name": "symbol_for_static_in_function"
+   }
+  ],
+  "finished": true,
+  "stop": "success",
+  "turns": 6,
+  "tool_calls": 5,
+  "tool_calls_by_name": {
+   "Grep": 1,
+   "mcp__codegraph__codegraph_explore": 1,
+   "Read": 3
+  },
+  "graph_tool_calls": 1,
+  "billed_tokens": 66404,
+  "usage": {
+   "input_tokens": 6,
+   "cache_creation_input_tokens": 28992,
+   "cache_read_input_tokens": 34834,
+   "output_tokens": 2572
+  },
+  "cost_usd": 0.00743334,
+  "wall_seconds": 31.27,
+  "model": "claude-haiku-5-5",
+  "tools_offered": 5,
+  "mcp_servers": [
+   "codegraph:connected"
+  ]
+ },
+ {
+  "arm": "codegraph",
+  "task": "rust-tests",
+  "type": "tests",
+  "track": "unique",
+  "repo": "rust",
+  "size": "large",
+  "tier": "sonnet",
+  "score": 1.0,
+  "judged": "18/18 found, 18 given",
+  "answer": [
+   {
+    "file": "src/tools/rust-analyzer/crates/rust-analyzer/src/cli/scip.rs",
+    "name": "basic"
+   },
+   {
+    "file": "src/tools/rust-analyzer/crates/rust-analyzer/src/cli/scip.rs",
+    "name": "operator_overload"
+   },
+   {
+    "file": "src/tools/rust-analyzer/crates/rust-analyzer/src/cli/scip.rs",
+    "name": "symbol_for_trait"
+   },
+   {
+    "file": "src/tools/rust-analyzer/crates/rust-analyzer/src/cli/scip.rs",
+    "name": "symbol_for_trait_alias"
+   },
+   {
+    "file": "src/tools/rust-analyzer/crates/rust-analyzer/src/cli/scip.rs",
+    "name": "symbol_for_trait_constant"
+   },
+   {
+    "file": "src/tools/rust-analyzer/crates/rust-analyzer/src/cli/scip.rs",
+    "name": "symbol_for_trait_type"
+   },
+   {
+    "file": "src/tools/rust-analyzer/crates/rust-analyzer/src/cli/scip.rs",
+    "name": "symbol_for_trait_impl_function"
+   },
+   {
+    "file": "src/tools/rust-analyzer/crates/rust-analyzer/src/cli/scip.rs",
+    "name": "symbol_for_field"
+   },
+   {
+    "file": "src/tools/rust-analyzer/crates/rust-analyzer/src/cli/scip.rs",
+    "name": "symbol_for_param"
+   },
+   {
+    "file": "src/tools/rust-analyzer/crates/rust-analyzer/src/cli/scip.rs",
+    "name": "symbol_for_closure_param"
+   },
+   {
+    "file": "src/tools/rust-analyzer/crates/rust-analyzer/src/cli/scip.rs",
+    "name": "local_symbol_for_local"
+   },
+   {
+    "file": "src/tools/rust-analyzer/crates/rust-analyzer/src/cli/scip.rs",
+    "name": "global_symbol_for_pub_struct"
+   },
+   {
+    "file": "src/tools/rust-analyzer/crates/rust-analyzer/src/cli/scip.rs",
+    "name": "global_symbol_for_pub_struct_reference"
+   },
+   {
+    "file": "src/tools/rust-analyzer/crates/rust-analyzer/src/cli/scip.rs",
+    "name": "symbol_for_type_alias"
+   },
+   {
+    "file": "src/tools/rust-analyzer/crates/rust-analyzer/src/cli/scip.rs",
+    "name": "symbol_for_nested_function"
+   },
+   {
+    "file": "src/tools/rust-analyzer/crates/rust-analyzer/src/cli/scip.rs",
+    "name": "symbol_for_struct_in_function"
+   },
+   {
+    "file": "src/tools/rust-analyzer/crates/rust-analyzer/src/cli/scip.rs",
+    "name": "symbol_for_const_in_function"
+   },
+   {
+    "file": "src/tools/rust-analyzer/crates/rust-analyzer/src/cli/scip.rs",
+    "name": "symbol_for_static_in_function"
+   }
+  ],
+  "finished": true,
+  "stop": "success",
+  "turns": 5,
+  "tool_calls": 4,
+  "tool_calls_by_name": {
+   "Grep": 2,
+   "Read": 2
+  },
+  "graph_tool_calls": 0,
+  "billed_tokens": 77523,
+  "usage": {
+   "input_tokens": 10,
+   "cache_creation_input_tokens": 16958,
+   "cache_read_input_tokens": 58824,
+   "output_tokens": 1731
+  },
+  "cost_usd": 0.0910444,
+  "wall_seconds": 15.39,
+  "model": "claude-sonnet-5-5",
+  "tools_offered": 5,
+  "mcp_servers": [
+   "codegraph:connected"
+  ]
+ },
+ {
+  "arm": "codebase-memory-mcp",
+  "task": "rust-tests",
+  "type": "tests",
+  "track": "unique",
+  "repo": "rust",
+  "size": "large",
+  "tier": "haiku",
+  "score": 1.0,
+  "judged": "18/18 found, 18 given",
+  "answer": [
+   {
+    "file": "src/tools/rust-analyzer/crates/rust-analyzer/src/cli/scip.rs",
+    "name": "basic"
+   },
+   {
+    "file": "src/tools/rust-analyzer/crates/rust-analyzer/src/cli/scip.rs",
+    "name": "operator_overload"
+   },
+   {
+    "file": "src/tools/rust-analyzer/crates/rust-analyzer/src/cli/scip.rs",
+    "name": "symbol_for_trait"
+   },
+   {
+    "file": "src/tools/rust-analyzer/crates/rust-analyzer/src/cli/scip.rs",
+    "name": "symbol_for_trait_alias"
+   },
+   {
+    "file": "src/tools/rust-analyzer/crates/rust-analyzer/src/cli/scip.rs",
+    "name": "symbol_for_trait_constant"
+   },
+   {
+    "file": "src/tools/rust-analyzer/crates/rust-analyzer/src/cli/scip.rs",
+    "name": "symbol_for_trait_type"
+   },
+   {
+    "file": "src/tools/rust-analyzer/crates/rust-analyzer/src/cli/scip.rs",
+    "name": "symbol_for_trait_impl_function"
+   },
+   {
+    "file": "src/tools/rust-analyzer/crates/rust-analyzer/src/cli/scip.rs",
+    "name": "symbol_for_field"
+   },
+   {
+    "file": "src/tools/rust-analyzer/crates/rust-analyzer/src/cli/scip.rs",
+    "name": "symbol_for_param"
+   },
+   {
+    "file": "src/tools/rust-analyzer/crates/rust-analyzer/src/cli/scip.rs",
+    "name": "symbol_for_closure_param"
+   },
+   {
+    "file": "src/tools/rust-analyzer/crates/rust-analyzer/src/cli/scip.rs",
+    "name": "local_symbol_for_local"
+   },
+   {
+    "file": "src/tools/rust-analyzer/crates/rust-analyzer/src/cli/scip.rs",
+    "name": "global_symbol_for_pub_struct"
+   },
+   {
+    "file": "src/tools/rust-analyzer/crates/rust-analyzer/src/cli/scip.rs",
+    "name": "global_symbol_for_pub_struct_reference"
+   },
+   {
+    "file": "src/tools/rust-analyzer/crates/rust-analyzer/src/cli/scip.rs",
+    "name": "symbol_for_type_alias"
+   },
+   {
+    "file": "src/tools/rust-analyzer/crates/rust-analyzer/src/cli/scip.rs",
+    "name": "symbol_for_nested_function"
+   },
+   {
+    "file": "src/tools/rust-analyzer/crates/rust-analyzer/src/cli/scip.rs",
+    "name": "symbol_for_struct_in_function"
+   },
+   {
+    "file": "src/tools/rust-analyzer/crates/rust-analyzer/src/cli/scip.rs",
+    "name": "symbol_for_const_in_function"
+   },
+   {
+    "file": "src/tools/rust-analyzer/crates/rust-analyzer/src/cli/scip.rs",
+    "name": "symbol_for_static_in_function"
+   }
+  ],
+  "finished": true,
+  "stop": "success",
+  "turns": 8,
+  "tool_calls": 7,
+  "tool_calls_by_name": {
+   "Grep": 5,
+   "Read": 2
+  },
+  "graph_tool_calls": 0,
+  "billed_tokens": 83521,
+  "usage": {
+   "input_tokens": 10,
+   "cache_creation_input_tokens": 18375,
+   "cache_read_input_tokens": 61706,
+   "output_tokens": 3430
+  },
+  "cost_usd": 0.006008060000000001,
+  "wall_seconds": 20.51,
+  "model": "claude-haiku-5-5",
+  "tools_offered": 21,
+  "mcp_servers": [
+   "codebase-memory-mcp:connected"
+  ]
+ },
+ {
+  "arm": "codebase-memory-mcp",
+  "task": "rust-tests",
+  "type": "tests",
+  "track": "unique",
+  "repo": "rust",
+  "size": "large",
+  "tier": "sonnet",
+  "score": 1.0,
+  "judged": "18/18 found, 18 given",
+  "answer": [
+   {
+    "file": "src/tools/rust-analyzer/crates/rust-analyzer/src/cli/scip.rs",
+    "name": "basic"
+   },
+   {
+    "file": "src/tools/rust-analyzer/crates/rust-analyzer/src/cli/scip.rs",
+    "name": "operator_overload"
+   },
+   {
+    "file": "src/tools/rust-analyzer/crates/rust-analyzer/src/cli/scip.rs",
+    "name": "symbol_for_trait"
+   },
+   {
+    "file": "src/tools/rust-analyzer/crates/rust-analyzer/src/cli/scip.rs",
+    "name": "symbol_for_trait_alias"
+   },
+   {
+    "file": "src/tools/rust-analyzer/crates/rust-analyzer/src/cli/scip.rs",
+    "name": "symbol_for_trait_constant"
+   },
+   {
+    "file": "src/tools/rust-analyzer/crates/rust-analyzer/src/cli/scip.rs",
+    "name": "symbol_for_trait_type"
+   },
+   {
+    "file": "src/tools/rust-analyzer/crates/rust-analyzer/src/cli/scip.rs",
+    "name": "symbol_for_trait_impl_function"
+   },
+   {
+    "file": "src/tools/rust-analyzer/crates/rust-analyzer/src/cli/scip.rs",
+    "name": "symbol_for_field"
+   },
+   {
+    "file": "src/tools/rust-analyzer/crates/rust-analyzer/src/cli/scip.rs",
+    "name": "symbol_for_param"
+   },
+   {
+    "file": "src/tools/rust-analyzer/crates/rust-analyzer/src/cli/scip.rs",
+    "name": "symbol_for_closure_param"
+   },
+   {
+    "file": "src/tools/rust-analyzer/crates/rust-analyzer/src/cli/scip.rs",
+    "name": "local_symbol_for_local"
+   },
+   {
+    "file": "src/tools/rust-analyzer/crates/rust-analyzer/src/cli/scip.rs",
+    "name": "global_symbol_for_pub_struct"
+   },
+   {
+    "file": "src/tools/rust-analyzer/crates/rust-analyzer/src/cli/scip.rs",
+    "name": "global_symbol_for_pub_struct_reference"
+   },
+   {
+    "file": "src/tools/rust-analyzer/crates/rust-analyzer/src/cli/scip.rs",
+    "name": "symbol_for_type_alias"
+   },
+   {
+    "file": "src/tools/rust-analyzer/crates/rust-analyzer/src/cli/scip.rs",
+    "name": "symbol_for_nested_function"
+   },
+   {
+    "file": "src/tools/rust-analyzer/crates/rust-analyzer/src/cli/scip.rs",
+    "name": "symbol_for_struct_in_function"
+   },
+   {
+    "file": "src/tools/rust-analyzer/crates/rust-analyzer/src/cli/scip.rs",
+    "name": "symbol_for_const_in_function"
+   },
+   {
+    "file": "src/tools/rust-analyzer/crates/rust-analyzer/src/cli/scip.rs",
+    "name": "symbol_for_static_in_function"
+   }
+  ],
+  "finished": true,
+  "stop": "success",
+  "turns": 5,
+  "tool_calls": 4,
+  "tool_calls_by_name": {
+   "Grep": 2,
+   "Read": 2
+  },
+  "graph_tool_calls": 0,
+  "billed_tokens": 73011,
+  "usage": {
+   "input_tokens": 10,
+   "cache_creation_input_tokens": 16075,
+   "cache_read_input_tokens": 55170,
+   "output_tokens": 1756
+  },
+  "cost_usd": 0.087397,
+  "wall_seconds": 14.58,
+  "model": "claude-sonnet-5-5",
+  "tools_offered": 21,
+  "mcp_servers": [
+   "codebase-memory-mcp:connected"
+  ]
+ },
+ {
   "arm": "grep",
   "task": "rust-path",
   "type": "path",
@@ -6424,6 +7447,213 @@
   ]
  },
  {
+  "arm": "codegraph",
+  "task": "rust-path",
+  "type": "path",
+  "track": "unique",
+  "repo": "rust",
+  "size": "large",
+  "tier": "haiku",
+  "score": 1.0,
+  "judged": "chain is real",
+  "answer": [
+   {
+    "file": "compiler/rustc_pattern_analysis/src/lints.rs",
+    "name": "collect_nonexhaustive_missing_variants"
+   },
+   {
+    "file": "compiler/rustc_pattern_analysis/src/rustc.rs",
+    "name": "is_foreign_non_exhaustive_enum"
+   },
+   {
+    "file": "compiler/rustc_middle/src/ty/adt.rs",
+    "name": "variant_list_has_applicable_non_exhaustive"
+   },
+   {
+    "file": "compiler/rustc_middle/src/ty/adt.rs",
+    "name": "is_variant_list_non_exhaustive"
+   }
+  ],
+  "finished": true,
+  "stop": "success",
+  "turns": 4,
+  "tool_calls": 3,
+  "tool_calls_by_name": {
+   "mcp__codegraph__codegraph_explore": 3
+  },
+  "graph_tool_calls": 3,
+  "billed_tokens": 63658,
+  "usage": {
+   "input_tokens": 8,
+   "cache_creation_input_tokens": 13008,
+   "cache_read_input_tokens": 49676,
+   "output_tokens": 966
+  },
+  "cost_usd": 0.00358216,
+  "wall_seconds": 23.37,
+  "model": "claude-haiku-5-5",
+  "tools_offered": 5,
+  "mcp_servers": [
+   "codegraph:connected"
+  ]
+ },
+ {
+  "arm": "codegraph",
+  "task": "rust-path",
+  "type": "path",
+  "track": "unique",
+  "repo": "rust",
+  "size": "large",
+  "tier": "sonnet",
+  "score": 1.0,
+  "judged": "chain is real",
+  "answer": [
+   {
+    "file": "compiler/rustc_pattern_analysis/src/lints.rs",
+    "name": "collect_nonexhaustive_missing_variants"
+   },
+   {
+    "file": "compiler/rustc_pattern_analysis/src/rustc.rs",
+    "name": "is_foreign_non_exhaustive_enum"
+   },
+   {
+    "file": "compiler/rustc_middle/src/ty/adt.rs",
+    "name": "variant_list_has_applicable_non_exhaustive"
+   },
+   {
+    "file": "compiler/rustc_middle/src/ty/adt.rs",
+    "name": "is_variant_list_non_exhaustive"
+   }
+  ],
+  "finished": true,
+  "stop": "success",
+  "turns": 4,
+  "tool_calls": 3,
+  "tool_calls_by_name": {
+   "mcp__codegraph__codegraph_explore": 1,
+   "Grep": 2
+  },
+  "graph_tool_calls": 1,
+  "billed_tokens": 42636,
+  "usage": {
+   "input_tokens": 6,
+   "cache_creation_input_tokens": 12801,
+   "cache_read_input_tokens": 29136,
+   "output_tokens": 693
+  },
+  "cost_usd": 0.061059600000000006,
+  "wall_seconds": 20.12,
+  "model": "claude-sonnet-5-5",
+  "tools_offered": 5,
+  "mcp_servers": [
+   "codegraph:connected"
+  ]
+ },
+ {
+  "arm": "codebase-memory-mcp",
+  "task": "rust-path",
+  "type": "path",
+  "track": "unique",
+  "repo": "rust",
+  "size": "large",
+  "tier": "haiku",
+  "score": 1.0,
+  "judged": "chain is real",
+  "answer": [
+   {
+    "file": "compiler/rustc_pattern_analysis/src/lints.rs",
+    "name": "collect_nonexhaustive_missing_variants"
+   },
+   {
+    "file": "compiler/rustc_pattern_analysis/src/rustc.rs",
+    "name": "is_foreign_non_exhaustive_enum"
+   },
+   {
+    "file": "compiler/rustc_middle/src/ty/adt.rs",
+    "name": "variant_list_has_applicable_non_exhaustive"
+   },
+   {
+    "file": "compiler/rustc_middle/src/ty/adt.rs",
+    "name": "is_variant_list_non_exhaustive"
+   }
+  ],
+  "finished": true,
+  "stop": "success",
+  "turns": 6,
+  "tool_calls": 5,
+  "tool_calls_by_name": {
+   "Grep": 3,
+   "Read": 2
+  },
+  "graph_tool_calls": 0,
+  "billed_tokens": 41891,
+  "usage": {
+   "input_tokens": 8,
+   "cache_creation_input_tokens": 6868,
+   "cache_read_input_tokens": 33478,
+   "output_tokens": 1537
+  },
+  "cost_usd": 0.0024776800000000003,
+  "wall_seconds": 13.88,
+  "model": "claude-haiku-5-5",
+  "tools_offered": 21,
+  "mcp_servers": [
+   "codebase-memory-mcp:connected"
+  ]
+ },
+ {
+  "arm": "codebase-memory-mcp",
+  "task": "rust-path",
+  "type": "path",
+  "track": "unique",
+  "repo": "rust",
+  "size": "large",
+  "tier": "sonnet",
+  "score": 1.0,
+  "judged": "chain is real",
+  "answer": [
+   {
+    "file": "compiler/rustc_pattern_analysis/src/lints.rs",
+    "name": "collect_nonexhaustive_missing_variants"
+   },
+   {
+    "file": "compiler/rustc_pattern_analysis/src/rustc.rs",
+    "name": "is_foreign_non_exhaustive_enum"
+   },
+   {
+    "file": "compiler/rustc_middle/src/ty/adt.rs",
+    "name": "variant_list_has_applicable_non_exhaustive"
+   },
+   {
+    "file": "compiler/rustc_middle/src/ty/adt.rs",
+    "name": "is_variant_list_non_exhaustive"
+   }
+  ],
+  "finished": true,
+  "stop": "success",
+  "turns": 5,
+  "tool_calls": 4,
+  "tool_calls_by_name": {
+   "Grep": 3,
+   "Read": 1
+  },
+  "graph_tool_calls": 0,
+  "billed_tokens": 28011,
+  "usage": {
+   "input_tokens": 6,
+   "cache_creation_input_tokens": 6476,
+   "cache_read_input_tokens": 20726,
+   "output_tokens": 803
+  },
+  "cost_usd": 0.036018600000000005,
+  "wall_seconds": 10.38,
+  "model": "claude-sonnet-5-5",
+  "tools_offered": 21,
+  "mcp_servers": [
+   "codebase-memory-mcp:connected"
+  ]
+ },
+ {
   "arm": "grep",
   "task": "rust-string",
   "type": "string",
@@ -6569,6 +7799,158 @@
   "tools_offered": 4,
   "mcp_servers": [
    "ariadne:connected"
+  ]
+ },
+ {
+  "arm": "codegraph",
+  "task": "rust-string",
+  "type": "string",
+  "track": "unique",
+  "repo": "rust",
+  "size": "large",
+  "tier": "haiku",
+  "score": 1.0,
+  "judged": "1/1 files",
+  "answer": [
+   {
+    "file": "src/tools/rust-analyzer/crates/base-db/src/input.rs"
+   }
+  ],
+  "finished": true,
+  "stop": "success",
+  "turns": 2,
+  "tool_calls": 1,
+  "tool_calls_by_name": {
+   "Grep": 1
+  },
+  "graph_tool_calls": 0,
+  "billed_tokens": 17421,
+  "usage": {
+   "input_tokens": 4,
+   "cache_creation_input_tokens": 3234,
+   "cache_read_input_tokens": 14045,
+   "output_tokens": 138
+  },
+  "cost_usd": 0.00085665,
+  "wall_seconds": 6.47,
+  "model": "claude-haiku-5-5",
+  "tools_offered": 5,
+  "mcp_servers": [
+   "codegraph:connected"
+  ]
+ },
+ {
+  "arm": "codegraph",
+  "task": "rust-string",
+  "type": "string",
+  "track": "unique",
+  "repo": "rust",
+  "size": "large",
+  "tier": "sonnet",
+  "score": 1.0,
+  "judged": "1/1 files",
+  "answer": [
+   {
+    "file": "src/tools/rust-analyzer/crates/base-db/src/input.rs"
+   }
+  ],
+  "finished": true,
+  "stop": "success",
+  "turns": 2,
+  "tool_calls": 1,
+  "tool_calls_by_name": {
+   "Grep": 1
+  },
+  "graph_tool_calls": 0,
+  "billed_tokens": 15753,
+  "usage": {
+   "input_tokens": 4,
+   "cache_creation_input_tokens": 3191,
+   "cache_read_input_tokens": 12420,
+   "output_tokens": 138
+  },
+  "cost_usd": 0.015394000000000001,
+  "wall_seconds": 5.99,
+  "model": "claude-sonnet-5-5",
+  "tools_offered": 5,
+  "mcp_servers": [
+   "codegraph:connected"
+  ]
+ },
+ {
+  "arm": "codebase-memory-mcp",
+  "task": "rust-string",
+  "type": "string",
+  "track": "unique",
+  "repo": "rust",
+  "size": "large",
+  "tier": "haiku",
+  "score": 1.0,
+  "judged": "1/1 files",
+  "answer": [
+   {
+    "file": "src/tools/rust-analyzer/crates/base-db/src/input.rs"
+   }
+  ],
+  "finished": true,
+  "stop": "success",
+  "turns": 2,
+  "tool_calls": 1,
+  "tool_calls_by_name": {
+   "Grep": 1
+  },
+  "graph_tool_calls": 0,
+  "billed_tokens": 15699,
+  "usage": {
+   "input_tokens": 4,
+   "cache_creation_input_tokens": 2391,
+   "cache_read_input_tokens": 13121,
+   "output_tokens": 183
+  },
+  "cost_usd": 0.00070131,
+  "wall_seconds": 6.87,
+  "model": "claude-haiku-5-5",
+  "tools_offered": 21,
+  "mcp_servers": [
+   "codebase-memory-mcp:connected"
+  ]
+ },
+ {
+  "arm": "codebase-memory-mcp",
+  "task": "rust-string",
+  "type": "string",
+  "track": "unique",
+  "repo": "rust",
+  "size": "large",
+  "tier": "sonnet",
+  "score": 1.0,
+  "judged": "1/1 files",
+  "answer": [
+   {
+    "file": "src/tools/rust-analyzer/crates/base-db/src/input.rs"
+   }
+  ],
+  "finished": true,
+  "stop": "success",
+  "turns": 2,
+  "tool_calls": 1,
+  "tool_calls_by_name": {
+   "Grep": 1
+  },
+  "graph_tool_calls": 0,
+  "billed_tokens": 13941,
+  "usage": {
+   "input_tokens": 4,
+   "cache_creation_input_tokens": 2303,
+   "cache_read_input_tokens": 11496,
+   "output_tokens": 138
+  },
+  "cost_usd": 0.011749599999999999,
+  "wall_seconds": 7.47,
+  "model": "claude-sonnet-5-5",
+  "tools_offered": 21,
+  "mcp_servers": [
+   "codebase-memory-mcp:connected"
   ]
  },
  {

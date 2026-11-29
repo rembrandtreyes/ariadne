@@ -82,6 +82,17 @@ one definition. Otherwise it is left unlinked and labelled:
 - Schema: new columns on `calls` and `symbols`, new `file_facts` table.
   Existing databases gain the columns on open; re-run `ariadne index`
 
+**Measured at three sizes** — `bench/scale/run.sh` indexes axum (490
+files), django (7,085) and rust-lang/rust (63,255) and reports cold index
+time, peak memory, database size, the time watch mode takes to absorb a
+one-file edit, and MCP query latency. The README table comes from it.
+
+**An agent benchmark** — `bench/agent/` runs a headless coding agent with
+and without a code-graph server on the same three repositories and scores
+its answers to structural questions against keys derived without any tool
+under test. `bench/agent/README.md` has the method; results are under
+`bench/agent/results/`.
+
 **Honest front door** — the README and agent guide now state only what a
 committed command reproduces:
 

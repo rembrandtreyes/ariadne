@@ -555,6 +555,598 @@
   {
    "run": "run-1",
    "what": "grep__axum-callers-typed-1__sonnet"
+  },
+  {
+   "run": "run-1",
+   "what": "codegraph__rust-string__haiku"
+  },
+  {
+   "run": "run-1",
+   "what": "codegraph__rust-path__haiku"
+  },
+  {
+   "run": "run-1",
+   "what": "codebase-memory-mcp__rust-string__haiku"
+  },
+  {
+   "run": "run-1",
+   "what": "codebase-memory-mcp__rust-tests__haiku"
+  },
+  {
+   "run": "run-1",
+   "what": "codebase-memory-mcp__rust-path__haiku"
+  },
+  {
+   "run": "run-1",
+   "what": "codegraph__rust-string__sonnet"
+  },
+  {
+   "run": "run-1",
+   "what": "codegraph__rust-tests__haiku"
+  },
+  {
+   "run": "run-1",
+   "what": "codebase-memory-mcp__rust-impact__sonnet"
+  },
+  {
+   "run": "run-1",
+   "what": "codebase-memory-mcp__rust-path__sonnet"
+  },
+  {
+   "run": "run-1",
+   "what": "codebase-memory-mcp__rust-string__sonnet"
+  },
+  {
+   "run": "run-1",
+   "what": "codebase-memory-mcp__rust-callers__sonnet"
+  },
+  {
+   "run": "run-1",
+   "what": "codebase-memory-mcp__rust-callers__haiku"
+  },
+  {
+   "run": "run-1",
+   "what": "codebase-memory-mcp__rust-tests__sonnet"
+  },
+  {
+   "run": "run-1",
+   "what": "codegraph__rust-impact__haiku"
+  },
+  {
+   "run": "run-1",
+   "what": "codebase-memory-mcp__rust-impact__haiku"
+  },
+  {
+   "run": "run-1",
+   "what": "codegraph__rust-callers__sonnet"
+  },
+  {
+   "run": "run-1",
+   "what": "codegraph__rust-impact__sonnet"
+  },
+  {
+   "run": "run-1",
+   "what": "codegraph__rust-tests__sonnet"
+  },
+  {
+   "run": "run-1",
+   "what": "codegraph__rust-path__sonnet"
+  },
+  {
+   "run": "run-1",
+   "what": "codegraph__rust-callers__haiku"
+  },
+  {
+   "run": "run-2",
+   "what": "ariadne-32__axum-impact-typed__haiku"
+  },
+  {
+   "run": "run-2",
+   "what": "codegraph__axum-impact-typed__haiku"
+  },
+  {
+   "run": "run-2",
+   "what": "codebase-memory-mcp__axum-callers-typed-2__sonnet"
+  },
+  {
+   "run": "run-2",
+   "what": "ariadne-32__axum-tests-typed__haiku"
+  },
+  {
+   "run": "run-2",
+   "what": "ariadne-32__django-callers__haiku"
+  },
+  {
+   "run": "run-2",
+   "what": "grep__django-impact__haiku"
+  },
+  {
+   "run": "run-2",
+   "what": "codebase-memory-mcp__axum-tests__haiku"
+  },
+  {
+   "run": "run-2",
+   "what": "codegraph__rust-callers__haiku"
+  },
+  {
+   "run": "run-2",
+   "what": "codegraph__rust-impact__haiku"
+  },
+  {
+   "run": "run-2",
+   "what": "codebase-memory-mcp__axum-impact__sonnet"
+  },
+  {
+   "run": "run-2",
+   "what": "grep__axum-impact-typed__sonnet"
+  },
+  {
+   "run": "run-2",
+   "what": "grep__axum-impact__sonnet"
+  },
+  {
+   "run": "run-2",
+   "what": "grep__django-callers__haiku"
+  },
+  {
+   "run": "run-2",
+   "what": "grep__django-path__sonnet"
+  },
+  {
+   "run": "run-2",
+   "what": "grep__rust-path__sonnet"
+  },
+  {
+   "run": "run-2",
+   "what": "grep__django-callers__sonnet"
+  },
+  {
+   "run": "run-2",
+   "what": "codebase-memory-mcp__axum-callers-typed-2__haiku"
+  },
+  {
+   "run": "run-2",
+   "what": "grep__axum-tests__haiku"
+  },
+  {
+   "run": "run-2",
+   "what": "codebase-memory-mcp__django-callers__haiku"
+  },
+  {
+   "run": "run-2",
+   "what": "codegraph__axum-tests-typed__sonnet"
+  },
+  {
+   "run": "run-2",
+   "what": "codegraph__django-impact__sonnet"
+  },
+  {
+   "run": "run-2",
+   "what": "ariadne-32__django-path__sonnet"
+  },
+  {
+   "run": "run-2",
+   "what": "ariadne-32__django-tests__sonnet"
+  },
+  {
+   "run": "run-2",
+   "what": "codebase-memory-mcp__axum-impact-typed__sonnet"
+  },
+  {
+   "run": "run-2",
+   "what": "codebase-memory-mcp__rust-path__haiku"
+  },
+  {
+   "run": "run-2",
+   "what": "codebase-memory-mcp__axum-impact-typed__haiku"
+  },
+  {
+   "run": "run-2",
+   "what": "codebase-memory-mcp__axum-tests__sonnet"
+  },
+  {
+   "run": "run-2",
+   "what": "ariadne-32__axum-path__haiku"
+  },
+  {
+   "run": "run-2",
+   "what": "grep__django-impact__sonnet"
+  },
+  {
+   "run": "run-2",
+   "what": "codebase-memory-mcp__rust-callers__sonnet"
+  },
+  {
+   "run": "run-2",
+   "what": "ariadne-32__django-path__haiku"
+  },
+  {
+   "run": "run-2",
+   "what": "ariadne-32__axum-tests__sonnet"
+  },
+  {
+   "run": "run-2",
+   "what": "codegraph__axum-impact__haiku"
+  },
+  {
+   "run": "run-2",
+   "what": "codebase-memory-mcp__axum-impact__haiku"
+  },
+  {
+   "run": "run-2",
+   "what": "codegraph__axum-path__sonnet"
+  },
+  {
+   "run": "run-2",
+   "what": "codebase-memory-mcp__rust-tests__sonnet"
+  },
+  {
+   "run": "run-2",
+   "what": "ariadne-32__rust-impact__sonnet"
+  },
+  {
+   "run": "run-2",
+   "what": "codebase-memory-mcp__axum-callers-typed-1__sonnet"
+  },
+  {
+   "run": "run-2",
+   "what": "codebase-memory-mcp__axum-path__sonnet"
+  },
+  {
+   "run": "run-2",
+   "what": "grep__axum-callers-typed-2__haiku"
+  },
+  {
+   "run": "run-2",
+   "what": "codegraph__rust-callers__sonnet"
+  },
+  {
+   "run": "run-2",
+   "what": "ariadne-32__django-callers__sonnet"
+  },
+  {
+   "run": "run-2",
+   "what": "grep__axum-callers__sonnet"
+  },
+  {
+   "run": "run-2",
+   "what": "codegraph__axum-impact__sonnet"
+  },
+  {
+   "run": "run-2",
+   "what": "grep__axum-impact__haiku"
+  },
+  {
+   "run": "run-2",
+   "what": "grep__axum-callers-typed-1__sonnet"
+  },
+  {
+   "run": "run-2",
+   "what": "codegraph__axum-tests__sonnet"
+  },
+  {
+   "run": "run-2",
+   "what": "codegraph__django-tests__haiku"
+  },
+  {
+   "run": "run-2",
+   "what": "codegraph__django-tests__sonnet"
+  },
+  {
+   "run": "run-2",
+   "what": "grep__axum-callers-typed-2__sonnet"
+  },
+  {
+   "run": "run-2",
+   "what": "ariadne-32__django-impact__sonnet"
+  },
+  {
+   "run": "run-2",
+   "what": "grep__rust-tests__sonnet"
+  },
+  {
+   "run": "run-2",
+   "what": "ariadne-32__rust-path__sonnet"
+  },
+  {
+   "run": "run-2",
+   "what": "codebase-memory-mcp__axum-callers-typed-1__haiku"
+  },
+  {
+   "run": "run-2",
+   "what": "ariadne-32__rust-callers__haiku"
+  },
+  {
+   "run": "run-2",
+   "what": "grep__axum-tests__sonnet"
+  },
+  {
+   "run": "run-2",
+   "what": "codebase-memory-mcp__django-impact__haiku"
+  },
+  {
+   "run": "run-2",
+   "what": "grep__axum-path__sonnet"
+  },
+  {
+   "run": "run-2",
+   "what": "codebase-memory-mcp__django-impact__sonnet"
+  },
+  {
+   "run": "run-2",
+   "what": "grep__rust-impact__sonnet"
+  },
+  {
+   "run": "run-2",
+   "what": "grep__django-tests__sonnet"
+  },
+  {
+   "run": "run-2",
+   "what": "codebase-memory-mcp__django-path__sonnet"
+  },
+  {
+   "run": "run-2",
+   "what": "codegraph__django-callers__haiku"
+  },
+  {
+   "run": "run-2",
+   "what": "ariadne-32__django-impact__haiku"
+  },
+  {
+   "run": "run-2",
+   "what": "codebase-memory-mcp__rust-path__sonnet"
+  },
+  {
+   "run": "run-2",
+   "what": "ariadne-32__axum-impact-typed__sonnet"
+  },
+  {
+   "run": "run-2",
+   "what": "codegraph__axum-callers-typed-1__sonnet"
+  },
+  {
+   "run": "run-2",
+   "what": "grep__axum-impact-typed__haiku"
+  },
+  {
+   "run": "run-2",
+   "what": "codegraph__axum-callers__haiku"
+  },
+  {
+   "run": "run-2",
+   "what": "codegraph__axum-path__haiku"
+  },
+  {
+   "run": "run-2",
+   "what": "ariadne-32__rust-tests__sonnet"
+  },
+  {
+   "run": "run-2",
+   "what": "codegraph__django-path__haiku"
+  },
+  {
+   "run": "run-2",
+   "what": "codegraph__django-impact__haiku"
+  },
+  {
+   "run": "run-2",
+   "what": "grep__axum-tests-typed__sonnet"
+  },
+  {
+   "run": "run-2",
+   "what": "ariadne-32__rust-impact__haiku"
+  },
+  {
+   "run": "run-2",
+   "what": "ariadne-32__axum-path__sonnet"
+  },
+  {
+   "run": "run-2",
+   "what": "codegraph__rust-tests__sonnet"
+  },
+  {
+   "run": "run-2",
+   "what": "codegraph__rust-tests__haiku"
+  },
+  {
+   "run": "run-2",
+   "what": "codegraph__axum-tests-typed__haiku"
+  },
+  {
+   "run": "run-2",
+   "what": "codebase-memory-mcp__rust-callers__haiku"
+  },
+  {
+   "run": "run-2",
+   "what": "grep__rust-path__haiku"
+  },
+  {
+   "run": "run-2",
+   "what": "ariadne-32__rust-path__haiku"
+  },
+  {
+   "run": "run-2",
+   "what": "grep__rust-callers__haiku"
+  },
+  {
+   "run": "run-2",
+   "what": "codebase-memory-mcp__django-tests__sonnet"
+  },
+  {
+   "run": "run-2",
+   "what": "grep__axum-callers-typed-1__haiku"
+  },
+  {
+   "run": "run-2",
+   "what": "ariadne-32__axum-callers__haiku"
+  },
+  {
+   "run": "run-2",
+   "what": "codebase-memory-mcp__axum-callers__sonnet"
+  },
+  {
+   "run": "run-2",
+   "what": "grep__axum-tests-typed__haiku"
+  },
+  {
+   "run": "run-2",
+   "what": "codebase-memory-mcp__django-path__haiku"
+  },
+  {
+   "run": "run-2",
+   "what": "codegraph__rust-path__sonnet"
+  },
+  {
+   "run": "run-2",
+   "what": "codegraph__axum-impact-typed__sonnet"
+  },
+  {
+   "run": "run-2",
+   "what": "grep__django-path__haiku"
+  },
+  {
+   "run": "run-2",
+   "what": "codegraph__rust-impact__sonnet"
+  },
+  {
+   "run": "run-2",
+   "what": "ariadne-32__axum-callers-typed-2__sonnet"
+  },
+  {
+   "run": "run-2",
+   "what": "codegraph__axum-callers-typed-2__haiku"
+  },
+  {
+   "run": "run-2",
+   "what": "codebase-memory-mcp__rust-impact__sonnet"
+  },
+  {
+   "run": "run-2",
+   "what": "grep__rust-impact__haiku"
+  },
+  {
+   "run": "run-2",
+   "what": "ariadne-32__axum-callers-typed-1__sonnet"
+  },
+  {
+   "run": "run-2",
+   "what": "grep__axum-callers__haiku"
+  },
+  {
+   "run": "run-2",
+   "what": "codebase-memory-mcp__rust-impact__haiku"
+  },
+  {
+   "run": "run-2",
+   "what": "codebase-memory-mcp__axum-tests-typed__haiku"
+  },
+  {
+   "run": "run-2",
+   "what": "ariadne-32__rust-tests__haiku"
+  },
+  {
+   "run": "run-2",
+   "what": "codegraph__axum-callers-typed-1__haiku"
+  },
+  {
+   "run": "run-2",
+   "what": "ariadne-32__axum-impact__sonnet"
+  },
+  {
+   "run": "run-2",
+   "what": "grep__rust-callers__sonnet"
+  },
+  {
+   "run": "run-2",
+   "what": "ariadne-32__rust-callers__sonnet"
+  },
+  {
+   "run": "run-2",
+   "what": "grep__django-tests__haiku"
+  },
+  {
+   "run": "run-2",
+   "what": "codebase-memory-mcp__axum-path__haiku"
+  },
+  {
+   "run": "run-2",
+   "what": "codebase-memory-mcp__axum-callers__haiku"
+  },
+  {
+   "run": "run-2",
+   "what": "ariadne-32__axum-tests__haiku"
+  },
+  {
+   "run": "run-2",
+   "what": "codegraph__django-path__sonnet"
+  },
+  {
+   "run": "run-2",
+   "what": "ariadne-32__axum-impact__haiku"
+  },
+  {
+   "run": "run-2",
+   "what": "ariadne-32__axum-callers__sonnet"
+  },
+  {
+   "run": "run-2",
+   "what": "grep__rust-tests__haiku"
+  },
+  {
+   "run": "run-2",
+   "what": "grep__axum-path__haiku"
+  },
+  {
+   "run": "run-2",
+   "what": "ariadne-32__axum-tests-typed__sonnet"
+  },
+  {
+   "run": "run-2",
+   "what": "ariadne-32__axum-callers-typed-2__haiku"
+  },
+  {
+   "run": "run-2",
+   "what": "ariadne-32__axum-callers-typed-1__haiku"
+  },
+  {
+   "run": "run-2",
+   "what": "codegraph__rust-path__haiku"
+  },
+  {
+   "run": "run-2",
+   "what": "codebase-memory-mcp__django-callers__sonnet"
+  },
+  {
+   "run": "run-2",
+   "what": "ariadne-32__django-tests__haiku"
+  },
+  {
+   "run": "run-2",
+   "what": "codebase-memory-mcp__axum-tests-typed__sonnet"
+  },
+  {
+   "run": "run-2",
+   "what": "codegraph__axum-callers-typed-2__sonnet"
+  },
+  {
+   "run": "run-2",
+   "what": "codegraph__axum-tests__haiku"
+  },
+  {
+   "run": "run-2",
+   "what": "codegraph__django-callers__sonnet"
+  },
+  {
+   "run": "run-2",
+   "what": "codebase-memory-mcp__rust-tests__haiku"
+  },
+  {
+   "run": "run-2",
+   "what": "codebase-memory-mcp__django-tests__haiku"
+  },
+  {
+   "run": "run-2",
+   "what": "codegraph__axum-callers__sonnet"
   }
  ]
 }

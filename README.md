@@ -414,12 +414,28 @@ bench/baseline.sh --release
 
 | Operation | Result | JSON field |
 |---|---|---|
-| Cold index, median of 3 runs | 0.25 s | `timing.cold_index_seconds_median` |
-| Symbol search over MCP, resident server | p50 0.6 ms, p95 0.7 ms | `timing.mcp.search` |
-| Blast radius over MCP, resident server | p50 0.4 ms, p95 0.6 ms | `timing.mcp.impact` |
-| Symbol search from the CLI, including process start | median 6 ms | `timing.cli_search_ms_median` |
+| Cold index, median of 3 runs | 0.51 s | `timing.cold_index_seconds_median` |
+| Symbol search over MCP, resident server | p50 0.4 ms, p95 0.6 ms | `timing.mcp.search` |
+| Blast radius over MCP, resident server | p50 8.1 ms, p95 11.9 ms | `timing.mcp.impact` |
+| Symbol search from the CLI, including process start | median 5 ms | `timing.cli_search_ms_median` |
 
-The same script reports how call sites were resolved and the size of the MCP tool surface. There are no measurements on larger repositories yet.
+The same script reports how call sites were resolved and the size of the MCP tool surface.
+
+### At three repository sizes
+
+A second script measures three pinned open-source repositories. One run of a release build on the same 4-core, 15 GB Linux VM, 2026-11-29:
+
+```bash
+bench/scale/run.sh
+```
+
+| Repository | Tracked files | Cold index | Peak memory | Database | One-file re-index | MCP query p50 | MCP query p95 |
+|---|---|---|---|---|---|---|---|
+| axum 0.8.9 | 490 | 0.8 s | 46 MB | 5.5 MB | 0.2 s | 0.6 ms | 3.2 ms |
+| django 6.1.3 | 7,085 | 14.8 s | 296 MB | 85.2 MB | 8.4 s | 2.5 ms | 64.6 ms |
+| rust-lang/rust 1.100.1 | 63,255 | 83.2 s | 2,212 MB | 424.9 MB | 36.6 s | 8.8 ms | 361.6 ms |
+
+Cold index is the median of three runs. The re-index column is the time `ariadne watch` takes to absorb an edit to one file; it re-resolves every call in the repository, so it grows with the repository and not with the edit. Query latency is over 300 `tools/call` requests to one `ariadne serve` process, five tools on each of 60 sampled functions. [`bench/scale/README.md`](bench/scale/README.md) has the details.
 
 Queries are fast after indexing because:
 - Symbols, calls, and imports are pre-resolved into SQLite rows

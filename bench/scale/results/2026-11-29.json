@@ -10,52 +10,52 @@
       "tracked_files": 490,
       "cold_index": {
         "runs": [
-          0.711,
-          0.677,
-          0.605
+          1.136,
+          0.753,
+          0.769
         ],
-        "median_seconds": 0.677,
+        "median_seconds": 0.769,
         "peak_rss_mb": 46
       },
       "files_indexed": 301,
       "symbols": 2889,
       "call_sites": 13089,
       "linked_calls": 3379,
-      "database_mb": 5.4,
+      "database_mb": 5.5,
       "query_latency": {
-        "server_startup_seconds": 0.004,
+        "server_startup_seconds": 0.005,
         "calls": 300,
         "protocol_errors": 0,
-        "p50_ms": 0.6,
-        "p95_ms": 3.07,
-        "max_ms": 11.59,
+        "p50_ms": 0.62,
+        "p95_ms": 3.16,
+        "max_ms": 8.51,
         "by_tool": {
           "search_symbol": {
-            "p50_ms": 0.83,
-            "p95_ms": 1.18
+            "p50_ms": 0.79,
+            "p95_ms": 1.35
           },
           "get_context": {
-            "p50_ms": 0.62,
-            "p95_ms": 1.31
+            "p50_ms": 0.67,
+            "p95_ms": 1.2
           },
           "get_dependents": {
-            "p50_ms": 0.45,
-            "p95_ms": 1.22
+            "p50_ms": 0.47,
+            "p95_ms": 1.15
           },
           "blast_radius": {
             "p50_ms": 1.18,
-            "p95_ms": 5.09
+            "p95_ms": 4.53
           },
           "get_call_chain": {
-            "p50_ms": 0.35,
-            "p95_ms": 1.13
+            "p50_ms": 0.36,
+            "p95_ms": 1.12
           }
         }
       },
       "incremental": {
         "edited_file": "axum-core/src/response/into_response.rs",
-        "reindex_seconds": 0.198,
-        "edit_to_done_seconds": 0.699
+        "reindex_seconds": 0.229,
+        "edit_to_done_seconds": 0.73
       }
     },
     {
@@ -66,52 +66,52 @@
       "tracked_files": 7085,
       "cold_index": {
         "runs": [
-          12.893,
-          13.075,
-          12.989
+          15.057,
+          14.782,
+          14.563
         ],
-        "median_seconds": 12.989,
-        "peak_rss_mb": 300
+        "median_seconds": 14.782,
+        "peak_rss_mb": 296
       },
       "files_indexed": 2968,
       "symbols": 44972,
       "call_sites": 188361,
       "linked_calls": 78508,
-      "database_mb": 77.2,
+      "database_mb": 85.2,
       "query_latency": {
-        "server_startup_seconds": 0.01,
+        "server_startup_seconds": 0.005,
         "calls": 300,
         "protocol_errors": 0,
-        "p50_ms": 2.52,
-        "p95_ms": 65.41,
-        "max_ms": 177.72,
+        "p50_ms": 2.54,
+        "p95_ms": 64.64,
+        "max_ms": 169.62,
         "by_tool": {
           "search_symbol": {
-            "p50_ms": 3.92,
-            "p95_ms": 8.68
+            "p50_ms": 3.94,
+            "p95_ms": 9.24
           },
           "get_context": {
-            "p50_ms": 2.99,
-            "p95_ms": 4.13
+            "p50_ms": 3.03,
+            "p95_ms": 4.07
           },
           "get_dependents": {
-            "p50_ms": 2.43,
-            "p95_ms": 3.7
+            "p50_ms": 2.47,
+            "p95_ms": 4.23
           },
           "blast_radius": {
-            "p50_ms": 58.15,
-            "p95_ms": 90.16
+            "p50_ms": 60.86,
+            "p95_ms": 86.26
           },
           "get_call_chain": {
-            "p50_ms": 0.46,
-            "p95_ms": 2.19
+            "p50_ms": 0.48,
+            "p95_ms": 1.46
           }
         }
       },
       "incremental": {
         "edited_file": "tests/many_to_many/tests.py",
-        "reindex_seconds": 9.344,
-        "edit_to_done_seconds": 9.844
+        "reindex_seconds": 8.371,
+        "edit_to_done_seconds": 8.873
       }
     },
     {
@@ -122,52 +122,52 @@
       "tracked_files": 63255,
       "cold_index": {
         "runs": [
-          73.136,
-          69.456,
-          67.658
+          82.232,
+          83.239,
+          85.707
         ],
-        "median_seconds": 69.456,
-        "peak_rss_mb": 2252
+        "median_seconds": 83.239,
+        "peak_rss_mb": 2212
       },
       "files_indexed": 38060,
       "symbols": 295918,
       "call_sites": 1026611,
       "linked_calls": 436156,
-      "database_mb": 406.0,
+      "database_mb": 424.9,
       "query_latency": {
-        "server_startup_seconds": 0.006,
+        "server_startup_seconds": 0.005,
         "calls": 300,
         "protocol_errors": 0,
-        "p50_ms": 9.01,
-        "p95_ms": 351.07,
-        "max_ms": 877.96,
+        "p50_ms": 8.84,
+        "p95_ms": 361.61,
+        "max_ms": 895.74,
         "by_tool": {
           "search_symbol": {
-            "p50_ms": 6.78,
-            "p95_ms": 54.17
+            "p50_ms": 6.36,
+            "p95_ms": 45.61
           },
           "get_context": {
-            "p50_ms": 15.12,
-            "p95_ms": 167.79
+            "p50_ms": 14.91,
+            "p95_ms": 156.27
           },
           "get_dependents": {
-            "p50_ms": 9.67,
-            "p95_ms": 159.59
+            "p50_ms": 9.35,
+            "p95_ms": 153.87
           },
           "blast_radius": {
-            "p50_ms": 182.51,
-            "p95_ms": 406.42
+            "p50_ms": 170.28,
+            "p95_ms": 400.05
           },
           "get_call_chain": {
             "p50_ms": 0.6,
-            "p95_ms": 161.76
+            "p95_ms": 156.35
           }
         }
       },
       "incremental": {
         "edited_file": "library/stdarch/crates/core_arch/src/arm_shared/neon/generated.rs",
-        "reindex_seconds": 425.56,
-        "edit_to_done_seconds": 426.061
+        "reindex_seconds": 36.644,
+        "edit_to_done_seconds": 37.146
       }
     }
   ]
