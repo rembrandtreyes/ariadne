@@ -1,0 +1,137 @@
+# Agent benchmark
+
+Measures what a coding agent gains from a code-graph MCP server: answer
+accuracy on structural questions, and what the answers cost.
+
+```bash
+bench/agent/run.sh --run-id my-run      # prepare, run every agent, report
+bench/agent/run.sh --compare run-1 run-2
+python3 bench/agent/keys.py check       # recompute every answer key
+```
+
+Needs `cargo`, `git`, `python3`, `node`/`npm` and a logged-in `claude` CLI.
+A full run is 120 headless agent runs. Checkouts, tools and indexes are
+cached under `bench/agent/.cache/`.
+
+Everything on this page was fixed before the first measured run.
+
+## What is run
+
+One headless agent per combination of arm, task and model tier:
+
+```
+claude -p <prompt> --model <tier> --tools Read,Grep,Glob
+       --strict-mcp-config --mcp-config <the arm's server, or none>
+       --setting-sources "" --disable-slash-commands --max-turns 40
+```
+
+The agent starts in a checkout of the repository with the arm's index
+already built. It cannot run commands or edit files. A run is cut off after
+40 turns or 15 minutes and scores what it answered, or zero.
+
+### Arms
+
+| Arm | Tools |
+|---|---|
+| `grep` | Read, Grep, Glob |
+| `ariadne-32` | The same, plus `ariadne serve` with its 32 tools |
+| `codegraph` | The same, plus CodeGraph 1.6.5 (`codegraph serve --mcp`) |
+| `codebase-memory-mcp` | The same, plus codebase-memory-mcp 0.12.1 |
+
+Every arm gets the same prompt. A graph server influences the agent only
+through what it sends over MCP: its instructions and tool descriptions. No
+arm has a `CLAUDE.md` section, hook or skill, although some of these tools
+ship installers that add them.
+
+### Repositories
+
+Pinned in `repos.json`. None was used to develop Ariadne's resolver.
+
+| Size | Repository | Tracked files |
+|---|---|---|
+| Small | axum 0.8.9 (Rust) | 490 |
+| Medium | django 6.1.3 (Python) | 7,085 |
+| Large | rust-lang/rust 1.100.1 (Rust) | 63,255 |
+
+### Model tiers
+
+`haiku` and `sonnet`, as the CLI resolves them on the day; each run records
+the model that served it.
+
+### Tasks
+
+Fifteen, in `tasks.json`: five per repository.
+
+| Type | Question | Scored by |
+|---|---|---|
+| `callers` | Which functions directly call `X`? | F1 against the key |
+| `impact` | Which functions call `X`, or call a caller of `X`? | F1 |
+| `tests` | Which test functions reach `X` in at most two calls? | F1 |
+| `path` | Give a chain of calls from `A` to `B` | 1 if every hop is a real call, else 0 |
+| `string` (control) | Which file contains this exact text? | 1 if the file is right, else 0 |
+
+The first four are the structural tasks. The control is a question a graph
+should not help with.
+
+## Answer keys
+
+`keys.py` derives every key from the source text. No tool under test takes
+part, Ariadne included.
+
+It reads each source file into function definitions and the names each one
+calls (Python's `ast` for Python; for Rust, a scan of the text with comments
+and literals blanked). A name **defined exactly once in the repository** can
+be followed without type resolution: every `name(` is a call of that one
+definition. Tasks are built only on such names, and a two-hop task only
+where every intermediate caller is uniquely named too.
+
+Targets are not chosen by hand. `keys.py propose` filters uniquely named,
+non-test functions by fixed size criteria (for example 6 to 20 direct
+callers in at least 3 files) and orders the survivors by a hash of
+repository, task type and name. The task takes the first in that order.
+Each chosen key was then read against the source by hand, and on the small
+repository checked against a rust-analyzer index. `tasks.json` records, per
+task, what that review found.
+
+This choice favours grep: a uniquely named function is the easy case for
+text search, and questions where names collide are left out because their
+keys would need a compiler. The benchmark therefore understates what a
+graph adds on ambiguous names, and says nothing about it.
+
+## What is recorded
+
+Per run (`results/<run>/runs.json`): the score and how it was judged, the
+parsed answer, turns, tool calls by name, billed tokens, cost in USD, wall
+time, the serving model, and why the run stopped. The agent's full event
+stream is kept beside it under `raw/`.
+
+**Billed tokens** are input, cache-write, cache-read and output tokens
+added up, as the CLI reports them. They are billed at different rates, so
+cost in USD is recorded as well.
+
+## Statistics
+
+- **Structural accuracy** of an arm: the mean score over its structural
+  runs (12 tasks x 2 tiers = 24), with a 95% percentile bootstrap interval
+  (10,000 resamples, fixed seed).
+- **Against grep-only**: runs are paired by task and tier. The test is a
+  two-sided sign-flip permutation test on the paired score differences
+  (200,000 draws, fixed seed; exact for 16 pairs or fewer). Ties stay in.
+- **Tokens**: the median billed tokens per run, per repository size.
+- **Reproduction**: a second run reproduces the first when each arm's mean
+  structural accuracy falls inside the first run's 95% interval.
+  `run.sh --compare` prints the table and exits non-zero otherwise.
+
+Agent runs are not deterministic. One run per combination is a small
+sample; the interval says how small.
+
+## Limits
+
+- One agent, one CLI version, two model tiers. Other agents may use the
+  same tools differently.
+- Twelve structural tasks. An effect has to be large to show.
+- Keys cover uniquely named functions only (see above).
+- The comparison tools run with default settings and no vendor prompt
+  additions; their own benchmarks configure them differently.
+- A tool that fails to index a repository still runs: its agent has Read,
+  Grep and Glob, and whatever the server answers.

@@ -1,0 +1,53 @@
+{
+  "arms": [
+    {
+      "name": "grep",
+      "description": "Read, Grep and Glob only"
+    },
+    {
+      "name": "ariadne-32",
+      "description": "Ariadne with its 32-tool MCP surface",
+      "index": [["{root}/target/release/ariadne", "index", "--full", "."]],
+      "artifact": "{checkout}/.ariadne.db",
+      "mcp": {
+        "ariadne": {"command": "{root}/target/release/ariadne", "args": ["serve"]}
+      }
+    },
+    {
+      "name": "codegraph",
+      "description": "CodeGraph 1.6.5",
+      "npm": ["@colbymchenry/codegraph@1.6.5"],
+      "index_env": {"HOME": "{home}", "CODEGRAPH_TELEMETRY": "off", "DO_NOT_TRACK": "1"},
+      "index": [["{tools}/node_modules/.bin/codegraph", "init", "--yes", "."]],
+      "artifact": "{checkout}/.codegraph",
+      "mcp": {
+        "codegraph": {
+          "command": "{tools}/node_modules/.bin/codegraph",
+          "args": ["serve", "--mcp"],
+          "env": {"HOME": "{home}", "CODEGRAPH_TELEMETRY": "off", "DO_NOT_TRACK": "1"}
+        }
+      }
+    },
+    {
+      "name": "codebase-memory-mcp",
+      "description": "codebase-memory-mcp 0.12.1",
+      "npm": ["codebase-memory-mcp@0.12.1"],
+      "index_env": {"HOME": "{home}"},
+      "index": [
+        [
+          "{tools}/node_modules/.bin/codebase-memory-mcp",
+          "cli",
+          "index_repository",
+          "{\"repo_path\": \"{checkout}\"}"
+        ]
+      ],
+      "mcp": {
+        "codebase-memory-mcp": {
+          "command": "{tools}/node_modules/.bin/codebase-memory-mcp",
+          "args": [],
+          "env": {"HOME": "{home}"}
+        }
+      }
+    }
+  ]
+}

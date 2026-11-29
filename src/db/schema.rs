@@ -236,6 +236,21 @@ CREATE INDEX IF NOT EXISTS idx_service_edges_to ON service_edges(to_service_id);
 CREATE INDEX IF NOT EXISTS idx_symbol_history_symbol ON symbol_history(symbol_id);
 CREATE INDEX IF NOT EXISTS idx_symbol_history_volatile ON symbol_history(is_volatile) WHERE is_volatile = 1;
 CREATE INDEX IF NOT EXISTS idx_files_relative_path ON files(path);
+-- One per foreign-key column not covered above: without it, deleting a
+-- parent row scans the whole child table.
+CREATE INDEX IF NOT EXISTS idx_symbols_parent ON symbols(parent_symbol_id);
+CREATE INDEX IF NOT EXISTS idx_imports_resolved_file ON imports(resolved_file_id);
+CREATE INDEX IF NOT EXISTS idx_flows_entry ON flows(entry_symbol_id);
+CREATE INDEX IF NOT EXISTS idx_flow_steps_symbol ON flow_steps(symbol_id);
+CREATE INDEX IF NOT EXISTS idx_flow_steps_flow ON flow_steps(flow_id);
+CREATE INDEX IF NOT EXISTS idx_api_endpoints_file ON api_endpoints(file_id);
+CREATE INDEX IF NOT EXISTS idx_api_endpoints_handler ON api_endpoints(handler_symbol_id);
+CREATE INDEX IF NOT EXISTS idx_api_calls_resolved_service ON api_calls(resolved_service_id);
+CREATE INDEX IF NOT EXISTS idx_api_calls_resolved_endpoint ON api_calls(resolved_endpoint_id);
+CREATE INDEX IF NOT EXISTS idx_api_calls_file ON api_calls(file_id);
+CREATE INDEX IF NOT EXISTS idx_api_calls_caller ON api_calls(caller_symbol_id);
+CREATE INDEX IF NOT EXISTS idx_rule_violations_from ON rule_violations(from_file_id);
+CREATE INDEX IF NOT EXISTS idx_rule_violations_to ON rule_violations(to_file_id);
 ";
 
 /// Create all schema tables and indexes.

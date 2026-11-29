@@ -1,0 +1,174 @@
+{
+  "ariadne": "ariadne 0.1.0",
+  "runs_per_repository": 3,
+  "repositories": [
+    {
+      "repository": "axum",
+      "ref": "axum-v0.8.9",
+      "commit": "31872e2e543b9cbb0e671ca7d678448b38cfb4c7",
+      "size": "small",
+      "tracked_files": 490,
+      "cold_index": {
+        "runs": [
+          0.711,
+          0.677,
+          0.605
+        ],
+        "median_seconds": 0.677,
+        "peak_rss_mb": 46
+      },
+      "files_indexed": 301,
+      "symbols": 2889,
+      "call_sites": 13089,
+      "linked_calls": 3379,
+      "database_mb": 5.4,
+      "query_latency": {
+        "server_startup_seconds": 0.004,
+        "calls": 300,
+        "protocol_errors": 0,
+        "p50_ms": 0.6,
+        "p95_ms": 3.07,
+        "max_ms": 11.59,
+        "by_tool": {
+          "search_symbol": {
+            "p50_ms": 0.83,
+            "p95_ms": 1.18
+          },
+          "get_context": {
+            "p50_ms": 0.62,
+            "p95_ms": 1.31
+          },
+          "get_dependents": {
+            "p50_ms": 0.45,
+            "p95_ms": 1.22
+          },
+          "blast_radius": {
+            "p50_ms": 1.18,
+            "p95_ms": 5.09
+          },
+          "get_call_chain": {
+            "p50_ms": 0.35,
+            "p95_ms": 1.13
+          }
+        }
+      },
+      "incremental": {
+        "edited_file": "axum-core/src/response/into_response.rs",
+        "reindex_seconds": 0.198,
+        "edit_to_done_seconds": 0.699
+      }
+    },
+    {
+      "repository": "django",
+      "ref": "6.1.3",
+      "commit": "8896844298b244d5bf156c47366f65bb79b2b731",
+      "size": "medium",
+      "tracked_files": 7085,
+      "cold_index": {
+        "runs": [
+          12.893,
+          13.075,
+          12.989
+        ],
+        "median_seconds": 12.989,
+        "peak_rss_mb": 300
+      },
+      "files_indexed": 2968,
+      "symbols": 44972,
+      "call_sites": 188361,
+      "linked_calls": 78508,
+      "database_mb": 77.2,
+      "query_latency": {
+        "server_startup_seconds": 0.01,
+        "calls": 300,
+        "protocol_errors": 0,
+        "p50_ms": 2.52,
+        "p95_ms": 65.41,
+        "max_ms": 177.72,
+        "by_tool": {
+          "search_symbol": {
+            "p50_ms": 3.92,
+            "p95_ms": 8.68
+          },
+          "get_context": {
+            "p50_ms": 2.99,
+            "p95_ms": 4.13
+          },
+          "get_dependents": {
+            "p50_ms": 2.43,
+            "p95_ms": 3.7
+          },
+          "blast_radius": {
+            "p50_ms": 58.15,
+            "p95_ms": 90.16
+          },
+          "get_call_chain": {
+            "p50_ms": 0.46,
+            "p95_ms": 2.19
+          }
+        }
+      },
+      "incremental": {
+        "edited_file": "tests/many_to_many/tests.py",
+        "reindex_seconds": 9.344,
+        "edit_to_done_seconds": 9.844
+      }
+    },
+    {
+      "repository": "rust",
+      "ref": "1.100.1",
+      "commit": "cb66036c61403d002f3e093b9952d660eab7892c",
+      "size": "large",
+      "tracked_files": 63255,
+      "cold_index": {
+        "runs": [
+          73.136,
+          69.456,
+          67.658
+        ],
+        "median_seconds": 69.456,
+        "peak_rss_mb": 2252
+      },
+      "files_indexed": 38060,
+      "symbols": 295918,
+      "call_sites": 1026611,
+      "linked_calls": 436156,
+      "database_mb": 406.0,
+      "query_latency": {
+        "server_startup_seconds": 0.006,
+        "calls": 300,
+        "protocol_errors": 0,
+        "p50_ms": 9.01,
+        "p95_ms": 351.07,
+        "max_ms": 877.96,
+        "by_tool": {
+          "search_symbol": {
+            "p50_ms": 6.78,
+            "p95_ms": 54.17
+          },
+          "get_context": {
+            "p50_ms": 15.12,
+            "p95_ms": 167.79
+          },
+          "get_dependents": {
+            "p50_ms": 9.67,
+            "p95_ms": 159.59
+          },
+          "blast_radius": {
+            "p50_ms": 182.51,
+            "p95_ms": 406.42
+          },
+          "get_call_chain": {
+            "p50_ms": 0.6,
+            "p95_ms": 161.76
+          }
+        }
+      },
+      "incremental": {
+        "edited_file": "library/stdarch/crates/core_arch/src/arm_shared/neon/generated.rs",
+        "reindex_seconds": 425.56,
+        "edit_to_done_seconds": 426.061
+      }
+    }
+  ]
+}

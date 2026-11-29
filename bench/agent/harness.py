@@ -1,0 +1,636 @@
+#!/usr/bin/env python3
+"""Headless-agent benchmark: what does an agent gain from a code-graph server?
+
+    harness.py prepare            # checkouts, tools, one index per arm
+    harness.py run --run-id R     # every arm x task x model tier, once
+    harness.py report --run-id R  # scores, tables, statistics
+    harness.py compare A B        # does run B reproduce run A?
+
+Methodology, and the reasons behind each choice, are in README.md.
+"""
+
+import argparse
+import collections
+import concurrent.futures
+import json
+import os
+import random
+import re
+import statistics
+import subprocess
+import sys
+import threading
+import time
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)
+import common  # noqa: E402
+import keys  # noqa: E402
+
+RESULTS = os.path.join(HERE, "results")
+TOOLS = os.path.join(common.CACHE, "tools")
+LEDGER = os.path.join(RESULTS, "ledger.json")
+BUILTIN_TOOLS = "Read,Grep,Glob"
+MAX_TURNS = 40
+RUN_TIMEOUT_SECONDS = 900
+MODEL_TIERS = ["haiku", "sonnet"]
+STRUCTURAL = ("callers", "impact", "path", "tests")
+SEED = 20261129
+
+QUESTIONS = {
+    "callers": (
+        "Which functions directly call the function `{target}` (defined in `{file}`)? "
+        "List every calling function."
+    ),
+    "impact": (
+        "The signature of the function `{target}` (defined in `{file}`) is about to change. "
+        "List every function that calls it directly, and every function that calls one of "
+        "those callers."
+    ),
+    "tests": (
+        "Which test functions exercise the function `{target}` (defined in `{file}`), either "
+        "by calling it directly or by calling a function that calls it? List the test "
+        "functions only ({test_rule})."
+    ),
+    "path": (
+        "Find a chain of direct calls leading from the function `{source}` (defined in "
+        "`{source_file}`) to the function `{target}` (defined in `{file}`). List the functions "
+        "of the chain in order, starting with `{source}` and ending with `{target}`."
+    ),
+    "string": "Which file contains the exact text `{needle}`?",
+}
+TEST_RULE = {
+    "rust": "functions marked `#[test]`",
+    "python": "functions whose name starts with `test`, in test modules",
+}
+PROMPT = (
+    "You are answering a question about the code in the current directory, a checkout of "
+    "{repo} at {ref}. Do not modify anything.\n\n{question}\n\n"
+    "Reply with JSON only, no prose and no code fence: {{\"answer\": [...]}} where each item is "
+    "{item}. Paths are relative to the repository root."
+)
+ITEM = {
+    "string": '{"file": "<path>"}',
+    "default": '{"file": "<path>", "name": "<function name>"}',
+}
+
+
+def load_json(name):
+    with open(os.path.join(HERE, name)) as handle:
+        return json.load(handle)
+
+
+def arms(selected=None):
+    every = load_json("arms.json")["arms"]
+    return [a for a in every if not selected or a["name"] in selected]
+
+
+def tasks(selected=None):
+    every = load_json("tasks.json")["tasks"]
+    return [t for t in every if not selected or t["id"] in selected or t["repo"] in selected]
+
+
+def expand(value, context):
+    if isinstance(value, str):
+        for key, replacement in context.items():
+            value = value.replace("{" + key + "}", replacement)
+        return value
+    if isinstance(value, list):
+        return [expand(v, context) for v in value]
+    if isinstance(value, dict):
+        return {k: expand(v, context) for k, v in value.items()}
+    return value
+
+
+def context_for(checkout):
+    return {
+        "root": common.ROOT,
+        "tools": TOOLS,
+        "checkout": checkout,
+        "home": os.path.join(common.CACHE, "home"),
+    }
+
+
+# --------------------------------------------------------------------------
+# prepare
+# --------------------------------------------------------------------------
+
+
+def ensure_tools():
+    packages = sorted({p for arm in arms() for p in arm.get("npm", [])})
+    stamp = os.path.join(TOOLS, ".installed")
+    wanted = "\n".join(packages)
+    if os.path.exists(stamp) and open(stamp).read() == wanted:
+        return
+    os.makedirs(TOOLS, exist_ok=True)
+    subprocess.run(
+        ["npm", "install", "--no-audit", "--no-fund", "--silent", "--prefix", TOOLS, *packages],
+        check=True,
+    )
+    with open(stamp, "w") as handle:
+        handle.write(wanted)
+
+
+def prepare(args):
+    ensure_tools()
+    os.makedirs(os.path.join(common.CACHE, "home"), exist_ok=True)
+    log_path = os.path.join(common.CACHE, "index-log.json")
+    log = json.load(open(log_path)) if os.path.exists(log_path) else {}
+    for repo in common.load_repos(args.repos):
+        checkout = common.ensure_checkout(repo)
+        for arm in arms(args.arms):
+            steps = arm.get("index")
+            key = f"{arm['name']}:{repo['name']}:{repo['commit'][:12]}"
+            context = context_for(checkout)
+            built = os.path.exists(expand(arm.get("artifact", "{checkout}"), context))
+            if not steps or (key in log and log[key]["exit"] == 0 and built and not args.force):
+                continue
+            env = dict(os.environ, **expand(arm.get("index_env", {}), context))
+            total, code, peak, tail = 0.0, 0, 0, ""
+            for step in expand(steps, context):
+                code, wall, rss, tail = common.timed(
+                    step, cwd=checkout, env=env, timeout=args.index_timeout
+                )
+                total += wall
+                peak = max(peak, rss or 0)
+                if code != 0:
+                    break
+            log[key] = {
+                "exit": code,
+                "seconds": round(total, 1),
+                "peak_rss_mb": round(peak),
+                "stderr_tail": "" if code == 0 else tail[-600:],
+            }
+            print(f"index {key}: exit {code}, {total:.1f}s, {peak:.0f} MB", flush=True)
+            with open(log_path, "w") as handle:
+                json.dump(log, handle, indent=2, sort_keys=True)
+    return log
+
+
+# --------------------------------------------------------------------------
+# run
+# --------------------------------------------------------------------------
+
+_ledger_lock = threading.Lock()
+
+
+def spend(run_id, label, budget):
+    """Count one headless run against the shared budget; refuse past it."""
+    with _ledger_lock:
+        ledger = json.load(open(LEDGER)) if os.path.exists(LEDGER) else {"runs": []}
+        if len(ledger["runs"]) >= budget:
+            return False
+        ledger["runs"].append({"run": run_id, "what": label})
+        os.makedirs(RESULTS, exist_ok=True)
+        with open(LEDGER, "w") as handle:
+            json.dump(ledger, handle, indent=1)
+            handle.write("\n")
+        return True
+
+
+def prompt_for(task, repo):
+    kind = task["type"]
+    fields = dict(task)
+    fields["test_rule"] = TEST_RULE.get(repo["language"], "")
+    question = QUESTIONS[kind].format(**fields)
+    return PROMPT.format(
+        repo=repo["name"],
+        ref=repo["ref"],
+        question=question,
+        item=ITEM.get(kind, ITEM["default"]),
+    )
+
+
+def mcp_config(arm, checkout, directory):
+    servers = expand(arm.get("mcp", {}), context_for(checkout))
+    path = os.path.join(directory, f"mcp-{arm['name']}.json")
+    with open(path, "w") as handle:
+        json.dump({"mcpServers": servers}, handle)
+    return path, sorted(servers)
+
+
+def run_one(arm, task, tier, repo, run_dir, budget):
+    name = f"{arm['name']}__{task['id']}__{tier}"
+    raw = os.path.join(run_dir, "raw", name + ".jsonl")
+    if os.path.exists(raw) and summarise(raw) is not None:
+        return name, "kept"
+    checkout = common.checkout_path(repo)
+    config, servers = mcp_config(arm, checkout, os.path.join(run_dir, "raw"))
+    allowed = ",".join([BUILTIN_TOOLS, *[f"mcp__{s}" for s in servers]])
+    command = [
+        "claude", "-p", prompt_for(task, repo),
+        "--model", tier,
+        "--tools", BUILTIN_TOOLS,
+        "--allowedTools", allowed,
+        "--permission-mode", "dontAsk",
+        "--strict-mcp-config", "--mcp-config", config,
+        "--setting-sources", "",
+        "--disable-slash-commands",
+        "--no-session-persistence",
+        "--max-turns", str(MAX_TURNS),
+        "--output-format", "stream-json", "--verbose",
+    ]  # fmt: skip
+    if not spend(os.path.basename(run_dir), name, budget):
+        return name, "over budget"
+    # The agent keeps its own environment; a server's variables travel in
+    # its MCP config.
+    start = time.perf_counter()
+    with open(raw + ".tmp", "w") as out, open(raw + ".err", "w") as err:
+        try:
+            code = subprocess.run(
+                command, cwd=checkout, stdin=subprocess.DEVNULL, stdout=out, stderr=err,
+                timeout=RUN_TIMEOUT_SECONDS,
+            ).returncode  # fmt: skip
+        except subprocess.TimeoutExpired:
+            code = "timeout"
+    wall = time.perf_counter() - start
+    with open(raw + ".tmp", "a") as out:
+        out.write(json.dumps({"type": "harness", "exit": code, "wall_seconds": round(wall, 2)}) + "\n")
+    os.replace(raw + ".tmp", raw)
+    if os.path.getsize(raw + ".err") == 0:
+        os.remove(raw + ".err")
+    return name, f"exit {code}, {wall:.0f}s"
+
+
+def run(args):
+    run_dir = os.path.join(RESULTS, args.run_id)
+    os.makedirs(os.path.join(run_dir, "raw"), exist_ok=True)
+    repos = {r["name"]: r for r in common.load_repos()}
+    jobs = [
+        (arm, task, tier, repos[task["repo"]])
+        for task in tasks(args.tasks)
+        for arm in arms(args.arms)
+        for tier in (args.tiers or MODEL_TIERS)
+    ]
+    random.Random(SEED).shuffle(jobs)  # no arm runs first, or all at once
+    if args.limit:
+        jobs = jobs[: args.limit]
+    with concurrent.futures.ThreadPoolExecutor(max_workers=args.jobs) as pool:
+        futures = [
+            pool.submit(run_one, arm, task, tier, repo, run_dir, args.budget)
+            for arm, task, tier, repo in jobs
+        ]
+        for done, future in enumerate(concurrent.futures.as_completed(futures), 1):
+            name, status = future.result()
+            print(f"[{done}/{len(jobs)}] {name}: {status}", flush=True)
+
+
+# --------------------------------------------------------------------------
+# score
+# --------------------------------------------------------------------------
+
+
+def summarise(raw):
+    """One run's stream reduced to what the report needs; None if it never finished."""
+    events = []
+    with open(raw) as handle:
+        for line in handle:
+            line = line.strip()
+            if line:
+                try:
+                    events.append(json.loads(line))
+                except json.JSONDecodeError:
+                    continue
+    result = next((e for e in reversed(events) if e.get("type") == "result"), None)
+    harness = next((e for e in reversed(events) if e.get("type") == "harness"), None)
+    if result is None and harness is None:
+        return None
+    init = next((e for e in events if e.get("type") == "system" and e.get("subtype") == "init"), {})
+    calls = collections.Counter()
+    for event in events:
+        if event.get("type") != "assistant":
+            continue
+        for block in event.get("message", {}).get("content", []):
+            if block.get("type") == "tool_use":
+                calls[block["name"]] += 1
+    usage = (result or {}).get("usage", {})
+    billed = sum(
+        usage.get(k, 0)
+        for k in ("input_tokens", "cache_creation_input_tokens", "cache_read_input_tokens", "output_tokens")
+    )
+    return {
+        "finished": result is not None and not result.get("is_error", False),
+        "stop": (result or {}).get("subtype") or f"harness:{(harness or {}).get('exit')}",
+        "answer_text": (result or {}).get("result") or "",
+        "turns": (result or {}).get("num_turns"),
+        "tool_calls": sum(calls.values()),
+        "tool_calls_by_name": dict(calls),
+        "graph_tool_calls": sum(n for name, n in calls.items() if name.startswith("mcp__")),
+        "billed_tokens": billed,
+        "usage": {k: v for k, v in usage.items() if isinstance(v, int)},
+        "cost_usd": (result or {}).get("total_cost_usd"),
+        "wall_seconds": (harness or {}).get("wall_seconds"),
+        "model": init.get("model"),
+        "tools_offered": len(init.get("tools", [])),
+        "mcp_servers": [s.get("name") + ":" + str(s.get("status")) for s in init.get("mcp_servers", [])],
+    }
+
+
+def parse_answer(text):
+    text = text.strip()
+    if text.startswith("```"):
+        text = re.sub(r"^```[a-zA-Z]*\n?|```$", "", text).strip()
+    for candidate in (text, text[text.find("{") : text.rfind("}") + 1]):
+        try:
+            value = json.loads(candidate)
+        except (json.JSONDecodeError, ValueError):
+            continue
+        if isinstance(value, dict) and isinstance(value.get("answer"), list):
+            return [item for item in value["answer"] if isinstance(item, dict)]
+    return None
+
+
+def normal(item, with_name=True):
+    path = str(item.get("file", "")).strip().lstrip("./")
+    if not with_name:
+        return (path,)
+    name = re.split(r"::|\.|#", str(item.get("name", "")).strip())[-1]
+    return (path, re.sub(r"\(.*$", "", name))
+
+
+def score(task, answer, index):
+    """Accuracy of one answer in [0, 1], and how it was judged."""
+    if answer is None:
+        return 0.0, "no parsable answer"
+    kind = task["type"]
+    if kind == "path":
+        real = keys.chain_is_real(index, task, answer)
+        return float(real), "chain is real" if real else "chain is not a chain of calls"
+    with_name = kind != "string"
+    want = {normal(item, with_name) for item in task["key"]}
+    got = {normal(item, with_name) for item in answer}
+    hit = len(want & got)
+    if kind == "string":
+        return float(hit == len(want) and len(got) == len(want)), f"{hit}/{len(want)} files"
+    if not got or not hit:
+        return 0.0, f"0/{len(want)} found, {len(got)} given"
+    precision, recall = hit / len(got), hit / len(want)
+    return 2 * precision * recall / (precision + recall), f"{hit}/{len(want)} found, {len(got)} given"
+
+
+def collect(run_id):
+    run_dir = os.path.join(RESULTS, run_id)
+    repos = {r["name"]: r for r in common.load_repos()}
+    indexes = {}
+    rows = []
+    for task in tasks():
+        repo = repos[task["repo"]]
+        for arm in arms():
+            for tier in MODEL_TIERS:
+                raw = os.path.join(run_dir, "raw", f"{arm['name']}__{task['id']}__{tier}.jsonl")
+                if not os.path.exists(raw):
+                    continue
+                summary = summarise(raw)
+                if summary is None:
+                    continue
+                if task["type"] == "path" and repo["name"] not in indexes:
+                    indexes[repo["name"]] = keys.load_index(repo)
+                answer = parse_answer(summary.pop("answer_text"))
+                value, why = score(task, answer, indexes.get(repo["name"]))
+                rows.append(
+                    {
+                        "arm": arm["name"],
+                        "task": task["id"],
+                        "type": task["type"],
+                        "repo": repo["name"],
+                        "size": repo["size"],
+                        "tier": tier,
+                        "score": round(value, 4),
+                        "judged": why,
+                        "answer": answer,
+                        **summary,
+                    }
+                )
+    return rows
+
+
+# --------------------------------------------------------------------------
+# statistics
+# --------------------------------------------------------------------------
+
+
+def mean(values):
+    return sum(values) / len(values) if values else None
+
+
+def bootstrap_interval(values, seed=SEED, draws=10_000):
+    """95% percentile interval of the mean."""
+    if not values:
+        return None
+    rng = random.Random(seed)
+    n = len(values)
+    means = sorted(sum(rng.choice(values) for _ in range(n)) / n for _ in range(draws))
+    return means[int(0.025 * draws)], means[int(0.975 * draws) - 1]
+
+
+def paired_permutation(differences, seed=SEED, draws=200_000):
+    """Two-sided sign-flip test of mean(differences) == 0.
+
+    Exact when there are at most 16 pairs, otherwise Monte Carlo with a
+    fixed seed. Zero differences stay in: they count against an effect.
+    """
+    n = len(differences)
+    if n == 0:
+        return None
+    observed = abs(sum(differences))
+    if observed == 0:
+        return 1.0
+    if n <= 16:
+        extreme = 0
+        for mask in range(1 << n):
+            total = sum(d if mask >> i & 1 else -d for i, d in enumerate(differences))
+            extreme += abs(total) >= observed - 1e-12
+        return extreme / (1 << n)
+    rng = random.Random(seed)
+    extreme = 0
+    for _ in range(draws):
+        total = sum(d if rng.random() < 0.5 else -d for d in differences)
+        extreme += abs(total) >= observed - 1e-12
+    return (extreme + 1) / (draws + 1)
+
+
+def summarise_arm(rows):
+    structural = [r["score"] for r in rows if r["type"] in STRUCTURAL]
+    control = [r["score"] for r in rows if r["type"] == "string"]
+    median = lambda key: statistics.median([r[key] for r in rows if r.get(key) is not None] or [0])  # noqa: E731
+    interval = bootstrap_interval(structural)
+    return {
+        "runs": len(rows),
+        "unfinished": sum(not r["finished"] for r in rows),
+        "structural_accuracy": round(mean(structural), 4) if structural else None,
+        "structural_interval": [round(x, 4) for x in interval] if interval else None,
+        "control_accuracy": round(mean(control), 4) if control else None,
+        "median_billed_tokens": int(median("billed_tokens")),
+        "median_tool_calls": median("tool_calls"),
+        "median_turns": median("turns"),
+        "median_wall_seconds": median("wall_seconds"),
+        "total_cost_usd": round(sum(r["cost_usd"] or 0 for r in rows), 2),
+    }
+
+
+def analyse(rows):
+    by_arm = collections.defaultdict(list)
+    for row in rows:
+        by_arm[row["arm"]].append(row)
+    report = {"arms": {}, "by_size": {}, "versus_grep": {}}
+    for arm, arm_rows in by_arm.items():
+        report["arms"][arm] = summarise_arm(arm_rows)
+        for size in ("small", "medium", "large"):
+            sized = [r for r in arm_rows if r["size"] == size]
+            if sized:
+                report["by_size"].setdefault(size, {})[arm] = summarise_arm(sized)
+    baseline = {(r["task"], r["tier"]): r for r in by_arm.get("grep", [])}
+    for arm, arm_rows in by_arm.items():
+        if arm == "grep":
+            continue
+        pairs = [
+            (r, baseline[(r["task"], r["tier"])])
+            for r in arm_rows
+            if r["type"] in STRUCTURAL and (r["task"], r["tier"]) in baseline
+        ]
+        differences = [a["score"] - b["score"] for a, b in pairs]
+        tokens = {}
+        for size in ("small", "medium", "large"):
+            ours = [a["billed_tokens"] for a, _b in pairs if a["size"] == size]
+            theirs = [b["billed_tokens"] for a, b in pairs if a["size"] == size]
+            if ours:
+                tokens[size] = {
+                    "median_billed_tokens": int(statistics.median(ours)),
+                    "grep_median_billed_tokens": int(statistics.median(theirs)),
+                }
+        report["versus_grep"][arm] = {
+            "pairs": len(pairs),
+            "mean_difference": round(mean(differences), 4) if differences else None,
+            "wins": sum(d > 1e-9 for d in differences),
+            "losses": sum(d < -1e-9 for d in differences),
+            "p_value": paired_permutation(differences),
+            "structural_tokens": tokens,
+        }
+    return report
+
+
+def render(run_id, rows, analysis):
+    lines = [f"# Agent benchmark: run `{run_id}`", ""]
+    lines += [
+        "Structural accuracy is the mean score over the callers, impact, call-path and tests "
+        "tasks; the interval is a 95% bootstrap interval. Tokens are billed tokens per run.",
+        "",
+        "| Arm | Runs | Structural accuracy | 95% interval | Control | Median tokens | "
+        "Median tool calls | Median turns | Median seconds | Unfinished |",
+        "|---|---|---|---|---|---|---|---|---|---|",
+    ]
+
+    def row(name, s):
+        interval = s["structural_interval"]
+        return (
+            f"| {name} | {s['runs']} | {s['structural_accuracy']:.3f} | "
+            f"{interval[0]:.3f} – {interval[1]:.3f} | {s['control_accuracy']:.2f} | "
+            f"{s['median_billed_tokens']:,} | {s['median_tool_calls']:g} | {s['median_turns']:g} | "
+            f"{s['median_wall_seconds']:.0f} | {s['unfinished']} |"
+        )
+
+    for arm, summary in analysis["arms"].items():
+        lines.append(row(arm, summary))
+    for size, per_arm in analysis["by_size"].items():
+        lines += ["", f"## {size.capitalize()} repository", "", lines[4], lines[5]]
+        for arm, summary in per_arm.items():
+            lines.append(row(arm, summary))
+    lines += [
+        "",
+        "## Against grep-only, structural tasks",
+        "",
+        "Paired by task and model tier; two-sided sign-flip permutation test.",
+        "",
+        "| Arm | Pairs | Mean score difference | Better / worse | p | Median tokens, medium "
+        "(arm / grep) | Median tokens, large (arm / grep) |",
+        "|---|---|---|---|---|---|---|",
+    ]
+    for arm, v in analysis["versus_grep"].items():
+        cell = lambda size: (  # noqa: E731
+            f"{v['structural_tokens'][size]['median_billed_tokens']:,} / "
+            f"{v['structural_tokens'][size]['grep_median_billed_tokens']:,}"
+            if size in v["structural_tokens"]
+            else "n/a"
+        )
+        lines.append(
+            f"| {arm} | {v['pairs']} | {v['mean_difference']:+.3f} | {v['wins']} / {v['losses']} | "
+            f"{v['p_value']:.4f} | {cell('medium')} | {cell('large')} |"
+        )
+    lines += ["", "## Every run", "", "| Task | Tier | Arm | Score | Judged | Tokens | Tool calls | Turns | Stop |", "|---|---|---|---|---|---|---|---|---|"]
+    for r in sorted(rows, key=lambda r: (r["task"], r["tier"], r["arm"])):
+        lines.append(
+            f"| {r['task']} | {r['tier']} | {r['arm']} | {r['score']:.2f} | {r['judged']} | "
+            f"{r['billed_tokens']:,} | {r['tool_calls']} | {r['turns']} | {r['stop']} |"
+        )
+    return "\n".join(lines) + "\n"
+
+
+def report(args):
+    rows = collect(args.run_id)
+    if not rows:
+        sys.exit(f"no finished runs under results/{args.run_id}")
+    analysis = analyse(rows)
+    run_dir = os.path.join(RESULTS, args.run_id)
+    with open(os.path.join(run_dir, "runs.json"), "w") as handle:
+        json.dump(rows, handle, indent=1)
+        handle.write("\n")
+    with open(os.path.join(run_dir, "report.json"), "w") as handle:
+        json.dump(analysis, handle, indent=2)
+        handle.write("\n")
+    text = render(args.run_id, rows, analysis)
+    with open(os.path.join(run_dir, "report.md"), "w") as handle:
+        handle.write(text)
+    print(text.split("## Every run")[0])
+    return analysis
+
+
+def compare(args):
+    """Run B reproduces run A when each arm's mean lands in A's interval."""
+    first = analyse(collect(args.first))
+    second = analyse(collect(args.second))
+    failed = False
+    print(f"| Arm | {args.first} | 95% interval | {args.second} | Reproduces |")
+    print("|---|---|---|---|---|")
+    for arm, a in first["arms"].items():
+        b = second["arms"].get(arm)
+        if b is None:
+            print(f"| {arm} | {a['structural_accuracy']:.3f} | | missing | no |")
+            failed = True
+            continue
+        low, high = a["structural_interval"]
+        inside = low - 1e-9 <= b["structural_accuracy"] <= high + 1e-9
+        failed |= not inside
+        print(
+            f"| {arm} | {a['structural_accuracy']:.3f} | {low:.3f} – {high:.3f} | "
+            f"{b['structural_accuracy']:.3f} | {'yes' if inside else 'no'} |"
+        )
+    sys.exit(1 if failed else 0)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    sub = parser.add_subparsers(dest="command", required=True)
+    p = sub.add_parser("prepare", help="checkouts, tools and one index per arm")
+    p.add_argument("--repos", nargs="*")
+    p.add_argument("--arms", nargs="*")
+    p.add_argument("--force", action="store_true", help="rebuild indexes that already exist")
+    p.add_argument("--index-timeout", type=int, default=3600)
+    p = sub.add_parser("run", help="run the agents")
+    p.add_argument("--run-id", required=True)
+    p.add_argument("--arms", nargs="*")
+    p.add_argument("--tasks", nargs="*", help="task ids or repository names")
+    p.add_argument("--tiers", nargs="*")
+    p.add_argument("--jobs", type=int, default=3, help="agents running at once")
+    p.add_argument("--limit", type=int, help="stop after this many runs")
+    p.add_argument("--budget", type=int, default=400, help="headless runs allowed in total")
+    p = sub.add_parser("report", help="score a run and write its report")
+    p.add_argument("--run-id", required=True)
+    p = sub.add_parser("compare", help="does the second run reproduce the first?")
+    p.add_argument("first")
+    p.add_argument("second")
+    args = parser.parse_args()
+    {"prepare": prepare, "run": run, "report": report, "compare": compare}[args.command](args)
+
+
+if __name__ == "__main__":
+    main()

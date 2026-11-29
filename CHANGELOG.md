@@ -119,6 +119,12 @@ parsing runs on threads with a 64 MB stack.
 methods of known classes as entry points was a correlated `LIKE` subquery
 and took most of the index time from a few thousand files up.
 
+**Re-indexing one file no longer scans whole tables** — thirteen
+foreign-key columns had no index, so removing a file's symbols scanned
+`symbols`, `flows` and `flow_steps` once per symbol. Watch mode took minutes
+to absorb a one-file edit on a large repository. Existing databases gain the
+indexes when opened.
+
 **Reference surfaces now expose import-edge references** — file dependents/
 dependencies and symbol dependents union resolved import rows (const-only,
 fn-import-without-call, type-only) with call edges; each connection carries a
