@@ -1,7 +1,7 @@
 # Agent benchmark
 
-Measures what a coding agent gains from a code-graph MCP server: answer
-accuracy on structural questions, and what the answers cost.
+Measures what a coding agent gains from a code-graph MCP server: how often
+its answers about callers, impact and call paths are right, and what they cost.
 
 ```bash
 bench/agent/run.sh --run-id my-run      # prepare, run every agent, report
@@ -727,8 +727,8 @@ something. None did:
   (above). The tasks name their targets, so this is no test of finding
   code from a vague description; it shows only that nothing measured here
   was lost for want of it.
-- **Edges through APIs and infrastructure** (gRPC, GraphQL, container and
-  deployment files). No task here crosses a service boundary, and no
+- **Edges through APIs and infrastructure** (RPC and query schemas, container
+  and deployment files). No task here crosses a service boundary, and no
   wrong answer traces to a missing edge of that kind. The six
   repositories are single programs; a gap would have to be shown on a
   repository of several services, which was not run.

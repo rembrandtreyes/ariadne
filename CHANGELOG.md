@@ -66,8 +66,8 @@ one definition. Otherwise it is left unlinked and labelled:
   affinity, service or path order (`import_file_affinity`, `same_service`,
   `global`, `dotted_*`) are gone, as is the blanket `method_call` bucket
 - Parsers keep what they saw: `calls` gains `col`, `form`, `qualifier`,
-  `receiver`, `receiver_type`, `module` and `arg_count`. The Rust parser no
-  longer reduces `Vec::new()` and `obj.method()` to their last segment
+  `receiver`, `receiver_type`, `module` and `arg_count`. The Rust parser
+  keeps the whole of `Vec::new()` and `obj.method()`, not the final name alone
 - Rust: crate and module tree from `mod` declarations, `use` resolution
   (groups, renames, globs, re-exports, function-local `use`), receiver types
   from parameters, `let` bindings, patterns, fields, return types, trait
@@ -148,8 +148,8 @@ committed command reproduces:
   GitNexus, Serena) from each project's README, with the date checked. It now
   says where Ariadne is behind — call edges are matched by name and import,
   not by type — as well as where it is ahead
-- README and `docs/AGENT-GUIDE.md`: token-saving and latency figures with no
-  reproducing command are removed
+- Figures for tokens saved and for latency that no command reproduces are
+  gone from the README and `docs/AGENT-GUIDE.md`
 - Every project URL (README, `install.sh`, `Cargo.toml`, the Homebrew
   formula, the security policy) uses one owner. The README no longer
   advertises a Homebrew install that has no release behind it

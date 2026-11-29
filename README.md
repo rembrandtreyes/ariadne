@@ -75,14 +75,14 @@ Three open-source code-graph servers lead this field. The table records what eac
 | Tests affected by a change | Yes, ordered | Experimental | Not stated | Not stated |
 | Architecture rules enforced in CI | Yes | Not stated | Not stated | Not stated |
 | One verdict for a diff, with an exit code | Yes | Not stated | Not stated | Not stated |
-| Git history fused with the graph | Yes | Not stated | Not stated | Not stated |
+| Git history joined to the call graph | Yes | Not stated | Not stated | Not stated |
 | SCIP export | Yes | Not stated | Not stated | Not stated |
 | LSP server | Yes | Not stated | Not stated | Not stated |
 | Embedding search | No | Yes, bundled model | Not stated | Yes |
 | Semantic rename | No | Not stated | Not stated | Yes |
 | Telemetry | None | None | Anonymous, opt-out | Not stated |
 
-[Serena](https://github.com/oraios/serena) takes a different route: it drives language servers instead of storing a graph, and adds symbol-level editing.
+[Serena](https://github.com/oraios/serena) works another way: it asks language servers as it goes, stores no graph, and can edit by symbol.
 
 **Known limits.** Call edges are linked only on evidence: scope, import, qualifier or receiver type. Rust, TypeScript, JavaScript, Python, C, C++, Kotlin and Swift resolve receivers from types; Go, Java, C#, Ruby and PHP link what scope and imports decide. A call the evidence does not settle is left unlinked with a label saying why, so graphs miss method calls on values whose type cannot be read from the source. [Accuracy](#accuracy) has the measured figures.
 
