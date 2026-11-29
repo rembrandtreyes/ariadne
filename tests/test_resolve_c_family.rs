@@ -149,12 +149,12 @@ fn c_call_links_to_the_definition_not_the_prototype() {
             "#include \"util.h\"\n\
              int main(void) { return add(1, 2) + only_declared(3) + printf(\"x\"); }\n",
         ),
-        // The one definition with external linkage, reached without a header.
+        // Neither a header nor a prototype says what `add` is here.
         ("loose.c", "int loose(void) { return add(1, 2); }\n"),
     ]);
     assert_linked(&sites, "util.c", 3, "add", "util.c:4", "same_file");
     assert_linked(&sites, "main.c", 2, "add", "util.c:4", "import_guided");
-    assert_linked(&sites, "loose.c", 1, "add", "util.c:4", "scope");
+    assert_unlinked(&sites, "loose.c", 1, "add", "unknown");
     // Declared in the repository, defined nowhere in it.
     assert_unlinked(&sites, "main.c", 2, "only_declared", "external");
     assert_unlinked(&sites, "main.c", 2, "printf", "external");
@@ -281,13 +281,14 @@ fn c_function_made_static_by_a_macro_is_internal() {
         (
             "b.c",
             "#include \"defs.h\"\n\
+             int ZEXPORT api(int x);\n\
              int other(int x) { return helper(x) + api(x); }\n",
         ),
     ]);
     assert_linked(&sites, "a.c", 3, "helper", "a.c:2", "same_file");
-    assert_unlinked(&sites, "b.c", 2, "helper", "external");
+    assert_unlinked(&sites, "b.c", 3, "helper", "external");
     // `ZEXPORT` expands to nothing: `api` has external linkage.
-    assert_linked(&sites, "b.c", 2, "api", "a.c:3", "scope");
+    assert_linked(&sites, "b.c", 3, "api", "a.c:3", "import_guided");
 }
 
 // ---------------------------------------------------------------------------
@@ -1187,4 +1188,152 @@ fn c_definition_after_a_macro_without_a_semicolon_is_linked() {
     )]);
     assert_linked(&sites, "a.c", 7, "after_macro", "a.c:2", "same_file");
     assert_linked(&sites, "a.c", 7, "also_after", "a.c:6", "same_file");
+}
+
+#[test]
+fn c_definition_without_a_visible_declaration_is_not_linked() {
+    // `write` is declared by a header outside the repository. The one
+    // function of that name in the repository is in a file this one does
+    // not include: nothing says the call means it.
+    let sites = index(&[
+        (
+            "io.c",
+            "#include <unistd.h>\n#include \"io.h\"\n int flush(int fd) { return write(fd) + helper(fd) + declared_here(fd); }\n int declared_here(int);\n",
+        ),
+        ("io.h", "int helper(int fd);\n"),
+        ("helper.c", "#include \"io.h\"\n int helper(int fd) { return fd; }\n"),
+        ("contrib/stream.c", "int write(int fd) { return fd; }\n int declared_here(int fd) { return fd; }\n"),
+    ]);
+    assert_unlinked(&sites, "io.c", 3, "write", "unknown");
+    assert_linked(&sites, "io.c", 3, "helper", "helper.c:2", "import_guided");
+    // A prototype in the file itself is a declaration.
+    assert_linked(
+        &sites,
+        "io.c",
+        3,
+        "declared_here",
+        "contrib/stream.c:2",
+        "import_guided",
+    );
+}
+
+#[test]
+fn c_conditional_definition_beside_a_library_one_is_ambiguous() {
+    // Under `SOLO` the file has its own `ar_open`; otherwise the call means
+    // the library's, which the header declares. Which holds is not written
+    // here.
+    let sites = index(&[
+        ("lib.h", "int ar_open(int fd);\n int ar_close(int fd);\n"),
+        ("lib.c", "#include \"lib.h\"\n int ar_open(int fd) { return fd; }\n int ar_close(int fd) { return fd; }\n"),
+        (
+            "tool.c",
+            "#include \"lib.h\"\n#ifdef SOLO\n static int ar_open(int fd) { return 1; }\n static int only_here(int fd) { return 2; }\n int inside(int fd) { return ar_open(fd); }\n#endif\n int outside(int fd) { return ar_open(fd) + only_here(fd) + ar_close(fd); }\n#ifdef SOLO\n int again(int fd) { return ar_open(fd); }\n#endif\n",
+        ),
+    ]);
+    assert_unlinked(&sites, "tool.c", 7, "ar_open", "ambiguous");
+    // The one definition there is, and the one the header declares.
+    assert_linked(&sites, "tool.c", 7, "only_here", "tool.c:4", "same_file");
+    assert_linked(&sites, "tool.c", 7, "ar_close", "lib.c:3", "import_guided");
+    // Under the same condition as the definition, the call means it.
+    assert_linked(&sites, "tool.c", 5, "ar_open", "tool.c:3", "same_file");
+    assert_linked(&sites, "tool.c", 9, "ar_open", "tool.c:3", "same_file");
+}
+
+#[test]
+fn c_include_with_a_system_alternative_is_not_evidence() {
+    // Where `<getopt.h>` is included instead, `getopt` is the system's.
+    let sites = index(&[
+        ("getopt.h", "int getopt(int argc);\n int getopt_reset(void);\n"),
+        ("getopt.c", "#include \"getopt.h\"\n int getopt(int argc) { return argc; }\n int getopt_reset(void) { return 0; }\n"),
+        (
+            "main.c",
+            "#ifdef _WIN32\n#include \"getopt.h\"\n#elif defined(_AIX)\n#include \"getopt.h\"\n#else\n#include <getopt.h>\n#endif\n int main(int argc) { return getopt(argc); }\n",
+        ),
+        (
+            "cond.c",
+            "#if defined(__APPLE__)\n#include <sys/sysctl.h>\n#elif defined(linux)\n#include \"getopt.h\"\n#endif\n#if defined(linux)\n int cond(int argc) { return getopt(argc); }\n#endif\n int loose(int argc) { return getopt(argc); }\n",
+        ),
+        (
+            "other.c",
+            "#ifdef HAVE_GETOPT\n#include \"getopt.h\"\n#endif\n int other(int argc) { return getopt(argc); }\n",
+        ),
+        (
+            "both.c",
+            "#ifdef _WIN32\n#include \"getopt.h\"\n#else\n#include <getopt.h>\n#endif\n#include \"getopt.h\"\n int both(int argc) { return getopt(argc); }\n",
+        ),
+    ]);
+    assert_unlinked(&sites, "main.c", 8, "getopt", "unknown");
+    // Under the test of the include itself the call has it.
+    assert_linked(&sites, "cond.c", 7, "getopt", "getopt.c:2", "import_guided");
+    assert_unlinked(&sites, "cond.c", 9, "getopt", "unknown");
+    // No other header stands in its place: the call needs this one.
+    assert_linked(
+        &sites,
+        "other.c",
+        4,
+        "getopt",
+        "getopt.c:2",
+        "import_guided",
+    );
+    // Included without a condition as well.
+    assert_linked(&sites, "both.c", 7, "getopt", "getopt.c:2", "import_guided");
+}
+
+#[test]
+fn cpp_iterators_named_by_their_container_give_its_elements() {
+    let sites = index(&[
+        (
+            "graph.h",
+            "#include <map>\n\
+             #include <memory>\n\
+             #include <set>\n\
+             #include <vector>\n\
+             struct Node { int path() { return 1; } };\n\
+             struct Runner { virtual int Active() { return 0; } virtual ~Runner() {} };\n\
+             namespace std { template <> struct hash<Node> { int operator()(const Node&) const; }; }\n\
+             struct Edge { std::vector<Node*> outputs_; };\n\
+             struct Builder {\n\
+             \x20 std::unique_ptr<Runner> runner_;\n\
+             \x20 typedef std::map<int, Node*> Paths;\n\
+             \x20 Paths paths_;\n\
+             \x20 int Run(Edge* edge, std::set<Node*>& nodes);\n\
+             };\n",
+        ),
+        (
+            "builder.cc",
+            "#include \"graph.h\"\n\
+             using namespace std;\n\
+             int Builder::Run(Edge* edge, std::set<Node*>& nodes) {\n\
+             \x20 edge->outputs_[0]->path();\n\
+             \x20 for (std::vector<Node*>::const_iterator i = edge->outputs_.begin(); i != edge->outputs_.end(); ++i)\n\
+             \x20   (*i)->path();\n\
+             \x20 for (std::set<Node*>::iterator it = nodes.begin(), end = nodes.end(); it != end; ++it)\n\
+             \x20   (*it)->path();\n\
+             \x20 for (vector<Node*>::const_reverse_iterator r = edge->outputs_.rbegin(); r != edge->outputs_.rend(); ++r)\n\
+             \x20   (*r)->path();\n\
+             \x20 for (Paths::iterator p = paths_.begin(); p != paths_.end(); ++p)\n\
+             \x20   p->second->path();\n\
+             \x20 if (Node* found = paths_[1]) found->path();\n\
+             \x20 return runner_->Active();\n\
+             }\n",
+        ),
+    ]);
+    for line in [4, 6, 8, 10, 12, 13] {
+        assert_linked(
+            &sites,
+            "builder.cc",
+            line,
+            "path",
+            "graph.h:5",
+            "receiver_type",
+        );
+    }
+    assert_linked(
+        &sites,
+        "builder.cc",
+        14,
+        "Active",
+        "graph.h:6",
+        "receiver_type",
+    );
 }

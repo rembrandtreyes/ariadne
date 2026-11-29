@@ -23,8 +23,9 @@ use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 
 use crate::parse::c_family::{
-    call_site_parts, ANONYMOUS_NAMESPACE, CALLABLE, DECLARATION, DEFAULTS, MACRO, MACRO_ARGUMENT,
-    MACRO_DEFINED, POINTER, PURE_VIRTUAL, SELF_TYPE, SPECIFIER, STATIC, VARIADIC,
+    call_site_parts, ALTERNATIVE, ANONYMOUS_NAMESPACE, CALLABLE, CONDITIONAL, DECLARATION,
+    DEFAULTS, MACRO, MACRO_ARGUMENT, MACRO_DEFINED, POINTER, PURE_VIRTUAL, SELF_TYPE, SPECIFIER,
+    STATIC, VARIADIC,
 };
 use crate::parse::types::{BindingKind, CallForm, Language, TypeExpr};
 
@@ -71,6 +72,8 @@ struct Ctx {
     /// The enclosing definition was written through a macro
     /// (`TEST(a, b) { … }`): the class it belongs to cannot be read.
     opaque: bool,
+    /// The line of the call being decided, in `root`.
+    line: Option<u32>,
 }
 
 /// A `using`-directive, `using`-declaration or namespace alias.
@@ -151,6 +154,10 @@ struct Closure {
     complete: bool,
     /// The `using`s written in those files.
     usings: Vec<(FileIdx, usize)>,
+    /// Those of `files` that are included in every configuration: not
+    /// only through an include that has a header outside the repository
+    /// in its place under another condition.
+    always: HashSet<FileIdx>,
 }
 
 pub struct CFamilyResolver<'m> {
@@ -195,6 +202,13 @@ pub struct CFamilyResolver<'m> {
     macro_named: HashMap<String, String>,
     /// What [`CFamilyResolver::pasted_from`] found for a name.
     pasted: RefCell<HashMap<String, Option<(String, String)>>>,
+    /// The branches of the preprocessor conditionals of a file: first and
+    /// last line, and the tests that hold there.
+    branches: HashMap<FileIdx, Vec<(u32, u32, Vec<String>)>>,
+    /// Includes (from, to) written only in a branch of a conditional that
+    /// includes a header outside the repository in another branch, with
+    /// the tests of the branch for each time it is written.
+    alternative_includes: HashMap<(FileIdx, FileIdx), Vec<Vec<String>>>,
 }
 
 fn is_c_family(language: Option<Language>) -> bool {
@@ -410,6 +424,8 @@ impl<'m> CFamilyResolver<'m> {
             unplaced: HashSet::new(),
             macro_named: HashMap::new(),
             pasted: RefCell::new(HashMap::new()),
+            branches: HashMap::new(),
+            alternative_includes: HashMap::new(),
         };
         let files: Vec<FileIdx> = (0..model.files.len())
             .filter(|&f| is_c_family(model.files[f].language))
@@ -425,6 +441,16 @@ impl<'m> CFamilyResolver<'m> {
             for &sym in &model.files[file].symbols {
                 let s = &model.symbols[sym];
                 let ns = without_anonymous(&s.facts.module);
+                // `namespace std { template <> struct hash<Key> … }` adds
+                // to the library's namespace; it does not make `std` one
+                // of the repository's, where `std::vector` would be
+                // looked for and not found.
+                let library = |first: &String| first == "std";
+                if ns.first().is_some_and(library)
+                    || (ns.is_empty() && s.kind == Kind::Module && library(&s.name))
+                {
+                    continue;
+                }
                 for end in 1..=ns.len() {
                     resolver.namespaces.insert(ns[..end].to_vec());
                 }
@@ -531,14 +557,32 @@ impl<'m> CFamilyResolver<'m> {
                 }
             }
             for binding in &info.bindings {
-                if let [marker, macro_name] = binding.target.as_slice() {
-                    if marker == MACRO_ARGUMENT {
+                match binding.target.split_first() {
+                    Some((marker, [macro_name])) if marker == MACRO_ARGUMENT => {
                         resolver
                             .macro_named
                             .entry(binding.name.clone())
                             .or_insert_with(|| macro_name.clone());
                         continue;
                     }
+                    Some((marker, tests)) if marker == CONDITIONAL => {
+                        let lines = binding
+                            .name
+                            .split_once('-')
+                            .and_then(|(a, b)| Some((a.parse().ok()?, b.parse().ok()?)));
+                        if let Some((first, last)) = lines {
+                            resolver.branches.entry(file).or_default().push((
+                                first,
+                                last,
+                                tests.to_vec(),
+                            ));
+                        }
+                        continue;
+                    }
+                    Some((marker, _)) if marker == ALTERNATIVE || marker == MACRO_ARGUMENT => {
+                        continue;
+                    }
+                    _ => {}
                 }
                 resolver.usings.entry(file).or_default().push(Using {
                     level: without_anonymous(&binding.module),
@@ -698,17 +742,90 @@ impl<'m> CFamilyResolver<'m> {
                 continue;
             };
             let from = self.m.files[file].path.as_str();
+            // Includes with something else in their place in another
+            // branch: what is included, the others, the tests of the branch.
+            let alternatives: Vec<(&str, &[String], &[String])> = self.m.files[file]
+                .bindings
+                .iter()
+                .filter_map(|binding| match binding.target.split_first() {
+                    Some((marker, rest)) if marker == ALTERNATIVE => {
+                        let mut parts = rest.splitn(2, |segment| segment.is_empty());
+                        let others = parts.next().unwrap_or_default();
+                        let tests = parts.next().unwrap_or_default();
+                        Some((binding.name.as_str(), others, tests))
+                    }
+                    _ => None,
+                })
+                .collect();
+            // `<name.h>` where another branch includes `"name.h"`: the two
+            // are told apart, so the first is not the repository's.
+            let system: HashSet<&str> = alternatives
+                .iter()
+                .filter(|(written, others, _)| {
+                    let quoted = written.replace(['<', '>'], "\"");
+                    written.starts_with('<') && others.contains(&quoted)
+                })
+                .map(|(written, _, _)| *written)
+                .collect();
+            let outside = |written: &String| {
+                let quoted = written.starts_with('"');
+                let path = written.trim_matches(|c| matches!(c, '<' | '>' | '"'));
+                system.contains(written.as_str())
+                    || self
+                        .include_targets(from, path, quoted, &by_name)
+                        .is_empty()
+            };
+            // The tests under which an include stands in a branch of a
+            // conditional that has, in another branch, a header from
+            // outside the repository in its place.
+            let mut replaced: HashMap<&str, Vec<Vec<String>>> = HashMap::new();
+            for (written, others, tests) in &alternatives {
+                if others.iter().any(outside) {
+                    replaced.entry(written).or_default().push(tests.to_vec());
+                }
+            }
+            let as_written = |row: &super::model::ImportRow| {
+                if row.is_external {
+                    format!("<{}>", row.module_path)
+                } else {
+                    format!("\"{}\"", row.module_path)
+                }
+            };
             let mut found: Vec<FileIdx> = Vec::new();
+            let mut always: HashSet<FileIdx> = HashSet::new();
+            let mut sometimes: HashMap<FileIdx, Vec<Vec<String>>> = HashMap::new();
             for row in rows {
                 let quoted = !row.is_external;
+                let key = as_written(row);
+                if system.contains(key.as_str()) {
+                    continue;
+                }
                 let targets = self.include_targets(from, &row.module_path, quoted, &by_name);
                 if targets.is_empty() && quoted {
                     self.broken_includes.insert(file);
                 }
+                let written = rows.iter().filter(|other| as_written(other) == key).count();
+                let alternative = replaced
+                    .get(key.as_str())
+                    .filter(|when| when.len() >= written);
                 for target in targets {
+                    match alternative {
+                        Some(when) => sometimes
+                            .entry(target)
+                            .or_default()
+                            .extend(when.iter().cloned()),
+                        None => {
+                            always.insert(target);
+                        }
+                    }
                     if target != file && !found.contains(&target) {
                         found.push(target);
                     }
+                }
+            }
+            for (target, when) in sometimes {
+                if !always.contains(&target) {
+                    self.alternative_includes.insert((file, target), when);
                 }
             }
             self.included.extend(found.iter().copied());
@@ -789,10 +906,25 @@ impl<'m> CFamilyResolver<'m> {
             }
         }
         usings.sort_unstable();
+        let mut always = HashSet::new();
+        let mut pending = vec![root];
+        while let Some(file) = pending.pop() {
+            if !always.insert(file) {
+                continue;
+            }
+            if let Some(next) = self.includes.get(&file) {
+                pending.extend(
+                    next.iter()
+                        .copied()
+                        .filter(|&to| !self.alternative_includes.contains_key(&(file, to))),
+                );
+            }
+        }
         Closure {
             files,
             complete,
             usings,
+            always,
         }
     }
 
@@ -812,6 +944,70 @@ impl<'m> CFamilyResolver<'m> {
     /// Does `root` include `file`, directly or not (or is it that file)?
     fn sees(&self, root: FileIdx, file: FileIdx) -> bool {
         root == file || self.with_closure(root, |closure| closure.files.contains(&file))
+    }
+
+    /// Does `root` include `file` in every configuration? Not when the
+    /// include stands in one branch of a conditional and another branch
+    /// includes a header from outside the repository instead: there the
+    /// names may be that header's.
+    fn always_sees(&self, root: FileIdx, file: FileIdx) -> bool {
+        root == file || self.with_closure(root, |closure| closure.always.contains(&file))
+    }
+
+    /// Does the call being decided have `file` included? As
+    /// [`Self::always_sees`], and also through an include that has a
+    /// header from outside in its place elsewhere, when the call stands
+    /// under the test of that include.
+    fn included_here(&self, ctx: &Ctx, file: FileIdx) -> bool {
+        if self.always_sees(ctx.root, file) {
+            return true;
+        }
+        let Some(line) = ctx.line else {
+            return false;
+        };
+        let there: Vec<String> = self
+            .tests_at(ctx.root, line)
+            .into_iter()
+            .map(str::to_string)
+            .collect();
+        let held: Vec<FileIdx> = self
+            .alternative_includes
+            .iter()
+            .filter(|((from, _), when)| {
+                *from == ctx.root
+                    && when
+                        .iter()
+                        .any(|tests| tests.iter().all(|test| there.contains(test)))
+            })
+            .map(|((_, to), _)| *to)
+            .collect();
+        held.into_iter().any(|to| self.always_sees(to, file))
+    }
+
+    /// The preprocessor tests that hold at a line of a file.
+    fn tests_at(&self, file: FileIdx, line: u32) -> Vec<&str> {
+        self.branches
+            .get(&file)
+            .into_iter()
+            .flatten()
+            .filter(|(first, last, _)| (*first..=*last).contains(&line))
+            .flat_map(|(_, _, tests)| tests.iter().map(String::as_str))
+            .collect()
+    }
+
+    /// Is this definition compiled only under a test that does not hold
+    /// where the call is written? Then the call may mean another one.
+    fn conditional_for(&self, definition: SymId, ctx: &Ctx) -> bool {
+        let Some(line) = ctx.line else {
+            return false;
+        };
+        let s = &self.m.symbols[definition];
+        let there = self.tests_at(ctx.root, line);
+        s.file == ctx.root
+            && self
+                .tests_at(s.file, s.line_start)
+                .iter()
+                .any(|test| !there.contains(test))
     }
 
     /// Is everything this file can see known? Not when one of its includes
@@ -900,6 +1096,7 @@ impl<'m> CFamilyResolver<'m> {
             class,
             c: self.m.files[call.file].language == Some(Language::C),
             opaque,
+            line: Some(call.line),
         }
     }
 
@@ -918,6 +1115,7 @@ impl<'m> CFamilyResolver<'m> {
             },
             c: from.c,
             opaque: false,
+            line: None,
         }
     }
 
@@ -1350,6 +1548,23 @@ impl<'m> CFamilyResolver<'m> {
                 _ => {}
             }
         }
+        // `Paths::iterator`, where `Paths` names a library container.
+        if let [container @ .., last] = path {
+            let iterator = matches!(
+                last.as_str(),
+                "iterator" | "const_iterator" | "reverse_iterator" | "const_reverse_iterator"
+            );
+            if iterator && !container.is_empty() && depth < MAX_DEPTH {
+                if let Ty::External(outside, inner) =
+                    self.named_type(container, args, ctx, depth + 1)
+                {
+                    match iterated(&outside, &inner) {
+                        Ty::Unknown => {}
+                        element => return Ty::Iterator(Box::new(element)),
+                    }
+                }
+            }
+        }
         let outside = match self.lookup_type(path, ctx, depth) {
             TypeRef::Class(class) => return Ty::Object(class),
             TypeRef::Alias(alias) => return self.alias_target(alias, ctx, depth),
@@ -1440,6 +1655,7 @@ impl<'m> CFamilyResolver<'m> {
                 class: None,
                 c: ctx.c,
                 opaque: false,
+                line: None,
             };
             let ty = self.eval(ty, &inside, depth + 1);
             match &result {
@@ -1903,6 +2119,9 @@ impl<'m> CFamilyResolver<'m> {
             .filter(|&d| self.sees(ctx.root, self.m.symbols[d].file))
             .collect();
         match near.as_slice() {
+            // The one this file has itself, but only under a test that
+            // does not hold at the call: without it the call means another.
+            [only] if self.conditional_for(*only, ctx) => return Pick::Several(definitions),
             [only] => return Pick::One(*only),
             [] => {}
             _ => return Pick::Several(near),
@@ -1933,13 +2152,16 @@ impl<'m> CFamilyResolver<'m> {
     // Decisions
     // ------------------------------------------------------------------
 
+    /// How a definition found by name is known to be the one meant, as
+    /// the label of the link; `Label::Unknown` when nothing in the file
+    /// says so.
     fn file_label(&self, target: SymId, group: &[SymId], ctx: &Ctx) -> (Label, String) {
         let name = &self.m.symbols[target].name;
         let file = self.m.symbols[target].file;
         if file == ctx.root {
             return (Label::SameFile, format!("`{name}` is defined in this file"));
         }
-        if self.sees(ctx.root, file) {
+        if self.included_here(ctx, file) {
             return (
                 Label::Import,
                 format!(
@@ -1948,23 +2170,36 @@ impl<'m> CFamilyResolver<'m> {
                 ),
             );
         }
-        let header = group
+        let declared: Vec<FileIdx> = group
             .iter()
             .map(|&f| self.m.symbols[f].file)
-            .find(|&f| f != file && self.sees(ctx.root, f));
-        match header {
-            Some(header) => (
+            .filter(|&f| f != file)
+            .collect();
+        if let Some(&header) = declared.iter().find(|&&f| self.included_here(ctx, f)) {
+            return (
                 Label::Import,
                 format!(
                     "`{name}` is declared in `{}`, which this file includes, and defined in `{}`",
                     self.path(header),
                     self.path(file)
                 ),
+            );
+        }
+        let sometimes = std::iter::once(file)
+            .chain(declared)
+            .find(|&f| self.sees(ctx.root, f));
+        match sometimes {
+            Some(seen) => (
+                Label::Unknown,
+                format!(
+                    "`{name}` is declared in `{}`, which this file includes under a condition only; otherwise a header from outside the repository stands in its place",
+                    self.path(seen)
+                ),
             ),
             None => (
-                Label::Scope,
+                Label::Unknown,
                 format!(
-                    "the one definition of `{name}` this file can name is in `{}`",
+                    "`{name}` is defined in `{}`; this file includes neither that file nor a declaration of the function",
                     self.path(file)
                 ),
             ),
@@ -2136,6 +2371,7 @@ impl<'m> CFamilyResolver<'m> {
                         Decision::linked(target, Label::Qualified, why)
                     }
                     Some(why) => Decision::linked(target, Label::Scope, why),
+                    None if label == Label::Unknown => self.unknown(&call.callee_name, found),
                     None => Decision::linked(target, label, found),
                 }
             }
@@ -2253,6 +2489,9 @@ impl<'m> CFamilyResolver<'m> {
             );
         }
         let (label, why) = self.file_label(class, &[class], ctx);
+        if label == Label::Unknown {
+            return self.unknown(name, why);
+        }
         Decision::linked(target, label, format!("{why}; the call runs {what}"))
     }
 
