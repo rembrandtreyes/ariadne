@@ -373,6 +373,93 @@ fn c_parenthesised_name_after_a_macro_is_a_function() {
     assert!(r.fields.is_empty(), "{:#?}", r.fields);
 }
 
+#[test]
+fn c_conditional_branches_that_open_the_same_block_do_not_swallow_the_file() {
+    // Both branches open the block that is closed once after `#endif`.
+    // Read one after the other they leave a brace open, and everything
+    // that follows would be inside `first`.
+    let r = c("int first(int a) {\n\
+               #if defined(FAST)\n\
+               \x20 if (quick(a)) {\n\
+               #else\n\
+               \x20 if (slow(a)) {\n\
+               #endif\n\
+               \x20   return one(a);\n\
+               \x20 }\n\
+               \x20 return 0;\n\
+               }\n\
+               int second(int b) { return two(b); }\n\
+               #if 0\n\
+               int third(int c) {\n\
+               #else\n\
+               int third(long c) {\n\
+               #endif\n\
+               \x20 return three(c);\n\
+               }\n\
+               int fourth(void) { return four(); }\n");
+    let first = symbol(&r, "first");
+    assert_eq!((first.line_start, first.line_end), (1, 10));
+    let second = symbol(&r, "second");
+    assert_eq!((second.line_start, second.line_end), (11, 11));
+    for name in ["quick", "slow", "one"] {
+        assert_eq!(caller(&r, call(&r, name)), "first", "{name}");
+    }
+    assert_eq!(caller(&r, call(&r, "two")), "second");
+    // `#if 0` is never compiled: the other branch is the one that stands.
+    let third = symbol(&r, "third");
+    assert_eq!((third.line_start, third.line_end), (15, 18));
+    assert_eq!(third.facts.params, vec![named(&["long"])]);
+    assert_eq!(caller(&r, call(&r, "three")), "third");
+    assert_eq!(caller(&r, call(&r, "four")), "fourth");
+}
+
+#[test]
+fn c_function_written_inside_another_is_a_function_of_the_file() {
+    // `END` closes the block for the compiler; the source has one brace
+    // too few, and the grammar reads `second` inside `first`. The
+    // language has no function inside a function.
+    let r = c("#define END }\n\
+               int first(int a) {\n\
+               \x20 if (a) {\n\
+               \x20   one(a);\n\
+               \x20 END\n\
+               \x20 return 0;\n\
+               }\n\
+               int second(int b) { return two(b); }\n\
+               static int third(int c) {\n\
+               \x20 return three(c);\n\
+               }\n");
+    let first = symbol(&r, "first");
+    assert_eq!((first.line_start, first.line_end), (2, 7));
+    assert_eq!(symbol(&r, "second").line_start, 8);
+    assert_eq!(symbol(&r, "second").parent_index, None);
+    assert_eq!(caller(&r, call(&r, "one")), "first");
+    assert_eq!(caller(&r, call(&r, "two")), "second");
+    assert_eq!(caller(&r, call(&r, "three")), "third");
+    assert!(!symbol(&r, "third").is_exported);
+}
+
+#[test]
+fn c_macro_with_a_block_inside_a_function_is_not_a_function() {
+    // `vmdispatch (x) { … }` is a macro that opens a `switch`. The grammar
+    // reads a type, a parenthesised declarator and a body; no function is
+    // named there.
+    let r = c("void execute(State *L) {\n\
+               \x20 for (;;) {\n\
+               \x20   vmdispatch (GET_OPCODE(i)) {\n\
+               \x20     vmcase(OP_MOVE) {\n\
+               \x20       move(L);\n\
+               \x20       vmbreak;\n\
+               \x20     }\n\
+               \x20   }\n\
+               \x20 }\n\
+               }\n");
+    let execute = symbol(&r, "execute");
+    assert_eq!((execute.line_start, execute.line_end), (1, 10));
+    assert_eq!(caller(&r, call(&r, "move")), "execute");
+    assert_eq!(caller(&r, call(&r, "GET_OPCODE")), "execute");
+}
+
 // ---------------------------------------------------------------------------
 // C++: definitions
 // ---------------------------------------------------------------------------

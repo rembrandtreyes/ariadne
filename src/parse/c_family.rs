@@ -181,6 +181,21 @@ impl LanguageParser for CFamilyParser {
 // Macros that stand in for attributes
 // ---------------------------------------------------------------------------
 
+/// The text the parser reads for a file: the source with the macros and
+/// preprocessor lines blanked that would make the grammar read it as
+/// something else. Same length, same lines. For looking at what was done
+/// to a file that parses badly.
+pub fn text_as_read(source: &str, language: Language) -> anyhow::Result<String> {
+    let mut parser = Parser::new();
+    if language == Language::Cpp {
+        parser.set_language(&tree_sitter_cpp::LANGUAGE.into())?;
+    } else {
+        parser.set_language(&tree_sitter_c::LANGUAGE.into())?;
+    }
+    let (text, _, _) = without_attribute_macros(&mut parser, source, "source")?;
+    Ok(text.into_owned())
+}
+
 fn parse_text(parser: &mut Parser, text: &str, file_path: &str) -> anyhow::Result<Tree> {
     parser
         .parse(text, None)
@@ -216,7 +231,25 @@ fn without_attribute_macros<'s>(
     let mut tree = parse_text(parser, source, file_path)?;
     let mut errors = crate::parse::count_syntax_errors(tree.root_node());
 
-    let ranges = class_key_macros(source);
+    // A file that does not parse cleanly is read once more without its
+    // preprocessor conditionals: every branch as plain text. That is kept
+    // when it leaves fewer syntax errors, or braces closer to balanced.
+    if errors > 0 {
+        let surplus = conditionals(source);
+        if !surplus.is_empty() {
+            let candidate = surplus.removed_from(source);
+            let reparsed = parse_text(parser, &candidate, file_path)?;
+            let remaining = crate::parse::count_syntax_errors(reparsed.root_node());
+            let balance = conditionals(&candidate).balance;
+            if remaining < errors || balance.abs() < surplus.balance.abs() {
+                text = Cow::Owned(candidate);
+                tree = reparsed;
+                errors = remaining;
+            }
+        }
+    }
+
+    let ranges = class_key_macros(&text);
     if !ranges.is_empty() {
         let candidate = blank(&text, &ranges);
         let reparsed = parse_text(parser, &candidate, file_path)?;
@@ -379,6 +412,217 @@ fn tokens(source: &str) -> Vec<Token> {
         }
     }
     out
+}
+
+/// One branch of `#if … #elif … #else … #endif`.
+#[derive(Default)]
+struct Branch {
+    /// `#if 0`: never compiled.
+    never: bool,
+    /// Where its text begins and ends.
+    span: Range<usize>,
+    /// `}` that close a block opened before the branch.
+    closes: Vec<usize>,
+    /// `{` that are still open where the branch ends.
+    opens: Vec<usize>,
+}
+
+/// A preprocessor conditional: its directive lines and its branches.
+#[derive(Default)]
+struct Conditional {
+    directives: Vec<Range<usize>>,
+    branches: Vec<Branch>,
+}
+
+/// What to take out of a file to read it without its preprocessor
+/// conditionals: see [`conditionals`].
+#[derive(Default)]
+struct Surplus {
+    /// Directive lines and branches that are never compiled.
+    blank: Vec<Range<usize>>,
+    /// `{` of branches that are alternatives to the one kept.
+    opens: Vec<usize>,
+    /// Opening minus closing braces of the whole file.
+    balance: i64,
+}
+
+impl Surplus {
+    fn is_empty(&self) -> bool {
+        self.blank.is_empty() && self.opens.is_empty()
+    }
+
+    /// The text without it. A surplus `{` becomes `;`, so that the
+    /// statement it began (`if (slow(a)) {`) still ends.
+    fn removed_from(&self, text: &str) -> String {
+        let mut bytes = blank(text, &self.blank).into_bytes();
+        for &at in &self.opens {
+            if let Some(byte) = bytes.get_mut(at) {
+                *byte = b';';
+            }
+        }
+        String::from_utf8(bytes).unwrap_or_else(|_| text.to_string())
+    }
+}
+
+/// The preprocessor conditionals of a file, as what has to go so that it
+/// reads as plain text.
+///
+/// The compiler reads one branch of `#if … #else … #endif`. The grammar
+/// reads them one after the other, as the content of one node, and that
+/// fails where the branches do not stand on their own:
+///
+/// ```c
+/// #if defined(FAST)
+///   if (quick(a)) {
+/// #else
+///   if (slow(a)) {
+/// #endif
+///     …
+///   }
+/// ```
+///
+/// Two blocks are opened and one is closed, so the rest of the file ends
+/// up inside the function; a block that begins inside the conditional and
+/// ends outside it has no place in the tree either, nor has a conditional
+/// in the middle of an expression or an initialiser.
+///
+/// Without the directive lines every branch is plain text, read one after
+/// the other. Where the branches open or close blocks on their own, the
+/// braces of the first branch that can be compiled stand and the other
+/// branches lose theirs but keep their statements. A branch under `#if 0`
+/// goes altogether.
+fn conditionals(source: &str) -> Surplus {
+    let mut surplus = Surplus::default();
+    let bytes = source.as_bytes();
+    let mut open: Vec<Conditional> = Vec::new();
+    let mut i = 0;
+    let mut line_start = true;
+    while i < bytes.len() {
+        let b = bytes[i];
+        if b == b'\n' {
+            line_start = true;
+            i += 1;
+        } else if b.is_ascii_whitespace() {
+            i += 1;
+        } else if line_start && b == b'#' {
+            let hash = i;
+            while i < bytes.len() && bytes[i] != b'\n' {
+                if bytes[i] == b'\\' && bytes.get(i + 1) == Some(&b'\n') {
+                    i += 1;
+                }
+                i += 1;
+            }
+            let directive = source.get(hash + 1..i).unwrap_or_default().trim_start();
+            let word: String = directive
+                .chars()
+                .take_while(|c| c.is_ascii_alphabetic())
+                .collect();
+            let condition = directive[word.len()..]
+                .split("//")
+                .next()
+                .and_then(|rest| rest.split("/*").next())
+                .unwrap_or_default()
+                .trim();
+            let branch = |never: bool| Branch {
+                never,
+                span: i..i,
+                ..Branch::default()
+            };
+            match word.as_str() {
+                "if" | "ifdef" | "ifndef" => open.push(Conditional {
+                    directives: vec![hash..i],
+                    branches: vec![branch(word == "if" && condition == "0")],
+                }),
+                "elif" | "else" | "elifdef" | "elifndef" => {
+                    if let Some(conditional) = open.last_mut() {
+                        if let Some(previous) = conditional.branches.last_mut() {
+                            previous.span.end = hash;
+                        }
+                        conditional.directives.push(hash..i);
+                        conditional.branches.push(branch(false));
+                    }
+                }
+                "endif" => {
+                    if let Some(mut conditional) = open.pop() {
+                        if let Some(previous) = conditional.branches.last_mut() {
+                            previous.span.end = hash;
+                        }
+                        conditional.directives.push(hash..i);
+                        let parent = open.last_mut().and_then(|c| c.branches.last_mut());
+                        settle(conditional, parent, &mut surplus);
+                    }
+                }
+                _ => {}
+            }
+        } else if bytes[i..].starts_with(b"//") {
+            while i < bytes.len() && bytes[i] != b'\n' {
+                i += 1;
+            }
+        } else if bytes[i..].starts_with(b"/*") {
+            i += 2;
+            while i < bytes.len() && !bytes[i..].starts_with(b"*/") {
+                i += 1;
+            }
+            i = (i + 2).min(bytes.len());
+        } else if b == b'"' || b == b'\'' {
+            line_start = false;
+            // A digit separator (`1'000`) is no character literal.
+            let separator = b == b'\'' && i > 0 && bytes[i - 1].is_ascii_alphanumeric();
+            i += 1;
+            if !separator {
+                while i < bytes.len() && bytes[i] != b && bytes[i] != b'\n' {
+                    if bytes[i] == b'\\' {
+                        i += 1;
+                    }
+                    i += 1;
+                }
+                i = (i + 1).min(bytes.len());
+            }
+        } else {
+            line_start = false;
+            surplus.balance += i64::from(b == b'{') - i64::from(b == b'}');
+            if let Some(branch) = open.last_mut().and_then(|c| c.branches.last_mut()) {
+                if b == b'{' {
+                    branch.opens.push(i);
+                } else if b == b'}' && branch.opens.pop().is_none() {
+                    branch.closes.push(i);
+                }
+            }
+            i += 1;
+        }
+    }
+    surplus.blank.sort_by_key(|range| range.start);
+    surplus
+}
+
+/// At `#endif`: the directive lines go. Where a branch opens or closes a
+/// block on its own, the braces of the conditional are those of the first
+/// branch that can be compiled, which the enclosing branch inherits.
+fn settle(conditional: Conditional, parent: Option<&mut Branch>, surplus: &mut Surplus) {
+    surplus.blank.extend(conditional.directives);
+    let kept = conditional.branches.iter().position(|b| !b.never);
+    let mut inherited = None;
+    for (index, branch) in conditional.branches.into_iter().enumerate() {
+        if branch.never {
+            surplus.blank.push(branch.span);
+        } else if Some(index) == kept {
+            inherited = Some(branch);
+        } else {
+            surplus
+                .blank
+                .extend(branch.closes.iter().map(|&at| at..at + 1));
+            surplus.opens.extend(branch.opens);
+        }
+    }
+    let (Some(parent), Some(kept)) = (parent, inherited) else {
+        return;
+    };
+    for close in kept.closes {
+        if parent.opens.pop().is_none() {
+            parent.closes.push(close);
+        }
+    }
+    parent.opens.extend(kept.opens);
 }
 
 /// `class EXPORT Name {`: the language allows one name after `class`,
@@ -812,6 +1056,21 @@ fn compact(text: &str, max: usize) -> String {
     }
 }
 
+/// `Class::name(…) { … }`: a definition written with a qualified name.
+fn is_qualified(definition: Node) -> bool {
+    let mut current = definition.child_by_field_name("declarator");
+    for _ in 0..8 {
+        let Some(declarator) = current else {
+            return false;
+        };
+        if declarator.kind() == "qualified_identifier" {
+            return true;
+        }
+        current = declarator.child_by_field_name("declarator");
+    }
+    false
+}
+
 fn is_record(kind: &str) -> bool {
     matches!(
         kind,
@@ -946,11 +1205,22 @@ impl<'a> Walker<'a> {
                 self.record(node, node, None);
             }
             "function_definition" => {
-                if self.in_body() {
-                    // Not a definition here: a macro followed by a block.
-                    self.visit_children(node);
-                } else {
+                if !self.in_body() {
                     self.function(node, node, false);
+                } else if node.child_by_field_name("body").is_some()
+                    && (node.child_by_field_name("type").is_some() || is_qualified(node))
+                    && node
+                        .child_by_field_name("declarator")
+                        .is_some_and(|d| self.function_head(d).is_some())
+                {
+                    self.function_inside_function(node);
+                } else {
+                    // Not a definition: a macro followed by a block. What
+                    // was read as its declarator is the macro's argument.
+                    if let Some(declarator) = node.child_by_field_name("declarator") {
+                        self.call_read_as_declarator(declarator);
+                    }
+                    self.visit_children(node);
                 }
             }
             "declaration" | "field_declaration" => {
@@ -1938,6 +2208,32 @@ impl<'a> Walker<'a> {
         class != Some(&head.name)
     }
 
+    /// `type name(params) { … }` read inside the body of a function. The
+    /// languages have no function inside a function: a block of the
+    /// enclosing one was left open (a macro closes it, or a preprocessor
+    /// conditional this parser could not balance), and this is the next
+    /// definition of the file. The enclosing function ends before it.
+    fn function_inside_function(&mut self, node: Node) {
+        let start = line_of(node);
+        let inner = self
+            .defs
+            .iter()
+            .rposition(|d| d.kind != DefKind::Function)
+            .map_or(0, |at| at + 1);
+        let enclosing = self.defs.split_off(inner);
+        for def in &enclosing {
+            if let Some(symbol) = def.index.and_then(|i| self.out.symbols.get_mut(i)) {
+                if symbol.line_end >= start {
+                    symbol.line_end = start.saturating_sub(1).max(symbol.line_start);
+                }
+            }
+        }
+        let scopes = std::mem::take(&mut self.scopes);
+        self.function(node, node, false);
+        self.scopes = scopes;
+        self.defs.extend(enclosing);
+    }
+
     /// A function with a body, or with `= default` or `= delete`.
     fn function(&mut self, node: Node, outer: Node, friend: bool) {
         let head = node
@@ -2370,6 +2666,48 @@ impl<'a> Walker<'a> {
             .collect();
         for name in names {
             self.bind(self.text(name), TypeExpr::Unknown);
+        }
+    }
+
+    /// `MACRO (Next(x)) { … }` is read as a definition whose declarator is
+    /// `(Next(x))`: a function declarator there is the call `Next(x)`.
+    fn call_read_as_declarator(&mut self, declarator: Node) {
+        let mut current = Some(declarator);
+        for _ in 0..8 {
+            let Some(node) = current else { return };
+            match node.kind() {
+                "function_declarator" => {
+                    let name = node
+                        .child_by_field_name("declarator")
+                        .filter(|n| n.kind() == "identifier");
+                    let parameters = node.child_by_field_name("parameters");
+                    if let (Some(name), Some(parameters)) = (name, parameters) {
+                        let slot = self.out.calls.len();
+                        let mut cursor = parameters.walk();
+                        let count = parameters
+                            .named_children(&mut cursor)
+                            .filter(|c| c.kind() != "comment")
+                            .count() as u32;
+                        self.arguments_read_as_parameters(parameters);
+                        let text = self.text(name).to_string();
+                        let held = self.lookup(&text).cloned();
+                        self.emit(
+                            slot,
+                            name,
+                            text,
+                            CallForm::Free,
+                            None,
+                            None,
+                            held,
+                            (count, Vec::new()),
+                        );
+                    }
+                    return;
+                }
+                "parenthesized_declarator" => current = last_named_child(node),
+                "pointer_declarator" => current = node.child_by_field_name("declarator"),
+                _ => return,
+            }
         }
     }
 

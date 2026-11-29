@@ -1104,3 +1104,19 @@ fn cpp_member_function_of_a_class_that_is_not_in_the_repository() {
     assert_unlinked(&sites, "widget.cc", 3, "Refresh", "unknown");
     assert_unlinked(&sites, "widget.cc", 3, "beep", "external");
 }
+
+#[test]
+fn c_cast_and_macro_declarator_are_not_calls_into_a_library() {
+    // `(count_t)(n)` is read as a call of a parenthesised name; in C a
+    // type has no constructor, so it is a cast. `PRIV(table)` in a
+    // declaration is read as a function named `PRIV`; it is the macro.
+    let sites = index(&[(
+        "tables.c",
+        "#define PRIV(name) internal_##name\n\
+         typedef unsigned long count_t;\n\
+         const int PRIV(table)[] = { 1, 2 };\n\
+         count_t widen(int n) { return (count_t)(n) + PRIV(table)[0]; }\n",
+    )]);
+    assert_unlinked(&sites, "tables.c", 4, "count_t", "builtin");
+    assert_unlinked(&sites, "tables.c", 4, "PRIV", "macro");
+}

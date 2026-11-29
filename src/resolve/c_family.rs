@@ -1984,6 +1984,11 @@ impl<'m> CFamilyResolver<'m> {
     }
 
     fn undefined(&self, declarations: &[SymId], name: &str) -> Decision {
+        // `const int PRIV(table)[] = …` is read as a declaration of a
+        // function `PRIV`. Nothing defines one; a macro of that name does.
+        if self.macros.contains_key(name) {
+            return Decision::unlinked(Label::Macro, format!("`{name}` is a macro"));
+        }
         let at = declarations
             .first()
             .map(|&d| self.path(self.m.symbols[d].file))
@@ -2306,11 +2311,22 @@ impl<'m> CFamilyResolver<'m> {
         match self.lookup_name(name, ctx) {
             Named::Symbols(syms) => {
                 let functions = self.functions_in(&syms);
-                if functions.is_empty() {
+                if functions.is_empty() && ctx.c {
+                    // C has no constructors: `(count_t)(n)` is a cast.
+                    Decision::unlinked(
+                        Label::Builtin,
+                        format!("`{name}` is a type: `({name})(…)` is a cast"),
+                    )
+                } else if functions.is_empty() {
                     self.construct(&self.types_in(&syms), call, passed, ctx)
                 } else {
                     self.function_decision(&functions, call, passed, ctx, None)
                 }
+            }
+            // The preprocessor runs first: a macro of that name is what
+            // `name(…)` invokes, whatever variable shares the name.
+            Named::Variable if self.macros.contains_key(name.as_str()) => {
+                Decision::unlinked(Label::Macro, format!("`{name}` is a macro"))
             }
             Named::Variable => Decision::unlinked(
                 Label::Local,
