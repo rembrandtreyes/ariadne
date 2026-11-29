@@ -672,6 +672,7 @@ impl<'a> Walker<'a> {
                 vec![name.clone()]
             };
             let facts = SymbolFacts {
+                owner: self.owner(),
                 type_args: generics.iter().map(|(n, _)| named(n)).collect(),
                 type_params: self.generics_in_scope(&generics),
                 ..SymbolFacts::default()
@@ -731,7 +732,10 @@ impl<'a> Walker<'a> {
                 parent,
                 exported: mods.exported,
                 decorators: mods.decorators.clone(),
-                facts: SymbolFacts::default(),
+                facts: SymbolFacts {
+                    owner: self.owner(),
+                    ..SymbolFacts::default()
+                },
             },
         );
         self.heritage(node, &path, Some(index), HeritageKind::Extends);
@@ -1709,7 +1713,10 @@ impl<'a> Walker<'a> {
             "postfix_expression" => {
                 let target = node
                     .child_by_field_name("target")
-                    .map(|t| self.expr(t, None))
+                    .map(|t| {
+                        let t = self.postfix_base(t);
+                        self.expr(t, None)
+                    })
                     .unwrap_or(TypeExpr::Unknown);
                 let unwraps = kids(node).iter().any(|(c, _)| c.kind() == "bang");
                 if unwraps && !target.is_unknown() {
@@ -2007,6 +2014,38 @@ impl<'a> Walker<'a> {
         }
     }
 
+    /// The operand a postfix belongs to. The grammar gives the postfix of
+    /// `a + b.c()` and `!b.c()` to the whole of `a + b` and `!b`; in Swift
+    /// it belongs to `b`. Parentheses, when someone means the other
+    /// reading, are a node of their own, so an arithmetic or prefix
+    /// expression directly under a postfix is always this. Walks the
+    /// operands that come before and returns the one the postfix applies to.
+    fn postfix_base<'t>(&mut self, node: Node<'t>) -> Node<'t> {
+        let mut current = node;
+        loop {
+            let next = match current.kind() {
+                "additive_expression" | "multiplicative_expression" => {
+                    if let Some(lhs) = current.child_by_field_name("lhs") {
+                        self.expr(lhs, None);
+                    }
+                    current.child_by_field_name("rhs")
+                }
+                "prefix_expression" if !self.is_implicit_member(current) => {
+                    current.child_by_field_name("target")
+                }
+                "try_expression" | "await_expression" => named_kids(current)
+                    .into_iter()
+                    .rev()
+                    .find(|c| c.kind() != "try_operator"),
+                _ => None,
+            };
+            match next {
+                Some(next) => current = next,
+                None => return current,
+            }
+        }
+    }
+
     /// What is written before the dot, the text of it, and the member name.
     fn navigation_parts<'t>(&mut self, node: Node<'t>) -> Option<(TypeExpr, String, Node<'t>)> {
         let mut target = None;
@@ -2020,7 +2059,7 @@ impl<'a> Walker<'a> {
                 _ => {}
             }
         }
-        let target = target?;
+        let target = self.postfix_base(target?);
         let member = named_kids(suffix?).into_iter().next()?;
         let mut base = if is_type_node(target.kind()) {
             meta(self.ty(target))
@@ -2159,12 +2198,16 @@ impl<'a> Walker<'a> {
 
     /// Walk the arguments. `call` describes the call they belong to, so an
     /// implicit member or a closure can take its type from the parameter.
-    fn walk_arguments(&mut self, args: &Args, call: Option<&TypeExpr>) {
+    fn walk_arguments(&mut self, args: &Args, call: Option<&TypeExpr>) -> Vec<TypeExpr> {
         let call = call.filter(|c| !c.is_unknown() && c.depth() + 2 <= MAX_TYPE_DEPTH);
+        let mut values = Vec::new();
         for (index, value) in args.values.iter().enumerate() {
-            let Some(value) = value else { continue };
+            let Some(value) = value else {
+                values.push(TypeExpr::Unknown);
+                continue;
+            };
             let context = call.map(|c| arg_type(c, &args.labels[index], index));
-            self.expr(*value, context.as_ref());
+            values.push(self.expr(*value, context.as_ref()));
         }
         let first_closure = args.values.len();
         for (offset, closure) in args.closures.iter().enumerate() {
@@ -2172,6 +2215,7 @@ impl<'a> Walker<'a> {
             let context = call.map(|c| arg_type(c, &args.labels[index], index));
             self.closure(*closure, context.as_ref());
         }
+        values
     }
 
     fn record(
@@ -2211,14 +2255,37 @@ impl<'a> Walker<'a> {
         });
     }
 
+    /// `base[…]`: a call of `subscript`. An index written as a range is
+    /// labelled `...`: it gives a slice, not an element.
     fn subscript_of(base: TypeExpr, args: &Args) -> TypeExpr {
         if base.is_unknown() {
             return TypeExpr::Unknown;
         }
+        let labels = args
+            .labels
+            .iter()
+            .enumerate()
+            .map(|(i, label)| {
+                let ranged = args.values.get(i).copied().flatten().is_some_and(|v| {
+                    matches!(
+                        v.kind(),
+                        "range_expression"
+                            | "open_start_range_expression"
+                            | "open_end_range_expression"
+                            | "fully_open_range"
+                    )
+                });
+                if ranged {
+                    "...".to_string()
+                } else {
+                    label.clone()
+                }
+            })
+            .collect();
         TypeExpr::Call {
             form: CallForm::Method,
             name: "subscript".to_string(),
-            qualifier: args.labels.clone(),
+            qualifier: labels,
             receiver: Some(Box::new(base)),
         }
     }
@@ -2237,6 +2304,7 @@ impl<'a> Walker<'a> {
             self.walk_children(node);
             return TypeExpr::Unknown;
         };
+        let callee = self.postfix_base(callee);
         let args = self.arguments(suffix);
         match callee.kind() {
             "simple_identifier" => {
@@ -2266,7 +2334,15 @@ impl<'a> Walker<'a> {
                     receiver: None,
                 };
                 self.record(callee, &name, CallForm::Free, None, None, &args);
-                self.walk_arguments(&args, Some(&call));
+                let values = self.walk_arguments(&args, Some(&call));
+                // `type(of: x)` is the type of `x`.
+                if let ("type", [label], [value]) =
+                    (name.as_str(), args.labels.as_slice(), values.as_slice())
+                {
+                    if label == "of" && !value.is_unknown() {
+                        return meta(value.clone());
+                    }
+                }
                 call
             }
             "navigation_expression" => {

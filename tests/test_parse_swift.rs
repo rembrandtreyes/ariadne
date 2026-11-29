@@ -775,6 +775,39 @@ fn a_function_named_with_its_labels_is_a_reference_to_it() {
 }
 
 #[test]
+fn a_postfix_after_an_operator_belongs_to_the_last_operand() {
+    // The grammar reads `a + b.c()` as `(a + b).c()`.
+    let result = parse(
+        "func run(a: Item, b: Item, flag: Bool) {\n\
+         \x20 _ = a.one() + b.two()\n\
+         \x20 _ = a.size * make(3)\n\
+         \x20 _ = !b.three()\n\
+         \x20 _ = a.size + b.inner.four().five()\n\
+         \x20 _ = try a.size - b.six()\n\
+         }\n",
+    );
+    let item = Some(named(&["Item"]));
+    assert_eq!(call(&result, 2, "one").receiver_type, item);
+    let two = call(&result, 2, "two");
+    assert_eq!(two.receiver.as_deref(), Some("b"));
+    assert_eq!(two.receiver_type, item);
+    assert_eq!(call(&result, 3, "make").form, CallForm::Free);
+    assert_eq!(call(&result, 4, "three").receiver_type, item);
+    assert_eq!(
+        call(&result, 5, "four").receiver_type,
+        Some(TypeExpr::Field {
+            base: Box::new(named(&["Item"])),
+            name: "inner".to_string(),
+        })
+    );
+    assert!(matches!(
+        &call(&result, 5, "five").receiver_type,
+        Some(TypeExpr::Call { name, .. }) if name == "four"
+    ));
+    assert_eq!(call(&result, 6, "six").receiver_type, item);
+}
+
+#[test]
 fn an_empty_file_and_broken_syntax_do_not_fail() {
     assert!(parse("").symbols.is_empty());
     let broken = parse("struct Box {\n  func run( {\n}\n");

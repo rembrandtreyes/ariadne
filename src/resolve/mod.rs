@@ -15,6 +15,8 @@ mod python;
 mod rust;
 mod rust_ty;
 mod std_rust;
+mod std_swift;
+mod swift;
 
 use rusqlite::params;
 
@@ -171,6 +173,11 @@ pub fn resolve_calls(db: &Database) -> anyhow::Result<()> {
         )
     });
     let ecma = has_ecma.then(|| ecma::EcmaResolver::new(&model));
+    let has_swift = model
+        .files
+        .iter()
+        .any(|f| f.language == Some(Language::Swift));
+    let swift = has_swift.then(|| swift::SwiftResolver::new(&model));
     let generic = generic::GenericResolver::new(&model);
 
     let mut stmt = conn.prepare(
@@ -193,6 +200,10 @@ pub fn resolve_calls(db: &Database) -> anyhow::Result<()> {
             },
             Some(Language::JavaScript | Language::TypeScript) if call.structured => match &ecma {
                 Some(ecma) => ecma.resolve(call),
+                None => generic.resolve(call),
+            },
+            Some(Language::Swift) if call.structured => match &swift {
+                Some(swift) => swift.resolve(call),
                 None => generic.resolve(call),
             },
             _ => generic.resolve(call),
