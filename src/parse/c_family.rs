@@ -18,7 +18,7 @@
 //! `#if` are read, except `#if 0`.
 
 use std::borrow::Cow;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 
 use tree_sitter::{Node, Parser, Tree};
@@ -58,6 +58,11 @@ pub const MACRO_DEFINED: &str = "macro_defined";
 /// (`local int f()`, `int ZEXPORT f()`). What the macro expands to says
 /// whether the function is `static`.
 pub const SPECIFIER: &str = "specifier:";
+
+/// First segment of the target of a binding that records a name passed to
+/// a macro at file level (`DEFINE_METHOD(type, name) { … }`): the macro,
+/// whose name is the second segment, may define a function of that name.
+pub const MACRO_ARGUMENT: &str = "#macro";
 
 /// `TypeExpr::Named` path of a pointer or array; the one argument is what
 /// it points to.
@@ -156,7 +161,12 @@ impl LanguageParser for CFamilyParser {
         } else {
             parser.set_language(&tree_sitter_c::LANGUAGE.into())?;
         }
-        let (text, tree, specifiers) = without_attribute_macros(&mut parser, source, file_path)?;
+        let Prepared {
+            text,
+            tree,
+            specifiers,
+            mut passed,
+        } = without_attribute_macros(&mut parser, source, file_path)?;
         let root = tree.root_node();
         crate::parse::ensure_walkable(root, file_path)?;
         let mut walker = Walker {
@@ -173,7 +183,22 @@ impl LanguageParser for CFamilyParser {
             specifiers,
         };
         walker.visit(root);
-        Ok(walker.out)
+        let mut out = walker.out;
+        for found in macro_invocations(root, &text).names {
+            if !passed.contains(&found) {
+                passed.push(found);
+            }
+        }
+        for (macro_name, name) in passed {
+            out.bindings.push(ParsedBinding {
+                module: Vec::new(),
+                name,
+                target: vec![MACRO_ARGUMENT.to_string(), macro_name],
+                kind: BindingKind::Item,
+                is_public: false,
+            });
+        }
+        Ok(out)
     }
 }
 
@@ -192,8 +217,8 @@ pub fn text_as_read(source: &str, language: Language) -> anyhow::Result<String> 
     } else {
         parser.set_language(&tree_sitter_c::LANGUAGE.into())?;
     }
-    let (text, _, _) = without_attribute_macros(&mut parser, source, "source")?;
-    Ok(text.into_owned())
+    let prepared = without_attribute_macros(&mut parser, source, "source")?;
+    Ok(prepared.text.into_owned())
 }
 
 fn parse_text(parser: &mut Parser, text: &str, file_path: &str) -> anyhow::Result<Tree> {
@@ -220,12 +245,11 @@ fn parse_text(parser: &mut Parser, text: &str, file_path: &str) -> anyhow::Resul
 ///
 /// A rewrite is kept only when the file then parses with fewer errors (no
 /// more, for the first rule).
-#[allow(clippy::type_complexity)]
 fn without_attribute_macros<'s>(
     parser: &mut Parser,
     source: &'s str,
     file_path: &str,
-) -> anyhow::Result<(Cow<'s, str>, Tree, Vec<(Range<usize>, String)>)> {
+) -> anyhow::Result<Prepared<'s>> {
     let mut specifiers = Vec::new();
     let mut text = Cow::Borrowed(source);
     let mut tree = parse_text(parser, source, file_path)?;
@@ -252,6 +276,20 @@ fn without_attribute_macros<'s>(
     let ranges = class_key_macros(&text);
     if !ranges.is_empty() {
         let candidate = blank(&text, &ranges);
+        let reparsed = parse_text(parser, &candidate, file_path)?;
+        let remaining = crate::parse::count_syntax_errors(reparsed.root_node());
+        if remaining <= errors {
+            text = Cow::Owned(candidate);
+            tree = reparsed;
+            errors = remaining;
+        }
+    }
+
+    // Macro invocations that stand alone between declarations.
+    let invocations = macro_invocations(tree.root_node(), &text);
+    let passed = invocations.names;
+    if !invocations.alone.is_empty() {
+        let candidate = blank(&text, &invocations.alone);
         let reparsed = parse_text(parser, &candidate, file_path)?;
         let remaining = crate::parse::count_syntax_errors(reparsed.root_node());
         if remaining <= errors {
@@ -292,7 +330,24 @@ fn without_attribute_macros<'s>(
         errors = remaining;
     }
     specifiers.sort_by_key(|(range, _)| range.start);
-    Ok((text, tree, specifiers))
+    Ok(Prepared {
+        text,
+        tree,
+        specifiers,
+        passed,
+    })
+}
+
+/// A file as it is read: see [`without_attribute_macros`].
+struct Prepared<'s> {
+    /// The source with what was taken out replaced by spaces.
+    text: Cow<'s, str>,
+    tree: Tree,
+    /// The macros taken out from among the specifiers of a declaration.
+    specifiers: Vec<(Range<usize>, String)>,
+    /// `(macro, name)` for the names passed to macros where declarations
+    /// stand, before any of those macros was taken out.
+    passed: Vec<(String, String)>,
 }
 
 /// A macro found where the grammar allows no name.
@@ -530,7 +585,7 @@ fn conditionals(source: &str) -> Surplus {
             };
             match word.as_str() {
                 "if" | "ifdef" | "ifndef" => open.push(Conditional {
-                    directives: vec![hash..i],
+                    directives: std::iter::once(hash..i).collect(),
                     branches: vec![branch(word == "if" && condition == "0")],
                 }),
                 "elif" | "else" | "elifdef" | "elifndef" => {
@@ -946,6 +1001,265 @@ fn misplaced_macros(
         }
         previous = Some(child);
     }
+}
+
+// ---------------------------------------------------------------------------
+// Names passed to macros
+// ---------------------------------------------------------------------------
+
+/// What a token is to [`macro_invocations`].
+#[derive(Clone, Copy, PartialEq)]
+enum Tok {
+    Name,
+    Open,
+    Close,
+    Comma,
+    /// `;`, or a function body: a declaration ends.
+    End,
+    /// `{` of a namespace or class body; the token's word is the class.
+    Scope,
+    /// Any other `{`.
+    Brace,
+    Unbrace,
+    Colon,
+    /// `public`, `private`, `protected`.
+    Access,
+    /// `static`, `inline` and the like: they may stand before anything.
+    Specifier,
+    /// A word only a type or a declaration starts with: `int`, `struct`.
+    Type,
+    Other,
+}
+
+struct Piece<'t> {
+    kind: Tok,
+    word: &'t str,
+    range: Range<usize>,
+}
+
+/// The tokens of a file outside function bodies, initialisers, comments
+/// and preprocessor lines.
+fn declaration_tokens<'t>(root: Node<'t>, text: &'t str) -> Vec<Piece<'t>> {
+    let mut out = Vec::new();
+    let mut above: Vec<Node> = Vec::new();
+    let mut cursor = root.walk();
+    'walk: loop {
+        let node = cursor.node();
+        let parent = above.last().map(|n| n.kind()).unwrap_or_default();
+        let mut word = node.utf8_text(text.as_bytes()).unwrap_or_default();
+        let tested = parent.starts_with("preproc_")
+            && matches!(cursor.field_name(), Some("condition" | "name"));
+        let mut enter = false;
+        let kind = match node.kind() {
+            _ if node.is_missing() || tested => None,
+            "comment"
+            | "preproc_def"
+            | "preproc_function_def"
+            | "preproc_call"
+            | "preproc_include" => None,
+            "compound_statement" => Some(Tok::End),
+            "enumerator_list"
+            | "initializer_list"
+            | "field_initializer_list"
+            | "string_literal"
+            | "raw_string_literal"
+            | "char_literal"
+            | "concatenated_string" => Some(Tok::Other),
+            _ if node.child_count() > 0 => {
+                enter = true;
+                None
+            }
+            "identifier" | "type_identifier" | "field_identifier" | "namespace_identifier" => {
+                Some(Tok::Name)
+            }
+            "(" => Some(Tok::Open),
+            ")" => Some(Tok::Close),
+            "," => Some(Tok::Comma),
+            ";" => Some(Tok::End),
+            "{" if parent == "declaration_list" => {
+                word = "";
+                Some(Tok::Scope)
+            }
+            "{" if parent == "field_declaration_list" => {
+                // The name of the class whose body opens here.
+                word = above
+                    .len()
+                    .checked_sub(2)
+                    .and_then(|at| above[at].child_by_field_name("name"))
+                    .map(|name| match name.kind() {
+                        "template_type" => name.child_by_field_name("name").unwrap_or(name),
+                        _ => name,
+                    })
+                    .and_then(|name| name.utf8_text(text.as_bytes()).ok())
+                    .unwrap_or_default();
+                Some(Tok::Scope)
+            }
+            "{" => Some(Tok::Brace),
+            "}" => Some(Tok::Unbrace),
+            ":" => Some(Tok::Colon),
+            "public" | "private" | "protected" => Some(Tok::Access),
+            "static" | "extern" | "inline" | "const" | "constexpr" | "virtual" | "explicit"
+            | "friend" | "volatile" | "__inline" | "__inline__" | "__extension__" => {
+                Some(Tok::Specifier)
+            }
+            "primitive_type" | "struct" | "union" | "enum" | "class" | "typedef" | "template"
+            | "namespace" | "using" | "unsigned" | "signed" | "long" | "short" | "auto"
+            | "typename" => Some(Tok::Type),
+            kind if kind.starts_with('#') || word.trim().is_empty() => None,
+            _ => Some(Tok::Other),
+        };
+        if let Some(kind) = kind {
+            out.push(Piece {
+                kind,
+                word,
+                range: node.byte_range(),
+            });
+        }
+        if enter && cursor.goto_first_child() {
+            above.push(node);
+            continue;
+        }
+        while !cursor.goto_next_sibling() {
+            if !cursor.goto_parent() {
+                break 'walk;
+            }
+            above.pop();
+        }
+    }
+    out
+}
+
+/// The index of the token that closes what opens at `open`, or the end.
+fn closing(tokens: &[Piece], open: usize, opens: &[Tok], closes: Tok) -> usize {
+    let mut depth = 0usize;
+    for (at, token) in tokens.iter().enumerate().skip(open) {
+        if opens.contains(&token.kind) {
+            depth += 1;
+        } else if token.kind == closes {
+            depth = depth.saturating_sub(1);
+            if depth == 0 {
+                return at;
+            }
+        }
+    }
+    tokens.len()
+}
+
+/// Whether a declaration that states its own type starts at `at`, so that
+/// a macro invocation before it is no part of it. Further invocations in
+/// between are decided by what follows them: in `TYPE_OF(a) name(b);` the
+/// first one is the type of the declaration.
+fn declaration_starts(tokens: &[Piece], mut at: usize) -> bool {
+    loop {
+        let kind = |at: usize| tokens.get(at).map(|token| token.kind);
+        match kind(at) {
+            None | Some(Tok::Unbrace | Tok::Access | Tok::Specifier | Tok::Type) => return true,
+            Some(Tok::Name) => match kind(at + 1) {
+                Some(Tok::Open) => at = closing(tokens, at + 1, &[Tok::Open], Tok::Close) + 1,
+                Some(Tok::Name | Tok::Type | Tok::Specifier) => return true,
+                Some(Tok::Other) => {
+                    let follows = tokens.get(at + 1).map(|token| token.word);
+                    return matches!(follows, Some("*" | "&" | "&&" | "::" | "<"));
+                }
+                _ => return false,
+            },
+            _ => return false,
+        }
+    }
+}
+
+/// The macro invocations found where declarations stand.
+#[derive(Default)]
+struct Invocations {
+    /// `(macro, name)` for every bare name passed to one.
+    names: Vec<(String, String)>,
+    /// Those that stand alone, without `;`, before the next declaration.
+    alone: Vec<Range<usize>>,
+}
+
+/// The macro invocations that stand where a declaration starts, outside
+/// every function body.
+///
+/// `DEFINE_STACK(entry)` and `DEFINE_METHOD(type, name) { … }` may define
+/// functions named by what they are given, or after it. Those definitions
+/// are in the expansion, which is not read. The grammar has no place for
+/// such lines and reads them as whatever is nearest, so they are looked for
+/// in the tokens of the file: a name followed by `(` where a declaration of
+/// a namespace or class body starts. A constructor is written like that too
+/// and is told apart by the name of its class.
+///
+/// An invocation written without `;` before a declaration that states its
+/// own type is read by the grammar as the start of that declaration, which
+/// then loses its name. Such invocations are reported to be taken out.
+fn macro_invocations(root: Node, text: &str) -> Invocations {
+    let tokens = declaration_tokens(root, text);
+    let mut found = Invocations::default();
+    let mut seen: HashSet<(&str, &str)> = HashSet::new();
+    let mut classes: Vec<&str> = Vec::new();
+    let mut at_start = true;
+    let mut at = 0;
+    while at < tokens.len() {
+        let token = &tokens[at];
+        let next = tokens.get(at + 1).map(|token| token.kind);
+        match token.kind {
+            Tok::Scope => {
+                classes.push(token.word);
+                at_start = true;
+            }
+            Tok::Brace => {
+                at = closing(&tokens, at, &[Tok::Brace, Tok::Scope], Tok::Unbrace);
+                at_start = true;
+            }
+            Tok::Unbrace => {
+                classes.pop();
+                at_start = true;
+            }
+            Tok::End => at_start = true,
+            Tok::Specifier => {}
+            Tok::Access if next == Some(Tok::Colon) => {
+                at += 1;
+                at_start = true;
+            }
+            Tok::Name if at_start && next == Some(Tok::Open) => {
+                let close = closing(&tokens, at + 1, &[Tok::Open], Tok::Close);
+                let constructor = classes.last().is_some_and(|class| *class == token.word);
+                let inside = tokens.get(at + 2..close).unwrap_or_default();
+                let mut depth = 0usize;
+                let arguments = inside.split(|inner| {
+                    match inner.kind {
+                        Tok::Open => depth += 1,
+                        Tok::Close => depth = depth.saturating_sub(1),
+                        _ => {}
+                    }
+                    inner.kind == Tok::Comma && depth == 0
+                });
+                for argument in arguments {
+                    if let [only] = argument {
+                        let name = only.word;
+                        if only.kind == Tok::Name && !constructor && seen.insert((token.word, name))
+                        {
+                            found.names.push((token.word.to_string(), name.to_string()));
+                        }
+                    }
+                }
+                let closed = tokens.get(close).map(|last| last.range.end);
+                if let (false, Some(end)) = (constructor, closed) {
+                    if declaration_starts(&tokens, close + 1) {
+                        found.alone.push(token.range.start..end);
+                    }
+                }
+                at = close;
+                at_start = true;
+            }
+            Tok::Open => {
+                at = closing(&tokens, at, &[Tok::Open], Tok::Close);
+                at_start = true;
+            }
+            _ => at_start = false,
+        }
+        at += 1;
+    }
+    found
 }
 
 // ---------------------------------------------------------------------------

@@ -3,7 +3,7 @@
 
 use ariadne::parse::c_family::{
     call_site_parts, callable, pointer, ANONYMOUS_NAMESPACE, DECLARATION, FUNCTION_LIKE, MACRO,
-    MACRO_DEFINED, PURE_VIRTUAL, STATIC,
+    MACRO_ARGUMENT, MACRO_DEFINED, PURE_VIRTUAL, STATIC,
 };
 use ariadne::parse::types::{
     BindingKind, CallForm, Language, ParseResult, ParsedCall, ParsedSymbol, SymbolKind, TypeExpr,
@@ -117,39 +117,39 @@ fn c_definitions_and_prototypes_are_told_apart() {
 
 #[test]
 fn c_definitions_behind_macros_keep_their_names() {
-    // `LUA_API` and `l_sinline` are macros the parser cannot expand: two
+    // `VMX_API` and `x_sinline` are macros the parser cannot expand: two
     // names stand where the grammar expects one type.
-    let r = c("LUA_API int lua_checkstack (lua_State *L, int n) {\n\
+    let r = c("VMX_API int vmx_checkstack (vmx_State *L, int n) {\n\
                \x20 return grow(L, n);\n\
                }\n\
-               l_sinline StkId index2stack (lua_State *L, int idx) {\n\
+               x_sinline SlotT index2slots (vmx_State *L, int idx) {\n\
                \x20 return base(L) + idx;\n\
                }\n\
-               LUA_API lua_CFunction lua_atpanic (lua_State *L, lua_CFunction panicf) {\n\
+               VMX_API vmx_CFunction vmx_atpanic (vmx_State *L, vmx_CFunction panicf) {\n\
                \x20 return swap(L, panicf);\n\
                }\n\
-               LUA_API lua_State *(lua_newstate) (lua_Alloc f, void *ud);\n\
-               LUAI_FUNC l_noret luaG_typeerror (lua_State *L, const TValue *o,\n\
+               VMX_API vmx_State *(vmx_newstate) (vmx_Alloc f, void *ud);\n\
+               VMXI_FUNC x_noret vmxG_typeerror (vmx_State *L, const XValue *o,\n\
                \x20                                               const char *opname);\n");
     for (name, line) in [
-        ("lua_checkstack", 1),
-        ("index2stack", 4),
-        ("lua_atpanic", 7),
+        ("vmx_checkstack", 1),
+        ("index2slots", 4),
+        ("vmx_atpanic", 7),
     ] {
         let s = symbol(&r, name);
         assert_eq!(s.line_start, line, "{name}");
         assert!(!has(s, DECLARATION), "{name} has a body");
     }
-    assert!(has(symbol(&r, "lua_newstate"), DECLARATION));
-    assert!(has(symbol(&r, "luaG_typeerror"), DECLARATION));
-    assert_eq!(caller(&r, call(&r, "grow")), "lua_checkstack");
-    assert_eq!(caller(&r, call(&r, "base")), "index2stack");
-    assert_eq!(caller(&r, call(&r, "swap")), "lua_atpanic");
+    assert!(has(symbol(&r, "vmx_newstate"), DECLARATION));
+    assert!(has(symbol(&r, "vmxG_typeerror"), DECLARATION));
+    assert_eq!(caller(&r, call(&r, "grow")), "vmx_checkstack");
+    assert_eq!(caller(&r, call(&r, "base")), "index2slots");
+    assert_eq!(caller(&r, call(&r, "swap")), "vmx_atpanic");
     assert_eq!(
-        symbol(&r, "lua_atpanic").facts.declared_type,
-        Some(named(&["lua_CFunction"]))
+        symbol(&r, "vmx_atpanic").facts.declared_type,
+        Some(named(&["vmx_CFunction"]))
     );
-    assert!(symbols(&r, "lua_CFunction").is_empty());
+    assert!(symbols(&r, "vmx_CFunction").is_empty());
 }
 
 #[test]
@@ -186,12 +186,12 @@ fn c_calls_through_values_are_not_calls_of_a_name() {
 
 #[test]
 fn c_structs_typedefs_and_fields() {
-    let r = c("typedef struct lua_State lua_State;\n\
-               typedef int (*lua_CFunction) (lua_State *L);\n\
+    let r = c("typedef struct vmx_State vmx_State;\n\
+               typedef int (*vmx_CFunction) (vmx_State *L);\n\
                typedef struct Proto {\n\
                \x20 int sizek;\n\
                \x20 struct Proto **p;\n\
-               \x20 lua_CFunction f;\n\
+               \x20 vmx_CFunction f;\n\
                \x20 int (*cb)(int);\n\
                } Proto;\n\
                typedef struct { int a; } Anon;\n\
@@ -202,11 +202,11 @@ fn c_structs_typedefs_and_fields() {
     assert_eq!((proto.line_start, proto.line_end), (3, 8));
     assert_eq!(symbol(&r, "Anon").kind, SymbolKind::Class);
     assert!(
-        symbols(&r, "lua_State").is_empty(),
+        symbols(&r, "vmx_State").is_empty(),
         "an alias of a tag to itself"
     );
 
-    let function = symbol(&r, "lua_CFunction");
+    let function = symbol(&r, "vmx_CFunction");
     assert_eq!(function.kind, SymbolKind::TypeAlias);
     assert_eq!(function.facts.declared_type, Some(callable()));
     assert_eq!(
@@ -224,7 +224,7 @@ fn c_structs_typedefs_and_fields() {
     };
     assert_eq!(field(&["Proto"], "sizek"), named(&["int"]));
     assert_eq!(field(&["Proto"], "p"), pointer(pointer(named(&["Proto"]))));
-    assert_eq!(field(&["Proto"], "f"), named(&["lua_CFunction"]));
+    assert_eq!(field(&["Proto"], "f"), named(&["vmx_CFunction"]));
     assert_eq!(field(&["Proto"], "cb"), callable());
     assert_eq!(field(&["Anon"], "a"), named(&["int"]));
     // A file-level variable is a field of no type.
@@ -233,12 +233,12 @@ fn c_structs_typedefs_and_fields() {
 
 #[test]
 fn c_includes_and_macros() {
-    let r = c("#include \"lua.h\"\n\
+    let r = c("#include \"vmx.h\"\n\
                #include <stdio.h>\n\
-               #define lua_lock(L) ((void) 0)\n\
+               #define vmx_lock(L) ((void) 0)\n\
                #define MAXSTACK 100\n\
-               void f(lua_State *L) {\n\
-               \x20 lua_lock(L);\n\
+               void f(vmx_State *L) {\n\
+               \x20 vmx_lock(L);\n\
                \x20 api_check(L, valid(L, 1), \"bad\");\n\
                \x20 int n = cast(int, size(L));\n\
                }\n");
@@ -247,9 +247,9 @@ fn c_includes_and_macros() {
         .iter()
         .map(|i| (i.module_path.as_str(), i.is_external))
         .collect();
-    assert_eq!(includes, [("lua.h", false), ("stdio.h", true)]);
+    assert_eq!(includes, [("vmx.h", false), ("stdio.h", true)]);
 
-    let lock = symbol(&r, "lua_lock");
+    let lock = symbol(&r, "vmx_lock");
     assert_eq!(lock.kind, SymbolKind::Constant);
     assert!(has(lock, MACRO) && has(lock, FUNCTION_LIKE));
     let max = symbol(&r, "MAXSTACK");
@@ -349,24 +349,24 @@ fn c_parenthesised_name_after_a_macro_is_a_function() {
     // reads a function called `type` that returns a function, which the
     // language does not have.
     let r = c(
-        "LUALIB_API void (luaL_checkversion_) (lua_State *L, lua_Number ver, size_t sz);\n\
-         LUALIB_API lua_Number (luaL_checknumber) (lua_State *L, int arg);\n\
-         LUALIB_API const char *(luaL_tolstring) (lua_State *L, int idx, size_t *len);\n\
-         l_inline int (compare) (lua_State *L, int a) { return less(L, a); }\n",
+        "VMXLIB_API void (vmxL_checkversion_) (vmx_State *L, vmx_Number ver, size_t sz);\n\
+         VMXLIB_API vmx_Number (vmxL_checknumber) (vmx_State *L, int arg);\n\
+         VMXLIB_API const char *(vmxL_tolstring) (vmx_State *L, int idx, size_t *len);\n\
+         x_inline int (compare) (vmx_State *L, int a) { return less(L, a); }\n",
     );
     for (name, params, returns) in [
-        ("luaL_checkversion_", 3, named(&["void"])),
-        ("luaL_checknumber", 2, named(&["lua_Number"])),
-        ("luaL_tolstring", 3, pointer(named(&["char"]))),
+        ("vmxL_checkversion_", 3, named(&["void"])),
+        ("vmxL_checknumber", 2, named(&["vmx_Number"])),
+        ("vmxL_tolstring", 3, pointer(named(&["char"]))),
     ] {
         let s = symbol(&r, name);
         assert!(has(s, DECLARATION), "{name}");
-        assert!(has(s, "specifier:LUALIB_API"), "{name}: {:?}", s.decorators);
+        assert!(has(s, "specifier:VMXLIB_API"), "{name}: {:?}", s.decorators);
         assert_eq!(s.facts.params.len(), params, "{name}");
         assert_eq!(s.facts.declared_type, Some(returns), "{name}");
     }
     let compare = symbol(&r, "compare");
-    assert!(!has(compare, DECLARATION) && has(compare, "specifier:l_inline"));
+    assert!(!has(compare, DECLARATION) && has(compare, "specifier:x_inline"));
     assert_eq!(compare.facts.declared_type, Some(named(&["int"])));
     assert_eq!(compare.facts.params.len(), 2);
     assert_eq!(caller(&r, call(&r, "less")), "compare");
@@ -551,10 +551,10 @@ fn cpp_class_members_are_named_as_the_compiler_names_them() {
 
 #[test]
 fn cpp_out_of_line_definitions_name_their_class() {
-    let r = cpp("namespace leveldb {\n\
-                 Status DBImpl::Get(const Slice& key) { return Lookup(key); }\n\
-                 DBImpl::~DBImpl() { Close(); }\n\
-                 DBImpl::DBImpl(const Options& o) : env_(o.env) {}\n\
+    let r = cpp("namespace storage {\n\
+                 Status Engine::Get(const Slice& key) { return Lookup(key); }\n\
+                 Engine::~Engine() { Close(); }\n\
+                 Engine::Engine(const Options& o) : env_(o.env) {}\n\
                  struct Table::Rep {\n\
                  \x20 ~Rep() { Free(); }\n\
                  \x20 Options options;\n\
@@ -568,23 +568,23 @@ fn cpp_out_of_line_definitions_name_their_class() {
                  }\n");
     let get = symbol(&r, "Get");
     assert_eq!(get.kind, SymbolKind::Method);
-    assert_eq!(get.qualified_name, "leveldb::DBImpl::Get");
-    assert_eq!(get.facts.module, ["leveldb"]);
-    assert_eq!(get.facts.owner, Some(named(&["DBImpl"])));
+    assert_eq!(get.qualified_name, "storage::Engine::Get");
+    assert_eq!(get.facts.module, ["storage"]);
+    assert_eq!(get.facts.owner, Some(named(&["Engine"])));
     assert_eq!(
-        symbol(&r, "~DBImpl").qualified_name,
-        "leveldb::DBImpl::~DBImpl"
+        symbol(&r, "~Engine").qualified_name,
+        "storage::Engine::~Engine"
     );
-    assert_eq!(symbol(&r, "DBImpl").facts.owner, Some(named(&["DBImpl"])));
-    assert_eq!(caller(&r, call(&r, "Close")), "leveldb::DBImpl::~DBImpl");
+    assert_eq!(symbol(&r, "Engine").facts.owner, Some(named(&["Engine"])));
+    assert_eq!(caller(&r, call(&r, "Close")), "storage::Engine::~Engine");
 
     let rep = symbol(&r, "Rep");
     assert_eq!(rep.kind, SymbolKind::Class);
-    assert_eq!(rep.qualified_name, "leveldb::Table::Rep");
+    assert_eq!(rep.qualified_name, "storage::Table::Rep");
     assert_eq!(rep.facts.owner, Some(named(&["Table"])));
     assert_eq!(
         symbol(&r, "~Rep").qualified_name,
-        "leveldb::Table::Rep::~Rep"
+        "storage::Table::Rep::~Rep"
     );
 
     let node = symbol(&r, "NewNode");
@@ -602,7 +602,7 @@ fn cpp_out_of_line_definitions_name_their_class() {
 
     let unequal = symbol(&r, "operator!=");
     assert_eq!(unequal.kind, SymbolKind::Function);
-    assert_eq!(unequal.qualified_name, "leveldb::operator!=");
+    assert_eq!(unequal.qualified_name, "storage::operator!=");
 }
 
 #[test]
@@ -828,7 +828,7 @@ fn cpp_member_type_of_a_template_keeps_the_template_arguments() {
 
 #[test]
 fn cpp_call_forms() {
-    let r = cpp("void DBImpl::Run(Foo* p, Bar& b) {\n\
+    let r = cpp("void Engine::Run(Foo* p, Bar& b) {\n\
                  \x20 Plain(1, 2);\n\
                  \x20 ns::Helper(1);\n\
                  \x20 ::Global();\n\
@@ -847,7 +847,7 @@ fn cpp_call_forms() {
         (plain.form, plain.arg_count, plain.line),
         (CallForm::Free, Some(2), 2)
     );
-    assert_eq!(caller(&r, plain), "DBImpl::Run");
+    assert_eq!(caller(&r, plain), "Engine::Run");
 
     let helper = call(&r, "Helper");
     assert_eq!(
@@ -1170,4 +1170,57 @@ fn cpp_local_prototype_is_not_a_variable() {
     assert_eq!(receiver(call(&r, "helper")), None);
     assert_eq!(receiver(call(&r, "later")), None);
     assert_eq!(receiver(call(&r, "size")), Some(named(&["Slice"])));
+}
+
+#[test]
+fn c_names_passed_to_a_macro_at_file_level_are_recorded() {
+    let r = c("DEFINE_METHOD(md, sha256_method) { fill(); }\n\
+               DEFINE_GETTER(md5_method);\n\
+               DEFINE_HOOK(hook, 1);\n\
+               static int seed = start(origin);\n\
+               int use(int inner) { return call(inner); }\n");
+    let passed: Vec<(&str, &str)> = r
+        .bindings
+        .iter()
+        .filter(|b| b.target.first().map(String::as_str) == Some(MACRO_ARGUMENT))
+        .map(|b| (b.name.as_str(), b.target[1].as_str()))
+        .collect();
+    assert!(
+        passed.contains(&("sha256_method", "DEFINE_METHOD")),
+        "{passed:?}"
+    );
+    assert!(
+        passed.contains(&("md5_method", "DEFINE_GETTER")),
+        "{passed:?}"
+    );
+    assert!(passed.contains(&("hook", "DEFINE_HOOK")), "{passed:?}");
+    // An initialiser and a call inside a function are calls, not macros.
+    assert!(
+        !passed.iter().any(|(name, _)| *name == "origin"),
+        "{passed:?}"
+    );
+    assert!(
+        !passed.iter().any(|(name, _)| *name == "inner"),
+        "{passed:?}"
+    );
+}
+
+#[test]
+fn c_names_passed_to_macros_written_without_a_semicolon_are_recorded() {
+    let r = c("IMPLEMENT_FUNCTIONS(ITEM)\n\n\
+               IMPLEMENT_FUNCTIONS_const(OTHER)\n\
+               int user(void) { return 1; }\n\
+               DEFINE_STACK_OF(ENTRY)\n\
+               DECLARE_TABLE(TABLE) = { 1, 2 } END_TABLE(TABLE)\n\
+               IMPLEMENT_FUNCTIONS(LAST)\n");
+    let passed: Vec<(&str, &str)> = r
+        .bindings
+        .iter()
+        .filter(|b| b.target.first().map(String::as_str) == Some(MACRO_ARGUMENT))
+        .map(|b| (b.name.as_str(), b.target[1].as_str()))
+        .collect();
+    for name in ["ITEM", "OTHER", "ENTRY", "TABLE", "LAST"] {
+        assert!(passed.iter().any(|(n, _)| *n == name), "{name}: {passed:?}");
+    }
+    assert!(symbols(&r, "user").len() == 1, "{:?}", r.symbols);
 }
