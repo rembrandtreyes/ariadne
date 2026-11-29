@@ -58,6 +58,83 @@ pub fn is_string(name: &str) -> bool {
     matches!(name, "String" | "Substring")
 }
 
+/// Protocols of the standard library and Foundation that code names often.
+const PROTOCOLS: &[&str] = &[
+    "Sequence",
+    "Collection",
+    "BidirectionalCollection",
+    "RandomAccessCollection",
+    "MutableCollection",
+    "RangeReplaceableCollection",
+    "LazySequenceProtocol",
+    "IteratorProtocol",
+    "StringProtocol",
+    "SetAlgebra",
+    "OptionSet",
+    "RangeExpression",
+    "Equatable",
+    "Hashable",
+    "Comparable",
+    "Identifiable",
+    "CaseIterable",
+    "RawRepresentable",
+    "Strideable",
+    "AdditiveArithmetic",
+    "Numeric",
+    "SignedNumeric",
+    "BinaryInteger",
+    "FixedWidthInteger",
+    "SignedInteger",
+    "UnsignedInteger",
+    "FloatingPoint",
+    "BinaryFloatingPoint",
+    "Encodable",
+    "Decodable",
+    "Codable",
+    "CodingKey",
+    "Encoder",
+    "Decoder",
+    "Error",
+    "LocalizedError",
+    "CustomNSError",
+    "Sendable",
+    "CustomStringConvertible",
+    "CustomDebugStringConvertible",
+    "LosslessStringConvertible",
+    "TextOutputStream",
+    "TextOutputStreamable",
+    "ExpressibleByArrayLiteral",
+    "ExpressibleByDictionaryLiteral",
+    "ExpressibleByStringLiteral",
+    "ExpressibleByStringInterpolation",
+    "ExpressibleByIntegerLiteral",
+    "ExpressibleByFloatLiteral",
+    "ExpressibleByBooleanLiteral",
+    "ExpressibleByNilLiteral",
+    "Any",
+    "AnyObject",
+];
+
+/// Is this a protocol of the standard library?
+pub fn is_protocol(name: &str) -> bool {
+    PROTOCOLS.contains(&name)
+}
+
+/// For a type whose values convert to no other without being asked:
+/// numbers, text, characters and booleans. Types of one family pass for
+/// one another here (`String` and `Substring` are told apart by few
+/// descriptions the resolver builds).
+pub fn scalar_family(name: &str) -> Option<&'static str> {
+    Some(match name {
+        "String" | "Substring" => "String",
+        "Character" => "Character",
+        "Bool" => "Bool",
+        "Double" => "Double",
+        "Float" => "Float",
+        name => INTEGER.iter().find(|i| **i == name)?,
+    })
+}
+
 /// Protocols a standard-library type conforms to, directly or through
 /// refinement. Conditional conformances are listed too: code that uses one
 /// compiles only where it holds.

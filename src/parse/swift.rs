@@ -30,8 +30,9 @@
 //!   way Swift writes a function's full name: `_:label:` for `f(1, label: 2)`.
 //!   A trailing closure is `{}`. Labels are part of the callee's identity.
 //! - `form` is `free` for a bare name, `method` when something is written
-//!   before the dot (a value or a type: the resolver tells them apart) and
-//!   `path` for an implicit member, `.name(…)`.
+//!   before the dot (a value or a type: the resolver tells them apart),
+//!   `path` for an implicit member, `.name(…)`, and `new` for an attribute
+//!   with arguments, `@Name(…)`, which calls the initializer of a type.
 //! - `module` is the path of the type the call is written in.
 //!
 //! Type descriptions use these conventions on top of `TypeExpr`:
@@ -47,6 +48,12 @@
 //!   function type `F`.
 //! - `Named { path: ["#payload", case, index], args: [E] }` is a payload
 //!   value of an enum case of `E`.
+//! - `Named { path: ["#return"], args: [F] }` is the result of the function
+//!   type `F`.
+//! - `Named { path: ["#call"], args: [R, A0, A1, …] }`, as the
+//!   `receiver_type` of a call, adds the types of the arguments that are
+//!   readable to the receiver's type `R`. Literals and closures are not:
+//!   their type comes from the parameter.
 //! - `Deref(T)` is an optional unwrapped; `Inner(T)` an element of a
 //!   sequence.
 //! - `Call` carries the argument labels in `qualifier`; a subscript is a
@@ -98,7 +105,7 @@ impl LanguageParser for SwiftParser {
             types: Vec::new(),
             fns: Vec::new(),
             scopes: vec![HashMap::new()],
-            closures: 0,
+            returns: Vec::new(),
         };
         walker.block(root);
         Ok(walker.out)
@@ -123,6 +130,11 @@ struct TypeScope {
     index: Option<usize>,
     generics: Generics,
     is_protocol: bool,
+    /// Stored instance properties in order, as the labels and types of the
+    /// memberwise initializer: `name`, or `name=` where it has a default.
+    memberwise: Vec<(String, TypeExpr)>,
+    /// The body declares an initializer, so none is written for it.
+    declares_init: bool,
 }
 
 /// A function, initializer or accessor body being walked.
@@ -130,9 +142,31 @@ struct FnScope {
     index: usize,
     /// `self` is the type, not an instance.
     is_static: bool,
-    returns: Option<TypeExpr>,
     generics: Generics,
 }
+
+/// Attributes of the language that take arguments. Any other attribute
+/// written with an argument list names a type and calls its initializer.
+const BUILTIN_ATTRIBUTES: &[&str] = &[
+    "available",
+    "objc",
+    "inline",
+    "convention",
+    "differentiable",
+    "derivative",
+    "transpose",
+    "backDeployed",
+    "storageRestrictions",
+    "attached",
+    "freestanding",
+    "exclusivity",
+    "abi",
+    "lifetime",
+    "specialized",
+    "unsafe",
+    "isolated",
+    "nonisolated",
+];
 
 struct Param<'t> {
     label: String,
@@ -192,8 +226,9 @@ struct Walker<'a> {
     fns: Vec<FnScope>,
     /// Local bindings. Closures and blocks add a scope and see those outside.
     scopes: Vec<HashMap<String, TypeExpr>>,
-    /// Closures around the current position, inside the current function.
-    closures: usize,
+    /// What `return` gives in each enclosing function and closure,
+    /// innermost last, where a type states it.
+    returns: Vec<Option<TypeExpr>>,
 }
 
 fn kids<'t>(node: Node<'t>) -> Vec<(Node<'t>, Option<&'static str>)> {
@@ -238,6 +273,28 @@ fn arg_type(call: &TypeExpr, label: &str, index: usize) -> TypeExpr {
     TypeExpr::Named {
         path: vec!["#arg".to_string(), label.to_string(), index.to_string()],
         args: vec![call.clone()],
+    }
+}
+
+/// The result of a function type.
+fn return_type_of(function: &TypeExpr) -> TypeExpr {
+    generic("#return", vec![function.clone()])
+}
+
+/// Does a type description depend on the parameter an argument is passed
+/// to? Such a type cannot say which function is called.
+fn mentions_argument(ty: &TypeExpr) -> bool {
+    match ty {
+        TypeExpr::Named { path, args } => {
+            path.first().is_some_and(|p| p == "#arg") || args.iter().any(mentions_argument)
+        }
+        TypeExpr::Call { receiver, .. } => receiver.as_deref().is_some_and(mentions_argument),
+        TypeExpr::Field { base, .. } | TypeExpr::TupleElem { base, .. } => mentions_argument(base),
+        TypeExpr::Inner(inner) | TypeExpr::Deref(inner) => mentions_argument(inner),
+        TypeExpr::Tuple(items) | TypeExpr::Bound(items) | TypeExpr::Union(items) => {
+            items.iter().any(mentions_argument)
+        }
+        TypeExpr::Item { .. } | TypeExpr::Unknown => false,
     }
 }
 
@@ -525,12 +582,69 @@ impl<'a> Walker<'a> {
     /// Calls written in attribute arguments: `@Option(help: text())`.
     fn attribute_arguments(&mut self, mods: &Mods) {
         for attribute in &mods.attributes {
-            for child in named_kids(*attribute) {
-                if child.kind() != "user_type" {
-                    self.expr(child, None);
+            self.attribute(*attribute);
+        }
+    }
+
+    /// `@Name(label: value)`: an attribute with arguments is a call of the
+    /// initializer of the type it names, unless it is one of the language's.
+    fn attribute(&mut self, node: Node) {
+        let children = kids(node);
+        let mut args = Args {
+            brackets: false,
+            labels: Vec::new(),
+            values: Vec::new(),
+            closures: Vec::new(),
+        };
+        let mut name_node = None;
+        let mut parenthesized = false;
+        let mut i = 0;
+        while i < children.len() {
+            let (child, _) = children[i];
+            i += 1;
+            match child.kind() {
+                "(" => parenthesized = true,
+                "user_type" if !parenthesized => {
+                    name_node = named_kids(child)
+                        .into_iter()
+                        .filter(|c| c.kind() == "type_identifier")
+                        .next_back();
                 }
+                _ if parenthesized && child.is_named() => {
+                    let labels_next = child.kind() == "simple_identifier"
+                        && children.get(i).is_some_and(|(n, _)| n.kind() == ":");
+                    if labels_next {
+                        if let Some((value, _)) = children.get(i + 1) {
+                            args.labels.push(self.name_of(child));
+                            args.values.push(Some(*value));
+                            i += 2;
+                        }
+                    } else if !self.text(child).is_empty() {
+                        args.labels.push("_".to_string());
+                        args.values.push(Some(child));
+                    }
+                }
+                _ => {}
             }
         }
+        let called = name_node.filter(|n| {
+            let name = self.text(*n);
+            parenthesized && !name.starts_with('_') && !BUILTIN_ATTRIBUTES.contains(&name)
+        });
+        let Some(name_node) = called else {
+            self.walk_arguments(&args, None);
+            return;
+        };
+        let name = self.name_of(name_node);
+        let call = TypeExpr::Call {
+            form: CallForm::New,
+            name: name.clone(),
+            qualifier: args.labels.clone(),
+            receiver: None,
+        };
+        let row = self.record(name_node, &name, CallForm::New, None, None, &args);
+        let values = self.walk_arguments(&args, Some(&call));
+        self.argument_types(row, &values);
     }
 
     fn type_parameters(&self, node: Node) -> Generics {
@@ -655,6 +769,8 @@ impl<'a> Walker<'a> {
                 index: None,
                 generics,
                 is_protocol: false,
+                memberwise: Vec::new(),
+                declares_init: false,
             }
         } else {
             let name = self.name_of(name_node);
@@ -705,9 +821,18 @@ impl<'a> Walker<'a> {
                 index: Some(index),
                 generics,
                 is_protocol: false,
+                memberwise: Vec::new(),
+                declares_init: false,
             }
         };
-        self.type_body(node, scope);
+        let scope = self.type_body(node, scope);
+        // A struct whose body declares no initializer gets one from the
+        // compiler: its labels are the stored properties.
+        if let (Some(index), "struct", false) = (scope.index, keyword, scope.declares_init) {
+            let facts = &mut self.out.symbols[index].facts;
+            facts.labels = scope.memberwise.iter().map(|(l, _)| l.clone()).collect();
+            facts.params = scope.memberwise.into_iter().map(|(_, t)| t).collect();
+        }
     }
 
     fn protocol_decl(&mut self, node: Node) {
@@ -745,23 +870,34 @@ impl<'a> Walker<'a> {
             index: Some(index),
             generics: Generics::new(),
             is_protocol: true,
+            memberwise: Vec::new(),
+            declares_init: false,
         };
         self.type_body(node, scope);
     }
 
-    fn type_body(&mut self, node: Node, scope: TypeScope) {
+    fn type_body(&mut self, node: Node, scope: TypeScope) -> TypeScope {
         // Members do not see the locals of a function around the type.
         let saved_fns = std::mem::take(&mut self.fns);
         let saved_scopes = std::mem::replace(&mut self.scopes, vec![HashMap::new()]);
-        let saved_closures = std::mem::take(&mut self.closures);
+        let saved_returns = std::mem::take(&mut self.returns);
         self.types.push(scope);
         if let Some(body) = node.child_by_field_name("body") {
             self.block(body);
         }
-        self.types.pop();
+        let scope = self.types.pop();
         self.fns = saved_fns;
         self.scopes = saved_scopes;
-        self.closures = saved_closures;
+        self.returns = saved_returns;
+        scope.unwrap_or(TypeScope {
+            path: Vec::new(),
+            qualified: String::new(),
+            index: None,
+            generics: Generics::new(),
+            is_protocol: false,
+            memberwise: Vec::new(),
+            declares_init: false,
+        })
     }
 
     /// The identifiers of a written type: `Outer.Inner<T>` is `[Outer, Inner]`.
@@ -990,13 +1126,13 @@ impl<'a> Walker<'a> {
         returns: Option<TypeExpr>,
         generics: Generics,
         params: &[Param],
-    ) -> usize {
+    ) {
         self.fns.push(FnScope {
             index,
             is_static,
-            returns,
             generics,
         });
+        self.returns.push(returns);
         let mut scope = HashMap::new();
         for param in params {
             let ty = if param.variadic {
@@ -1013,11 +1149,10 @@ impl<'a> Walker<'a> {
                 self.expr(default, Some(&param.ty));
             }
         }
-        std::mem::take(&mut self.closures)
     }
 
-    fn exit_callable(&mut self, saved_closures: usize) {
-        self.closures = saved_closures;
+    fn exit_callable(&mut self) {
+        self.returns.pop();
         self.scopes.pop();
         self.fns.pop();
     }
@@ -1086,11 +1221,11 @@ impl<'a> Walker<'a> {
                 facts,
             },
         );
-        let saved = self.enter_callable(index, is_static, returns.clone(), generics, &params);
+        self.enter_callable(index, is_static, returns.clone(), generics, &params);
         if let Some(body) = node.child_by_field_name("body") {
             self.body(body, returns.as_ref());
         }
-        self.exit_callable(saved);
+        self.exit_callable();
     }
 
     fn initializer(&mut self, node: Node) {
@@ -1109,6 +1244,11 @@ impl<'a> Walker<'a> {
         };
         let parent = self.container();
         self.attribute_arguments(&mods);
+        if self.in_type() {
+            if let Some(scope) = self.types.last_mut() {
+                scope.declares_init = true;
+            }
+        }
         let index = self.push_symbol(
             node,
             NewSymbol {
@@ -1120,11 +1260,11 @@ impl<'a> Walker<'a> {
                 facts,
             },
         );
-        let saved = self.enter_callable(index, false, None, generics, &params);
+        self.enter_callable(index, false, None, generics, &params);
         if let Some(body) = node.child_by_field_name("body") {
             self.body(body, None);
         }
-        self.exit_callable(saved);
+        self.exit_callable();
     }
 
     fn deinitializer(&mut self, node: Node) {
@@ -1145,11 +1285,11 @@ impl<'a> Walker<'a> {
                 facts,
             },
         );
-        let saved = self.enter_callable(index, false, None, Generics::new(), &[]);
+        self.enter_callable(index, false, None, Generics::new(), &[]);
         if let Some(body) = node.child_by_field_name("body") {
             self.body(body, None);
         }
-        self.exit_callable(saved);
+        self.exit_callable();
     }
 
     fn subscript(&mut self, node: Node) {
@@ -1204,7 +1344,7 @@ impl<'a> Walker<'a> {
         for child in named_kids(computed) {
             match child.kind() {
                 "statements" => {
-                    let saved = self.enter_callable(
+                    self.enter_callable(
                         getter,
                         is_static,
                         returns.clone(),
@@ -1212,10 +1352,10 @@ impl<'a> Walker<'a> {
                         params,
                     );
                     self.statements_value(child, returns.as_ref());
-                    self.exit_callable(saved);
+                    self.exit_callable();
                 }
                 "computed_getter" => {
-                    let saved = self.enter_callable(
+                    self.enter_callable(
                         getter,
                         is_static,
                         returns.clone(),
@@ -1227,7 +1367,7 @@ impl<'a> Walker<'a> {
                             self.statements_value(inner, returns.as_ref());
                         }
                     }
-                    self.exit_callable(saved);
+                    self.exit_callable();
                 }
                 "computed_setter" | "computed_modify" => {
                     let keyword = if child.kind() == "computed_setter" {
@@ -1240,8 +1380,7 @@ impl<'a> Walker<'a> {
                         Some(self.out.symbols[getter].qualified_name.clone()),
                     );
                     let index = self.accessor_symbol(child, keyword, parent, getter);
-                    let saved =
-                        self.enter_callable(index, is_static, None, Generics::new(), params);
+                    self.enter_callable(index, is_static, None, Generics::new(), params);
                     // `set(value)` names the new value; otherwise `newValue`.
                     let value_name = named_kids(child)
                         .into_iter()
@@ -1254,7 +1393,7 @@ impl<'a> Walker<'a> {
                             self.block(inner);
                         }
                     }
-                    self.exit_callable(saved);
+                    self.exit_callable();
                 }
                 _ => {}
             }
@@ -1346,6 +1485,30 @@ impl<'a> Walker<'a> {
         let ty = known.clone().unwrap_or(TypeExpr::Unknown);
         let mut names: Vec<(String, TypeExpr)> = Vec::new();
         self.pattern_bindings(pattern, &ty, &mut names);
+
+        // A stored instance property is a parameter of the memberwise
+        // initializer, unless it is a constant that already has its value.
+        let constant = kids(decl)
+            .iter()
+            .any(|(c, _)| c.kind() == "value_binding_pattern" && self.text(*c).starts_with("let"));
+        let stored = computed.is_none()
+            && !mods.is_static
+            && !mods.decorators.iter().any(|d| d == "lazy")
+            && !(constant && value.is_some());
+        if stored && self.in_type() {
+            let optional = matches!(
+                &declared,
+                Some(TypeExpr::Named { path, .. }) if path.len() == 1 && path[0] == "Optional"
+            );
+            let defaulted =
+                value.is_some() || !mods.attributes.is_empty() || (optional && !constant);
+            if let Some(scope) = self.types.last_mut() {
+                for (name, ty) in &names {
+                    let mark = if defaulted { "=" } else { "" };
+                    scope.memberwise.push((format!("{name}{mark}"), ty.clone()));
+                }
+            }
+        }
 
         if !self.fns.is_empty() {
             for (name, ty) in names.clone() {
@@ -1442,14 +1605,14 @@ impl<'a> Walker<'a> {
                         facts,
                     },
                 );
-                let saved = self.enter_callable(index, is_static, None, Generics::new(), &[]);
+                self.enter_callable(index, is_static, None, Generics::new(), &[]);
                 self.bind(implicit.to_string(), ty.clone());
                 for inner in named_kids(clause) {
                     if inner.kind() == "statements" {
                         self.block(inner);
                     }
                 }
-                self.exit_callable(saved);
+                self.exit_callable();
             }
         }
     }
@@ -1943,15 +2106,17 @@ impl<'a> Walker<'a> {
                 let returns = kids(node)
                     .first()
                     .is_some_and(|(c, _)| c.kind() == "return");
-                // In a closure `return` leaves the closure, whose type is
-                // not written.
-                let context = if returns && self.closures == 0 {
-                    self.fns.last().and_then(|f| f.returns.clone())
+                // `return` gives the value of the innermost function or
+                // closure; `throw` throws any error.
+                let context = if returns {
+                    self.returns.last().cloned().flatten()
                 } else {
                     None
                 };
-                if let Some(result) = node.child_by_field_name("result") {
-                    self.expr(result, context.as_ref());
+                for child in named_kids(node) {
+                    if child.kind() != "throw_keyword" {
+                        self.expr(child, context.as_ref());
+                    }
                 }
                 TypeExpr::Unknown
             }
@@ -2207,7 +2372,13 @@ impl<'a> Walker<'a> {
                 continue;
             };
             let context = call.map(|c| arg_type(c, &args.labels[index], index));
-            values.push(self.expr(*value, context.as_ref()));
+            let ty = self.expr(*value, context.as_ref());
+            // A literal takes the type of the parameter it is passed to.
+            values.push(if self.literal_like(*value) || mentions_argument(&ty) {
+                TypeExpr::Unknown
+            } else {
+                ty
+            });
         }
         let first_closure = args.values.len();
         for (offset, closure) in args.closures.iter().enumerate() {
@@ -2226,7 +2397,7 @@ impl<'a> Walker<'a> {
         receiver: Option<&str>,
         receiver_type: Option<TypeExpr>,
         args: &Args,
-    ) {
+    ) -> usize {
         let position = name_node.start_position();
         let caller_index = self
             .fns
@@ -2253,6 +2424,57 @@ impl<'a> Walker<'a> {
                 .unwrap_or_default(),
             arg_count: Some(args.labels.len() as u32),
         });
+        self.out.calls.len() - 1
+    }
+
+    /// Keep the types of a recorded call's arguments, where any is
+    /// readable, with the receiver's: `#call(receiver, arguments…)`.
+    fn argument_types(&mut self, row: usize, values: &[TypeExpr]) {
+        if values.iter().all(TypeExpr::is_unknown) {
+            return;
+        }
+        let call = &mut self.out.calls[row];
+        let mut parts = vec![call.receiver_type.take().unwrap_or(TypeExpr::Unknown)];
+        parts.extend(values.iter().cloned().map(capped));
+        call.receiver_type = Some(generic("#call", parts));
+    }
+
+    /// Is the expression a literal, or made of literals only? Its type is
+    /// whatever the context wants that a literal can express.
+    fn literal_like(&self, node: Node) -> bool {
+        match node.kind() {
+            "line_string_literal"
+            | "multi_line_string_literal"
+            | "raw_string_literal"
+            | "regex_literal"
+            | "integer_literal"
+            | "hex_literal"
+            | "oct_literal"
+            | "bin_literal"
+            | "real_literal"
+            | "boolean_literal"
+            | "array_literal"
+            | "dictionary_literal"
+            | "lambda_literal" => true,
+            "prefix_expression" => {
+                self.is_implicit_member(node)
+                    || node
+                        .child_by_field_name("target")
+                        .is_some_and(|t| self.literal_like(t))
+            }
+            "tuple_expression" | "ternary_expression" => {
+                let parts: Vec<Node> = kids(node)
+                    .into_iter()
+                    .filter(|(_, f)| matches!(f, Some("value" | "if_true" | "if_false")))
+                    .map(|(c, _)| c)
+                    .collect();
+                !parts.is_empty() && parts.into_iter().all(|p| self.literal_like(p))
+            }
+            "additive_expression" | "multiplicative_expression" => node
+                .child_by_field_name("lhs")
+                .is_some_and(|l| self.literal_like(l)),
+            _ => self.text(node) == "nil",
+        }
     }
 
     /// `base[…]`: a call of `subscript`. An index written as a range is
@@ -2333,8 +2555,9 @@ impl<'a> Walker<'a> {
                     qualifier: args.labels.clone(),
                     receiver: None,
                 };
-                self.record(callee, &name, CallForm::Free, None, None, &args);
+                let row = self.record(callee, &name, CallForm::Free, None, None, &args);
                 let values = self.walk_arguments(&args, Some(&call));
+                self.argument_types(row, &values);
                 // `type(of: x)` is the type of `x`.
                 if let ("type", [label], [value]) =
                     (name.as_str(), args.labels.as_slice(), values.as_slice())
@@ -2377,7 +2600,7 @@ impl<'a> Walker<'a> {
                         receiver: Some(Box::new(base.clone())),
                     })
                 };
-                self.record(
+                let row = self.record(
                     member,
                     &name,
                     CallForm::Method,
@@ -2385,7 +2608,8 @@ impl<'a> Walker<'a> {
                     Some(base),
                     &args,
                 );
-                self.walk_arguments(&args, Some(&call));
+                let values = self.walk_arguments(&args, Some(&call));
+                self.argument_types(row, &values);
                 call
             }
             "prefix_expression" if self.is_implicit_member(callee) => {
@@ -2404,8 +2628,9 @@ impl<'a> Walker<'a> {
                     }),
                     None => TypeExpr::Unknown,
                 };
-                self.record(member, &name, CallForm::Path, None, receiver, &args);
-                self.walk_arguments(&args, Some(&call));
+                let row = self.record(member, &name, CallForm::Path, None, receiver, &args);
+                let values = self.walk_arguments(&args, Some(&call));
+                self.argument_types(row, &values);
                 call
             }
             _ => {
@@ -2540,12 +2765,15 @@ impl<'a> Walker<'a> {
                 scope.insert(format!("${k}"), ty);
             }
         }
+        // What the closure returns is the result of the function type
+        // expected of it; a single expression is that value.
+        let returns = expected.map(return_type_of);
         self.scopes.push(scope);
-        self.closures += 1;
+        self.returns.push(returns.clone());
         if let Some(statements) = statements {
-            self.block(statements);
+            self.statements_value(statements, returns.as_ref());
         }
-        self.closures -= 1;
+        self.returns.pop();
         self.scopes.pop();
     }
 

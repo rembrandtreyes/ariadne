@@ -808,6 +808,131 @@ fn a_postfix_after_an_operator_belongs_to_the_last_operand() {
 }
 
 #[test]
+fn a_thrown_expression_is_walked() {
+    let result = parse(
+        "func run() throws {\n\
+         \x20 throw Failure(code: 1)\n\
+         \x20 throw Failure.make(wrap(2))\n\
+         }\n",
+    );
+    let names: Vec<&str> = result
+        .calls
+        .iter()
+        .map(|c| c.callee_name.as_str())
+        .collect();
+    assert_eq!(names, ["Failure", "make", "wrap"]);
+}
+
+#[test]
+fn an_attribute_with_arguments_calls_the_initializer_of_its_type() {
+    let result = parse(
+        "struct Command {\n\
+         \x20 @Option(name: .long, help: describe()) var count: Int\n\
+         \x20 @Flag() var verbose: Bool\n\
+         \x20 @Argument var rest: [String]\n\
+         \x20 @available(*, deprecated, message: \"old\")\n\
+         \x20 func run() {}\n\
+         }\n",
+    );
+    let option = call(&result, 2, "Option");
+    assert_eq!(option.form, CallForm::New);
+    assert_eq!(option.col, Some(3));
+    assert_eq!(option.qualifier.as_deref(), Some("name:help:"));
+    assert_eq!(caller(&result, option), "Command");
+    // Its arguments are expressions like any other.
+    assert_eq!(call(&result, 2, "describe").form, CallForm::Free);
+    assert_eq!(call(&result, 3, "Flag").qualifier.as_deref(), Some(""));
+    // No argument list: the compiler inserts the call. A language attribute
+    // is not a type.
+    assert!(result
+        .calls
+        .iter()
+        .all(|c| c.callee_name != "Argument" && c.callee_name != "available"));
+}
+
+#[test]
+fn a_closure_body_takes_the_result_type_of_the_function_expected() {
+    let result = parse(
+        "func run() {\n\
+         \x20 register { key in .build(key) }\n\
+         \x20 register { key in\n\
+         \x20   log(key)\n\
+         \x20   return .build(key)\n\
+         \x20 }\n\
+         }\n",
+    );
+    for line in [2, 5] {
+        match &call(&result, line, "build").receiver_type {
+            Some(TypeExpr::Named { path, args }) => {
+                assert_eq!(path, &["#meta"]);
+                assert!(matches!(
+                    &args[0],
+                    TypeExpr::Named { path, .. } if path == &["#return"]
+                ));
+            }
+            other => panic!("unexpected receiver of `build`: {other:?}"),
+        }
+    }
+}
+
+#[test]
+fn readable_argument_types_travel_with_the_call() {
+    let result = parse(
+        "func run(index: Int, item: Item) {\n\
+         \x20 remove(at: index)\n\
+         \x20 item.move(to: index, named: \"x\")\n\
+         \x20 remove(at: 3)\n\
+         \x20 store(.fresh, [item], { item })\n\
+         }\n",
+    );
+    assert_eq!(
+        call(&result, 2, "remove").receiver_type,
+        Some(generic("#call", vec![TypeExpr::Unknown, named(&["Int"])]))
+    );
+    // The receiver first; a literal's type is the parameter's, so unknown.
+    assert_eq!(
+        call(&result, 3, "move").receiver_type,
+        Some(generic(
+            "#call",
+            vec![named(&["Item"]), named(&["Int"]), TypeExpr::Unknown]
+        ))
+    );
+    // Literals, implicit members and closures say nothing.
+    assert_eq!(call(&result, 4, "remove").receiver_type, None);
+    assert_eq!(call(&result, 5, "store").receiver_type, None);
+}
+
+#[test]
+fn a_struct_without_an_initializer_states_its_memberwise_labels() {
+    let result = parse(
+        "struct Point {\n\
+         \x20 var x: Int\n\
+         \x20 var y: Int = 0\n\
+         \x20 let fixed = 1\n\
+         \x20 let name: String\n\
+         \x20 var note: String?\n\
+         \x20 static var origin = 0\n\
+         \x20 var sum: Int { x + y }\n\
+         \x20 lazy var cache = 0\n\
+         }\n\
+         extension Point { init(both: Int) { self.init(x: both, name: \"p\") } }\n\
+         struct Custom {\n\
+         \x20 var x: Int\n\
+         \x20 init() { x = 0 }\n\
+         }\n\
+         class Reference { var x: Int = 0 }\n",
+    );
+    // A constant with a value, statics, computed and lazy properties are
+    // not parameters; a default or an optional `var` may be left out.
+    let point = symbol(&result, "Point");
+    assert_eq!(point.facts.labels, ["x", "y=", "name", "note="]);
+    assert_eq!(point.facts.params[0], named(&["Int"]));
+    // An initializer in the body, or a class: none is written.
+    assert!(symbol(&result, "Custom").facts.labels.is_empty());
+    assert!(symbol(&result, "Reference").facts.labels.is_empty());
+}
+
+#[test]
 fn an_empty_file_and_broken_syntax_do_not_fail() {
     assert!(parse("").symbols.is_empty());
     let broken = parse("struct Box {\n  func run( {\n}\n");

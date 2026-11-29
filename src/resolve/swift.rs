@@ -7,8 +7,10 @@
 //! the type and its extensions, its superclasses, and the extensions of the
 //! protocols it conforms to. A value known only by a protocol (an
 //! existential, a generic parameter, `some P`) calls the protocol's
-//! requirement. Overloads are told apart by argument labels. A call is
-//! linked only when that evidence singles out one definition.
+//! requirement. Overloads are told apart by argument labels, and by the
+//! types of arguments where both the argument's and the parameter's are
+//! readable. A call is linked only when that evidence singles out one
+//! definition.
 
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
@@ -142,6 +144,23 @@ enum Callee {
     Sequence(Ty),
 }
 
+/// The arguments of a call: a label each, and the types that are
+/// readable (`Unknown` for the rest; empty when none is).
+#[derive(Debug, Default)]
+struct CallArgs {
+    labels: Vec<String>,
+    types: Vec<Ty>,
+}
+
+impl CallArgs {
+    fn labelled(labels: &[String]) -> Self {
+        Self {
+            labels: labels.to_vec(),
+            types: Vec::new(),
+        }
+    }
+}
+
 struct Outcome {
     decision: Decision,
     /// Type of the value the call gives.
@@ -251,7 +270,13 @@ struct ParamShape<'a> {
     takes_closure: bool,
 }
 
-fn shapes(facts: &SymbolFacts) -> Vec<ParamShape<'_>> {
+/// The parameters of a definition as a call addresses them.
+/// `takes_closure` says, for parameter `i`, whether a trailing closure can
+/// be passed to it.
+fn shapes<'a>(
+    facts: &'a SymbolFacts,
+    takes_closure: &dyn Fn(usize) -> bool,
+) -> Vec<ParamShape<'a>> {
     facts
         .labels
         .iter()
@@ -268,23 +293,10 @@ fn shapes(facts: &SymbolFacts) -> Vec<ParamShape<'_>> {
                 label,
                 optional,
                 variadic,
-                takes_closure: facts.params.get(i).is_none_or(may_be_function),
+                takes_closure: takes_closure(i),
             }
         })
         .collect()
-}
-
-/// False for a parameter type that is certainly not a function.
-fn may_be_function(ty: &TypeExpr) -> bool {
-    match ty {
-        TypeExpr::Named { path, args } => match path.as_slice() {
-            [name] if name == "Optional" => args.first().is_none_or(may_be_function),
-            [name] => !std_swift::is_concrete(name),
-            _ => true,
-        },
-        TypeExpr::Tuple(_) => false,
-        _ => true,
-    }
 }
 
 /// For each argument of a call, the parameter it is passed to. `None` when
@@ -1039,7 +1051,9 @@ impl<'m> SwiftResolver<'m> {
         let Some(mut current) = self.type_named(first, first_args, ctx, depth) else {
             let evaluated = || args.iter().map(|a| self.eval(a, ctx, depth + 1)).collect();
             return match rest {
-                [] if std_swift::is_concrete(first) => Ty::Ext(first.clone(), evaluated()),
+                [] if std_swift::is_concrete(first) || std_swift::is_protocol(first) => {
+                    Ty::Ext(first.clone(), evaluated())
+                }
                 [] if self.open_names(ctx) => Ty::Unknown,
                 // `Swift.String`: the module is written out.
                 [only] if first == "Swift" => Ty::Ext(only.clone(), evaluated()),
@@ -1181,14 +1195,105 @@ impl<'m> SwiftResolver<'m> {
         levels
     }
 
-    fn fits(&self, sym: SymId, labels: &[String]) -> bool {
-        let facts = &self.m.symbols[sym].facts;
-        align(&shapes(facts), labels).is_some()
+    /// Can a trailing closure be passed to a parameter of this type? Not
+    /// to one whose type is readably something other than a function.
+    fn takes_closure(&self, param: &TypeExpr, ctx: &Ctx, depth: u32) -> bool {
+        match self.eval(param, ctx, depth + 1).unwrapped() {
+            Ty::Function(..) | Ty::Unknown | Ty::Bound(_) => true,
+            Ty::Ext(name, _) => !std_swift::is_concrete(&name) && !std_swift::is_protocol(&name),
+            Ty::Repo(..) | Ty::Tuple(_) | Ty::Meta(_) => false,
+        }
     }
 
-    /// Choose among members by argument labels. `want_static` keeps the
-    /// members a type (true) or an instance (false) can be asked for.
-    fn pick(&self, levels: &[Vec<SymId>], labels: &[String], want_static: Option<bool>) -> Pick {
+    /// For each argument, the parameter of `sym` it is passed to; `None`
+    /// when the labels cannot be a call of `sym`. `callee_ctx` is where the
+    /// parameter types are written.
+    fn alignment(
+        &self,
+        sym: SymId,
+        labels: &[String],
+        callee_ctx: &Ctx,
+        depth: u32,
+    ) -> Option<Vec<usize>> {
+        let facts = &self.m.symbols[sym].facts;
+        // Parameter types matter to the labels only for a trailing closure.
+        let trailing = labels.iter().any(|l| l == "{}");
+        let takes_closure = |i: usize| {
+            !trailing
+                || facts
+                    .params
+                    .get(i)
+                    .is_none_or(|p| self.takes_closure(p, callee_ctx, depth))
+        };
+        align(&shapes(facts, &takes_closure), labels)
+    }
+
+    /// Is an argument of type `arg` readably not what a parameter of type
+    /// `param` takes? Only where both are concrete types the index knows.
+    fn conflicts(&self, param: &Ty, arg: &Ty) -> bool {
+        let param = param.clone().unwrapped();
+        let arg = arg.clone().unwrapped();
+        let concrete = |sym: &SymId| !self.is_protocol(&TypeKey::Repo(*sym));
+        match (&param, &arg) {
+            (Ty::Repo(p, _), Ty::Repo(a, _)) => {
+                concrete(p)
+                    && concrete(a)
+                    && p != a
+                    && !self
+                        .lineage(&TypeKey::Repo(*a))
+                        .classes
+                        .contains(&TypeKey::Repo(*p))
+            }
+            (Ty::Repo(p, _), Ty::Ext(a, _)) => concrete(p) && std_swift::is_concrete(a),
+            (Ty::Ext(p, _), Ty::Repo(a, _)) => std_swift::is_concrete(p) && concrete(a),
+            (Ty::Ext(p, _), Ty::Ext(a, _)) => {
+                match (std_swift::scalar_family(p), std_swift::scalar_family(a)) {
+                    (Some(p), Some(a)) => p != a,
+                    _ => false,
+                }
+            }
+            _ => false,
+        }
+    }
+
+    /// Can a call with these arguments be a call of `sym`, reached through
+    /// a receiver of type `through`? The labels must fit, and no argument
+    /// may be readably of another type than its parameter.
+    fn accepts(&self, sym: SymId, through: Option<&Ty>, args: &CallArgs, depth: u32) -> bool {
+        if depth > MAX_DEPTH {
+            return false;
+        }
+        let callee_ctx = self.member_ctx(sym, through);
+        let Some(map) = self.alignment(sym, &args.labels, &callee_ctx, depth) else {
+            return false;
+        };
+        let facts = &self.m.symbols[sym].facts;
+        for (index, param) in map.into_iter().enumerate() {
+            let Some(arg) = args.types.get(index).filter(|t| **t != Ty::Unknown) else {
+                continue;
+            };
+            let Some(param) = facts.params.get(param) else {
+                continue;
+            };
+            let param = self.eval(param, &callee_ctx, depth + 1);
+            if self.conflicts(&param, arg) {
+                return false;
+            }
+        }
+        true
+    }
+
+    /// Choose among members by argument labels and readable argument
+    /// types. `want_static` keeps the members a type (true) or an instance
+    /// (false) can be asked for; `through` is the receiver's type.
+    fn pick(
+        &self,
+        levels: &[Vec<SymId>],
+        args: &CallArgs,
+        want_static: Option<bool>,
+        through: Option<&Ty>,
+        depth: u32,
+    ) -> Pick {
         let callable = |sym: SymId| {
             self.is_function(sym)
                 && want_static.is_none_or(|is_static| {
@@ -1202,7 +1307,7 @@ impl<'m> SwiftResolver<'m> {
             named.extend(&candidates);
             let fit: Vec<SymId> = candidates
                 .into_iter()
-                .filter(|&s| self.fits(s, labels))
+                .filter(|&s| self.accepts(s, through, args, depth))
                 .collect();
             match fit.as_slice() {
                 [] => continue,
@@ -1217,7 +1322,7 @@ impl<'m> SwiftResolver<'m> {
                         .copied()
                         .filter(|&s| {
                             callable(s)
-                                && self.fits(s, labels)
+                                && self.accepts(s, through, args, depth)
                                 && params_differ(facts, &self.m.symbols[s].facts)
                         })
                         .collect();
@@ -1319,6 +1424,16 @@ impl<'m> SwiftResolver<'m> {
                         _ => Ty::Unknown,
                     }
                 }
+                Some("#return") => {
+                    let function = args
+                        .first()
+                        .map(|a| self.eval(a, ctx, depth + 1))
+                        .unwrap_or(Ty::Unknown);
+                    match function.unwrapped() {
+                        Ty::Function(_, result) => *result,
+                        _ => Ty::Unknown,
+                    }
+                }
                 Some("#payload") => match (path.get(1), path.get(2), args.first()) {
                     (Some(case), Some(index), Some(subject)) => {
                         let subject = self.eval(subject, ctx, depth + 1).unwrapped();
@@ -1345,7 +1460,8 @@ impl<'m> SwiftResolver<'m> {
                         return self.subscript_value(&base, qualifier, ctx, depth + 1);
                     }
                 }
-                self.call_outcome(*form, name, qualifier, receiver.as_deref(), ctx, depth + 1)
+                let args = CallArgs::labelled(qualifier);
+                self.call_outcome(*form, name, &args, receiver.as_deref(), ctx, depth + 1)
                     .value
             }
             TypeExpr::Field { base, name } => {
@@ -1581,6 +1697,7 @@ impl<'m> SwiftResolver<'m> {
                     return Ty::optional(value.clone())
                 }
                 ("Dictionary", "filter", _) => return base.clone(),
+                ("Set", "filter", _) => return base.clone(),
                 (type_name, _, _) if std_swift::is_string(type_name) => {
                     match std_swift::string_member(name) {
                         Some(Gives::String) => return Ty::ext("String"),
@@ -1589,6 +1706,10 @@ impl<'m> SwiftResolver<'m> {
                     }
                     if matches!(name, "split" | "components") {
                         return Ty::array(Ty::ext("String"));
+                    }
+                    // A part of a string is a string again.
+                    if std_swift::sequence_member(name) == Some(Gives::Elements) {
+                        return Ty::ext("Substring");
                     }
                 }
                 _ => {}
@@ -1608,7 +1729,13 @@ impl<'m> SwiftResolver<'m> {
             Some(Gives::Enumerated) => Ty::Ext("EnumeratedSequence".to_string(), vec![element]),
             Some(Gives::Int) => Ty::ext("Int"),
             Some(Gives::Bool) => Ty::ext("Bool"),
-            Some(Gives::String) => Ty::ext("String"),
+            // `joined` gives text when the elements are text.
+            Some(Gives::String) => match &element {
+                Ty::Ext(name, _) if std_swift::is_string(name) || name == "Character" => {
+                    Ty::ext("String")
+                }
+                _ => Ty::Unknown,
+            },
             None => Ty::Unknown,
         }
     }
@@ -1684,12 +1811,12 @@ impl<'m> SwiftResolver<'m> {
         else {
             return Ty::Unknown;
         };
-        let outcome =
-            self.call_outcome(*form, name, qualifier, receiver.as_deref(), ctx, depth + 1);
+        let args = CallArgs::labelled(qualifier);
+        let outcome = self.call_outcome(*form, name, &args, receiver.as_deref(), ctx, depth + 1);
         match outcome.callee {
             Callee::Function(sym, callee_ctx) => {
                 let facts = &self.m.symbols[sym].facts;
-                let Some(map) = align(&shapes(facts), qualifier) else {
+                let Some(map) = self.alignment(sym, qualifier, &callee_ctx, depth) else {
                     return Ty::Unknown;
                 };
                 match map.get(index).and_then(|&p| facts.params.get(p)) {
@@ -1807,7 +1934,7 @@ impl<'m> SwiftResolver<'m> {
         &self,
         form: CallForm,
         name: &str,
-        labels: &[String],
+        args: &CallArgs,
         receiver: Option<&TypeExpr>,
         ctx: &Ctx,
         depth: u32,
@@ -1818,13 +1945,22 @@ impl<'m> SwiftResolver<'m> {
         match (form, receiver) {
             (CallForm::Method | CallForm::Path, Some(receiver)) => {
                 let ty = self.eval(receiver, ctx, depth + 1);
-                self.member_call(&ty, name, labels, ctx, depth + 1)
+                self.member_call(&ty, name, args, ctx, depth + 1)
             }
             (CallForm::Method | CallForm::Path, None) => Outcome::unlinked(
                 Label::Unknown,
                 format!("nothing states the type `.{name}` is a member of"),
             ),
-            _ => self.free_call(name, labels, ctx, depth + 1),
+            // `@Name(…)`: the initializer of the type the attribute names.
+            (CallForm::New, _) => match self.type_named(name, &[], ctx, depth) {
+                Some(ty) => self.init_call(&ty, args, ctx, depth + 1),
+                None => Outcome {
+                    decision: self.absent(name, format!("no type `{name}` is in scope")),
+                    value: Ty::Unknown,
+                    callee: Callee::None,
+                },
+            },
+            _ => self.free_call(name, args, ctx, depth + 1),
         }
     }
 
@@ -1874,7 +2010,7 @@ impl<'m> SwiftResolver<'m> {
     }
 
     /// `name(…)`: a bare name.
-    fn free_call(&self, name: &str, labels: &[String], ctx: &Ctx, depth: u32) -> Outcome {
+    fn free_call(&self, name: &str, args: &CallArgs, ctx: &Ctx, depth: u32) -> Outcome {
         // Functions and types declared in the enclosing functions.
         let mut current = ctx.sym;
         let mut guard = 0;
@@ -1886,7 +2022,7 @@ impl<'m> SwiftResolver<'m> {
                     .filter(|&s| self.is_function(s) || self.m.symbols[s].kind.is_type())
                     .collect();
                 if !found.is_empty() {
-                    return self.call_named(&found, name, labels, ctx, "local", depth);
+                    return self.call_named(&found, name, args, ctx, "local", depth);
                 }
             }
             current = self.m.symbols[sym].parent;
@@ -1898,11 +2034,11 @@ impl<'m> SwiftResolver<'m> {
         // `T(…)`, `Self(…)`: an initializer of what the name stands for.
         if name == "Self" {
             if let Some(ty) = &ctx.self_ty {
-                return self.init_call(ty, labels, ctx, depth);
+                return self.init_call(ty, args, ctx, depth);
             }
         }
         if let Some(param) = self.generic_param(name, ctx, depth) {
-            return self.init_call(&param, labels, ctx, depth);
+            return self.init_call(&param, args, ctx, depth);
         }
         // Members of the enclosing types: implicit `self`. The innermost
         // type that has the name decides.
@@ -1910,7 +2046,7 @@ impl<'m> SwiftResolver<'m> {
             let innermost = level == 0;
             let want_static = if innermost { ctx.is_static } else { Some(true) };
             let levels = self.method_levels(enclosing, name, ctx.file);
-            let pick = self.pick(&levels, labels, want_static);
+            let pick = self.pick(&levels, args, want_static, Some(enclosing), depth);
             if let Some(outcome) = self.picked(
                 pick,
                 name,
@@ -1923,7 +2059,7 @@ impl<'m> SwiftResolver<'m> {
                 return outcome;
             }
             if let Some(nested) = self.member_type_named(enclosing, name, ctx, depth) {
-                return self.init_call(&nested, labels, ctx, depth);
+                return self.init_call(&nested, args, ctx, depth);
             }
             if self.find_field(enclosing, name, ctx.file).is_some() {
                 return Outcome::unlinked(
@@ -1941,7 +2077,7 @@ impl<'m> SwiftResolver<'m> {
                     .filter(|&s| self.is_function(s) || self.m.symbols[s].kind.is_type())
                     .collect();
                 if !found.is_empty() {
-                    return self.call_named(&found, name, labels, ctx, "module-level", depth);
+                    return self.call_named(&found, name, args, ctx, "module-level", depth);
                 }
             }
             if self.modules[module].vars.contains_key(name) {
@@ -1952,7 +2088,7 @@ impl<'m> SwiftResolver<'m> {
             }
         }
         if let Some(ty) = self.type_named(name, &[], ctx, depth) {
-            return self.init_call(&ty, labels, ctx, depth);
+            return self.init_call(&ty, args, ctx, depth);
         }
         Outcome {
             decision: self.absent(name, format!("no definition of `{name}` is in scope")),
@@ -1970,7 +2106,7 @@ impl<'m> SwiftResolver<'m> {
         &self,
         found: &[SymId],
         name: &str,
-        labels: &[String],
+        args: &CallArgs,
         ctx: &Ctx,
         how: &str,
         depth: u32,
@@ -1986,7 +2122,7 @@ impl<'m> SwiftResolver<'m> {
             .filter(|&s| self.is_function(s))
             .collect();
         if !functions.is_empty() {
-            let pick = self.pick(&[functions], labels, None);
+            let pick = self.pick(&[functions], args, None, None, depth);
             let fits = matches!(pick, Pick::One(_) | Pick::Many(_));
             if fits || types.is_empty() {
                 if let Some(outcome) = self.picked(
@@ -2011,7 +2147,7 @@ impl<'m> SwiftResolver<'m> {
                 value: Ty::Unknown,
                 callee: Callee::None,
             },
-            ty => self.init_call(&ty, labels, ctx, depth),
+            ty => self.init_call(&ty, args, ctx, depth),
         }
     }
 
@@ -2020,7 +2156,7 @@ impl<'m> SwiftResolver<'m> {
         &self,
         receiver: &Ty,
         name: &str,
-        labels: &[String],
+        args: &CallArgs,
         ctx: &Ctx,
         depth: u32,
     ) -> Outcome {
@@ -2033,9 +2169,9 @@ impl<'m> SwiftResolver<'m> {
                 value: Ty::Unknown,
                 callee: Callee::None,
             },
-            Ty::Meta(inner) => self.static_call(inner, name, labels, ctx, depth),
+            Ty::Meta(inner) => self.static_call(inner, name, args, ctx, depth),
             Ty::Repo(..) | Ty::Ext(..) | Ty::Bound(..) => {
-                self.instance_call(receiver, name, labels, ctx, depth)
+                self.instance_call(receiver, name, args, ctx, depth)
             }
             Ty::Tuple(_) | Ty::Function(..) => Outcome::unlinked(
                 Label::Unknown,
@@ -2048,17 +2184,17 @@ impl<'m> SwiftResolver<'m> {
         &self,
         receiver: &Ty,
         name: &str,
-        labels: &[String],
+        args: &CallArgs,
         ctx: &Ctx,
         depth: u32,
     ) -> Outcome {
         if name == "init" {
             // `self.init(…)`, `super.init(…)`.
-            return self.init_call(receiver, labels, ctx, depth);
+            return self.init_call(receiver, args, ctx, depth);
         }
         let described = self.describe_ty(receiver);
         let levels = self.method_levels(receiver, name, ctx.file);
-        let pick = self.pick(&levels, labels, Some(false));
+        let pick = self.pick(&levels, args, Some(false), Some(receiver), depth);
         let unfit = matches!(pick, Pick::Unfit(_));
         if !unfit {
             if let Some(outcome) = self.picked(
@@ -2080,7 +2216,7 @@ impl<'m> SwiftResolver<'m> {
             );
         }
         if unfit {
-            let pick = self.pick(&levels, labels, Some(false));
+            let pick = self.pick(&levels, args, Some(false), Some(receiver), depth);
             if let Some(outcome) = self.picked(
                 pick,
                 name,
@@ -2095,7 +2231,7 @@ impl<'m> SwiftResolver<'m> {
         }
         // Not a member the repository defines: the library's, if the type
         // has any.
-        let value = self.library_member(receiver, name, labels, ctx, depth);
+        let value = self.library_member(receiver, name, &args.labels, ctx, depth);
         let callee = match receiver {
             Ty::Ext(type_name, args) if type_name == "Optional" && args.len() == 1 => {
                 Callee::Sequence(args[0].clone())
@@ -2127,21 +2263,14 @@ impl<'m> SwiftResolver<'m> {
 
     /// `Type.name(…)`: a static method, an initializer, a nested type or an
     /// enum case.
-    fn static_call(
-        &self,
-        ty: &Ty,
-        name: &str,
-        labels: &[String],
-        ctx: &Ctx,
-        depth: u32,
-    ) -> Outcome {
+    fn static_call(&self, ty: &Ty, name: &str, args: &CallArgs, ctx: &Ctx, depth: u32) -> Outcome {
         if name == "init" {
-            return self.init_call(ty, labels, ctx, depth);
+            return self.init_call(ty, args, ctx, depth);
         }
-        if let Ty::Ext(type_name, args) = ty {
-            if type_name == "Optional" && args.len() == 1 && !matches!(name, "some" | "none") {
+        if let Ty::Ext(type_name, wrapped) = ty {
+            if type_name == "Optional" && wrapped.len() == 1 && !matches!(name, "some" | "none") {
                 // `.member` where an optional is expected: the wrapped type's.
-                return self.static_call(&args[0], name, labels, ctx, depth);
+                return self.static_call(&wrapped[0], name, args, ctx, depth);
             }
         }
         let described = self.describe_ty(ty);
@@ -2161,7 +2290,7 @@ impl<'m> SwiftResolver<'m> {
             }
         }
         let levels = self.method_levels(ty, name, ctx.file);
-        let pick = self.pick(&levels, labels, Some(true));
+        let pick = self.pick(&levels, args, Some(true), Some(ty), depth);
         if let Some(outcome) = self.picked(
             pick,
             name,
@@ -2174,7 +2303,7 @@ impl<'m> SwiftResolver<'m> {
             return outcome;
         }
         if let Some(nested) = self.member_type_named(ty, name, ctx, depth) {
-            return self.init_call(&nested, labels, ctx, depth);
+            return self.init_call(&nested, args, ctx, depth);
         }
         if self.find_field(ty, name, ctx.file).is_some() {
             return Outcome::unlinked(
@@ -2204,7 +2333,7 @@ impl<'m> SwiftResolver<'m> {
     /// `Type(…)`: an initializer. Links to the initializer the labels
     /// single out, or to the type when the compiler writes the initializer
     /// (memberwise, default, inherited).
-    fn init_call(&self, ty: &Ty, labels: &[String], ctx: &Ctx, depth: u32) -> Outcome {
+    fn init_call(&self, ty: &Ty, args: &CallArgs, ctx: &Ctx, depth: u32) -> Outcome {
         let described = self.describe_ty(ty);
         match ty {
             Ty::Repo(sym, _) if !self.is_protocol(&TypeKey::Repo(*sym)) => {
@@ -2213,9 +2342,13 @@ impl<'m> SwiftResolver<'m> {
                 let fit: Vec<SymId> = declared
                     .iter()
                     .copied()
-                    .filter(|&s| self.fits(s, labels))
+                    .filter(|&s| self.accepts(s, Some(ty), args, depth))
                     .collect();
-                if let [only] = fit.as_slice() {
+                // The memberwise initializer of a struct takes these
+                // arguments too: then the labels do not say which it is.
+                let memberwise = !self.m.symbols[*sym].facts.labels.is_empty()
+                    && self.accepts(*sym, Some(ty), args, depth);
+                if let ([only], false) = (fit.as_slice(), memberwise) {
                     return Outcome {
                         decision: self.linked(
                             *only,
@@ -2227,14 +2360,17 @@ impl<'m> SwiftResolver<'m> {
                         callee: Callee::Function(*only, self.member_ctx(*only, Some(ty))),
                     };
                 }
-                if fit.is_empty() {
+                if fit.is_empty() && !memberwise {
                     // An initializer an extension of one of its protocols adds.
                     let lineage = self.lineage(&key);
                     let added: Vec<SymId> = lineage
                         .protocols
                         .iter()
                         .flat_map(|p| self.members_named(p, "init", ctx.file))
-                        .filter(|&s| self.m.symbols[s].parent.is_none() && self.fits(s, labels))
+                        .filter(|&s| {
+                            self.m.symbols[s].parent.is_none()
+                                && self.accepts(s, Some(ty), args, depth)
+                        })
                         .collect();
                     match added.as_slice() {
                         [] => {}
@@ -2311,7 +2447,7 @@ impl<'m> SwiftResolver<'m> {
             Ty::Repo(..) | Ty::Bound(..) => {
                 // A protocol's requirement, or what its extensions add.
                 let levels = self.method_levels(ty, "init", ctx.file);
-                let pick = self.pick(&levels, labels, None);
+                let pick = self.pick(&levels, args, None, Some(ty), depth);
                 let mut outcome = self
                     .picked(
                         pick,
@@ -2333,6 +2469,22 @@ impl<'m> SwiftResolver<'m> {
                 outcome.value = ty.clone();
                 outcome
             }
+            Ty::Ext(type_name, wrapped) if type_name == "Optional" && wrapped.len() == 1 => {
+                // `.init(…)` where an optional is expected: the wrapped
+                // type's initializer, unless it may be `Optional(value)`.
+                if args.labels.len() == 1 && args.labels[0] == "_" {
+                    let mut outcome = Outcome::unlinked(
+                        Label::Unknown,
+                        format!(
+                            "`init` with one unlabelled argument may be `Optional`'s or `{}`'s",
+                            self.describe_ty(&wrapped[0])
+                        ),
+                    );
+                    outcome.value = ty.clone();
+                    return outcome;
+                }
+                self.init_call(&wrapped[0], args, ctx, depth)
+            }
             Ty::Ext(type_name, _) => {
                 // An initializer an extension adds to a library type cannot
                 // be told from the library's own by its labels.
@@ -2340,7 +2492,7 @@ impl<'m> SwiftResolver<'m> {
                     .method_levels(ty, "init", ctx.file)
                     .into_iter()
                     .flatten()
-                    .filter(|&s| self.fits(s, labels))
+                    .filter(|&s| self.accepts(s, Some(ty), args, depth))
                     .collect();
                 let mut decision = if added.is_empty() {
                     if std_swift::is_concrete(type_name) {
@@ -2404,11 +2556,24 @@ impl<'m> SwiftResolver<'m> {
 
     pub fn resolve(&self, call: &CallRow) -> Decision {
         let ctx = self.ctx_for_call(call);
-        let labels = parse_labels(call.qualifier.as_deref());
         let name = call.callee_name.as_str();
-        match (call.form, &call.receiver_type) {
-            (CallForm::Method | CallForm::Path, receiver) => {
-                self.call_outcome(call.form, name, &labels, receiver.as_ref(), &ctx, 0)
+        // `#call(receiver, arguments…)`: the parser read some argument types.
+        let (receiver, written): (Option<&TypeExpr>, &[TypeExpr]) = match &call.receiver_type {
+            Some(TypeExpr::Named { path, args }) if path.len() == 1 && path[0] == "#call" => {
+                match args.split_first() {
+                    Some((receiver, rest)) => ((!receiver.is_unknown()).then_some(receiver), rest),
+                    None => (None, &[]),
+                }
+            }
+            other => (other.as_ref(), &[]),
+        };
+        let args = CallArgs {
+            labels: parse_labels(call.qualifier.as_deref()),
+            types: written.iter().map(|t| self.eval(t, &ctx, 1)).collect(),
+        };
+        match (call.form, receiver) {
+            (CallForm::Method | CallForm::Path | CallForm::New, receiver) => {
+                self.call_outcome(call.form, name, &args, receiver, &ctx, 0)
                     .decision
             }
             // A call through a local: a closure, or a value with
@@ -2417,7 +2582,7 @@ impl<'m> SwiftResolver<'m> {
                 Label::Local,
                 format!("`{name}` is a local value that is called"),
             ),
-            (_, None) => self.free_call(name, &labels, &ctx, 0).decision,
+            (_, None) => self.free_call(name, &args, &ctx, 0).decision,
         }
     }
 }

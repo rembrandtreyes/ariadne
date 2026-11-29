@@ -646,6 +646,188 @@ fn a_function_named_with_its_labels_links_to_it() {
     links(&rows, 5, "init", "Name.init@2");
 }
 
+#[test]
+fn overloads_are_told_apart_by_argument_types_where_they_are_readable() {
+    let rows = one("struct Index {}\n\
+         struct Stack {\n\
+         \x20 func remove(at position: Int) {}\n\
+         \x20 func remove(at index: Index) {}\n\
+         \x20 func remove(at name: String) {}\n\
+         }\n\
+         func use(s: Stack, i: Int, index: Index, text: String, other: Elsewhere) {\n\
+         \x20 s.remove(at: i)\n\
+         \x20 s.remove(at: index)\n\
+         \x20 s.remove(at: text)\n\
+         \x20 s.remove(at: Index())\n\
+         \x20 s.remove(at: 3)\n\
+         \x20 s.remove(at: other)\n\
+         }\n");
+    links(&rows, 8, "remove", "Stack.remove@3");
+    links(&rows, 9, "remove", "Stack.remove@4");
+    links(&rows, 10, "remove", "Stack.remove@5");
+    links(&rows, 11, "remove", "Stack.remove@4");
+    // A literal can be any type that is written as one; a type the
+    // repository does not define says nothing either.
+    unlinked(&rows, 12, "remove", "ambiguous");
+    unlinked(&rows, 13, "remove", "ambiguous");
+}
+
+#[test]
+fn a_function_wrapping_a_library_function_of_its_name_does_not_call_itself() {
+    let rows = one("func ioctl(_ a: Int32, _ b: Int32) -> Int32 {\n\
+         \x20 ioctl(CInt(a), UInt(b))\n\
+         }\n\
+         func twice(_ a: Int32) -> Int32 { twice(a) }\n");
+    // `UInt(b)` is not an `Int32`: the call is not of the function above.
+    let inner = row(&rows, "a.swift", 2, "ioctl");
+    assert_eq!(inner.target, None);
+    assert_ne!(
+        inner.resolution, "external",
+        "the name exists here: {inner:#?}"
+    );
+    // Recursion with the function's own types is itself.
+    links(&rows, 4, "twice", "twice@4");
+}
+
+#[test]
+fn a_trailing_closure_is_not_passed_to_a_parameter_that_is_no_function() {
+    let rows = one("struct Name {}\n\
+         struct Definition {}\n\
+         struct ArgumentSet {\n\
+         \x20 var content: [Definition]\n\
+         \x20 func first(matching name: Name) -> Definition? { nil }\n\
+         \x20 func visit(_ body: (Definition) -> Void) {}\n\
+         \x20 func use() {\n\
+         \x20   _ = content.first { _ in true }\n\
+         \x20   _ = first { _ in true }\n\
+         \x20   visit { _ in }\n\
+         \x20 }\n\
+         }\n");
+    // `Array.first(where:)`, not the method that takes a `Name`.
+    unlinked(&rows, 8, "first", "external");
+    let own = row(&rows, "a.swift", 9, "first");
+    assert_eq!(own.target, None, "{own:#?}");
+    links(&rows, 10, "visit", "ArgumentSet.visit@6");
+}
+
+#[test]
+fn a_memberwise_initializer_competes_with_one_an_extension_declares() {
+    let rows = one("struct Usage {\n\
+         \x20 var tool: String\n\
+         \x20 var sets: Group\n\
+         }\n\
+         struct Group { init(_ all: [Group]) {} }\n\
+         extension Usage {\n\
+         \x20 init(tool: String, sets: [Group]) {\n\
+         \x20   self.init(tool: tool, sets: Group(sets))\n\
+         \x20 }\n\
+         \x20 init(only group: Group) { self.init(tool: \"t\", sets: group) }\n\
+         }\n\
+         func use(groups: [Group], unknown: Elsewhere) {\n\
+         \x20 _ = Usage(tool: \"t\", sets: groups)\n\
+         \x20 _ = Usage(tool: \"t\", sets: unknown)\n\
+         \x20 _ = Usage(only: Group(groups))\n\
+         }\n");
+    // A `Group` is not a `[Group]`: the memberwise initializer, which has
+    // no definition of its own, so the type.
+    links(&rows, 8, "init", "Usage@1");
+    links(&rows, 10, "init", "Usage@1");
+    // An array: the declared one.
+    links(&rows, 13, "Usage", "Usage.init@7");
+    // Not readable: one of the two, both initializers of `Usage`.
+    links(&rows, 14, "Usage", "Usage@1");
+    links(&rows, 15, "Usage", "Usage.init@10");
+}
+
+#[test]
+fn an_attribute_with_arguments_links_to_the_initializer() {
+    let rows = one("struct Option {\n\
+         \x20 init(name: String = \"\") {}\n\
+         \x20 init(wrappedValue: Int) {}\n\
+         }\n\
+         func available() {}\n\
+         struct Command {\n\
+         \x20 @Option(name: \"n\") var count: Int\n\
+         \x20 @Option() var other: Int\n\
+         \x20 @available(*, deprecated)\n\
+         \x20 func run() {}\n\
+         }\n");
+    links(&rows, 7, "Option", "Option.init@2");
+    links(&rows, 8, "Option", "Option.init@2");
+    // `@available` is the language's, whatever the repository names so.
+    assert!(rows.iter().all(|r| r.name != "available"));
+}
+
+#[test]
+fn an_initializer_through_an_optional_context_is_the_wrapped_types() {
+    let rows = one("struct Help {\n\
+         \x20 init(_ text: String, note: String) {}\n\
+         \x20 init(_ text: String) {}\n\
+         }\n\
+         func show(help: Help?) {}\n\
+         struct Holder {\n\
+         \x20 var help: Help?\n\
+         \x20 mutating func set() {\n\
+         \x20   self.help = .init(\"a\", note: \"b\")\n\
+         \x20   show(help: .init(\"a\", note: \"b\"))\n\
+         \x20   show(help: .init(\"a\"))\n\
+         \x20 }\n\
+         }\n");
+    links(&rows, 9, "init", "Help.init@2");
+    links(&rows, 10, "init", "Help.init@2");
+    // One unlabelled argument: `Optional(value)` is possible too.
+    unlinked(&rows, 11, "init", "unknown");
+}
+
+#[test]
+fn a_closure_returning_an_implicit_member_uses_the_declared_result() {
+    let rows = one("struct Key {}\n\
+         struct ArgumentSet {\n\
+         \x20 static func flag(key: Key) -> ArgumentSet { ArgumentSet() }\n\
+         }\n\
+         struct Parsed {\n\
+         \x20 init(_ make: (Key) -> ArgumentSet) {}\n\
+         }\n\
+         struct Flag {\n\
+         \x20 init(parsed: Parsed) {}\n\
+         \x20 init() {\n\
+         \x20   self.init(parsed: .init { key in .flag(key: key) })\n\
+         \x20 }\n\
+         \x20 init(other: Int) {\n\
+         \x20   self.init(parsed: .init { key in\n\
+         \x20     return .flag(key: key)\n\
+         \x20   })\n\
+         \x20 }\n\
+         }\n");
+    // `self.init(parsed:)` and the `.init { … }` passed to it.
+    let inits: Vec<Option<&str>> = rows
+        .iter()
+        .filter(|r| r.line == 11 && r.name == "init")
+        .map(|r| r.target.as_deref())
+        .collect();
+    assert_eq!(inits, [Some("Flag.init@9"), Some("Parsed.init@6")]);
+    links(&rows, 11, "flag", "ArgumentSet.flag@3");
+    links(&rows, 15, "flag", "ArgumentSet.flag@3");
+}
+
+#[test]
+fn an_extension_of_a_library_protocol_reaches_a_caught_error() {
+    let rows = one("extension Error {\n\
+         \x20 func describe() -> String { \"e\" }\n\
+         }\n\
+         struct Failure: Error {}\n\
+         func run(e: Error, f: Failure) {\n\
+         \x20 do { try risky() } catch { _ = error.describe() }\n\
+         \x20 _ = e.describe()\n\
+         \x20 _ = f.describe()\n\
+         }\n\
+         extension Failure { func again() -> String { describe() } }\n");
+    links(&rows, 6, "describe", "Error.describe@2");
+    links(&rows, 7, "describe", "Error.describe@2");
+    links(&rows, 8, "describe", "Error.describe@2");
+    links(&rows, 10, "describe", "Error.describe@2");
+}
+
 // ---------------------------------------------------------------------------
 // Outside the repository, values, cases
 // ---------------------------------------------------------------------------
