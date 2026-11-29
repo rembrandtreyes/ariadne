@@ -177,7 +177,7 @@ _TS_FUNCTION_INIT = re.compile(
 def _balanced(text, pos, open_ch, close_ch):
     """Index just past the bracket group starting at text[pos], or -1."""
     depth = 0
-    for i in range(pos, min(len(text), pos + 400)):
+    for i in range(pos, min(len(text), pos + 2000)):
         ch = text[i]
         if ch == open_ch:
             depth += 1
@@ -241,6 +241,7 @@ class Oracle:
         for defs in self.defs_by_path.values():
             defs.sort(key=lambda d: (d[0], d[1]))
         self._function_like = {}
+        self._ranges = {}
 
     def _to_char_columns(self, doc):
         """Rewrite occurrence columns as character indexes.
@@ -328,6 +329,17 @@ class Oracle:
         tail = self.after(path, occ.end_line, occ.end_col, 200)
         stripped = tail.lstrip(" \t")
         if stripped.startswith("("):
+            if self.language == "typescript":
+                # `name(params) { … }` in an object literal defines a method;
+                # the compiler reports it as a reference to the interface
+                # member it implements.
+                long_tail = self.after(path, occ.end_line, occ.end_col, 2000)
+                start = long_tail.index("(")
+                end = _balanced(long_tail, start, "(", ")")
+                if end > 0:
+                    rest = long_tail[end:].split("\n", 1)[0]
+                    if rest.lstrip().startswith("{") or re.match(r"\s*:[^;=?]*\{\s*$", rest):
+                        return False
             return True
         if self.language == "rust":
             match = re.match(r"\s*::\s*<", tail)
@@ -343,6 +355,52 @@ class Oracle:
                 return end > 0 and tail[end:].lstrip(" \t").startswith("(")
         return False
 
+    def _initializer_range(self, path, line, col):
+        """Extent of `name = (…) => { … }` when the indexer gives no range.
+
+        From the name to the end of the function body, found by matching
+        brackets; an expression body ends at the first line break outside
+        brackets.
+        """
+        lines = self.lines.get(path)
+        if lines is None:
+            return None
+        depth = 0
+        seen_arrow = False
+        row, pos = line, col
+        quote = None
+        while row < len(lines) and row < line + 2000:
+            text = lines[row]
+            while pos < len(text):
+                ch = text[pos]
+                if quote:
+                    if ch == "\\":
+                        pos += 1
+                    elif ch == quote:
+                        quote = None
+                elif ch in "\"'`":
+                    quote = ch
+                elif text.startswith("//", pos):
+                    break
+                elif ch in "([{":
+                    depth += 1
+                elif ch in ")]}":
+                    depth -= 1
+                    if depth < 0:
+                        return (line, col, row, pos)
+                    if depth == 0 and ch == "}" and seen_arrow:
+                        return (line, col, row, pos + 1)
+                elif text.startswith("=>", pos) or text.startswith("function", pos):
+                    seen_arrow = seen_arrow or depth == 0
+                pos += 1
+            if quote in ("'", '"'):
+                quote = None
+            if depth == 0 and seen_arrow and not text.rstrip().endswith(("=>", ",", "(", "?", ":", "&&", "||")):
+                return (line, col, row, len(text))
+            row += 1
+            pos = 0
+        return None
+
     def enclosing_function(self, path, line, col):
         """Innermost function-like definition whose body contains the position."""
         best = None
@@ -350,7 +408,14 @@ class Oracle:
         for dline, dcol, _end, key, enclosing in self.defs_by_path.get(path, ()):
             if dline > line:
                 break
-            if enclosing is None or not self.function_like(key):
+            if not self.function_like(key):
+                continue
+            if enclosing is None and self.language == "typescript":
+                cache = self._ranges.setdefault(path, {})
+                if (dline, dcol) not in cache:
+                    cache[(dline, dcol)] = self._initializer_range(path, dline, dcol)
+                enclosing = cache[(dline, dcol)]
+            if enclosing is None:
                 continue
             sl, sc, el, ec = enclosing
             if (sl, sc) <= (line, col) <= (el, ec):

@@ -6,6 +6,7 @@
 //! The resolver never picks one of several same-named definitions by
 //! proximity or file order.
 
+mod ecma;
 pub mod generic;
 pub mod macros;
 pub mod model;
@@ -163,6 +164,13 @@ pub fn resolve_calls(db: &Database) -> anyhow::Result<()> {
         .iter()
         .any(|f| f.language == Some(Language::Python));
     let python = has_python.then(|| python::PythonResolver::new(&model));
+    let has_ecma = model.files.iter().any(|f| {
+        matches!(
+            f.language,
+            Some(Language::JavaScript | Language::TypeScript)
+        )
+    });
+    let ecma = has_ecma.then(|| ecma::EcmaResolver::new(&model));
     let generic = generic::GenericResolver::new(&model);
 
     let mut stmt = conn.prepare(
@@ -181,6 +189,10 @@ pub fn resolve_calls(db: &Database) -> anyhow::Result<()> {
             },
             Some(Language::Python) if call.structured => match &python {
                 Some(python) => python.resolve(call),
+                None => generic.resolve(call),
+            },
+            Some(Language::JavaScript | Language::TypeScript) if call.structured => match &ecma {
+                Some(ecma) => ecma.resolve(call),
                 None => generic.resolve(call),
             },
             _ => generic.resolve(call),

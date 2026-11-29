@@ -1340,12 +1340,20 @@ impl<'m> RustResolver<'m> {
         let module = self.module_of(s.file, &s.facts.module);
         // `Self` is the impl's target type; generic parameters of the impl
         // take the receiver's arguments.
+        // A generic parameter in a return type stands for whatever the call
+        // supplies. Without that, only its name is known: keep it out of
+        // scope so it evaluates to unknown rather than to its bounds.
         let base_ctx = Ctx {
             module,
             func: Some(callee),
             self_ty: Ty::Unknown,
             subst: Vec::new(),
-            type_params: s.facts.type_params.clone(),
+            type_params: s
+                .facts
+                .type_params
+                .iter()
+                .map(|(name, _)| (name.clone(), Vec::new()))
+                .collect(),
         };
         let mut subst = Vec::new();
         let owner_ty = match (&s.facts.owner, &self_ty) {

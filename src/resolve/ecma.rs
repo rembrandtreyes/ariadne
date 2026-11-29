@@ -1,0 +1,1498 @@
+//! JavaScript and TypeScript call resolution.
+//!
+//! Names resolve through the module they are written in: definitions,
+//! module-level values and import bindings, following re-exports. Member
+//! calls resolve through the receiver's class or interface and what it
+//! extends or implements. A call is linked only when that evidence singles
+//! out one definition.
+
+use std::collections::{HashMap, HashSet};
+use std::path::Path;
+
+use crate::parse::types::{BindingKind, CallForm, FieldKind, Language, ParsedBinding, TypeExpr};
+
+use super::model::{CallRow, FileIdx, Kind, Model, SymId};
+use super::{Decision, Label};
+
+const MAX_DEPTH: u32 = 20;
+
+#[derive(Debug, Clone, PartialEq)]
+enum Ty {
+    /// A value of a class, interface or object type defined here.
+    Instance {
+        sym: SymId,
+        args: Vec<Ty>,
+    },
+    /// A class as a value: `new` makes an instance.
+    Class(SymId),
+    /// `super` inside a member of this class.
+    Super(SymId),
+    Function(SymId),
+    /// A module namespace; `None` when the module is outside the repository.
+    Module(Option<FileIdx>),
+    Array(Box<Ty>),
+    Promise(Box<Ty>),
+    Map(Box<Ty>, Box<Ty>),
+    Tuple(Vec<Ty>),
+    /// One of several types.
+    Union(Vec<Ty>),
+    /// All of several types at once (an intersection, or a type parameter's
+    /// constraints).
+    All(Vec<Ty>),
+    /// A function type.
+    Fn {
+        params: Vec<Ty>,
+        ret: Box<Ty>,
+    },
+    External(String),
+    Unknown,
+}
+
+#[derive(Clone)]
+struct Ctx {
+    file: FileIdx,
+    class: Option<SymId>,
+    func: Option<SymId>,
+    subst: Vec<(String, Ty)>,
+    /// True inside the body of the declaring function, where a type
+    /// parameter is known by its constraint. Seen from a caller it stands
+    /// for whatever the call supplies, which is not known here.
+    inside: bool,
+}
+
+/// What a name on a type refers to.
+enum Member {
+    /// A method, or a field initialised with a function.
+    Method(SymId),
+    /// A field holding a value.
+    Field(SymId, TypeExpr),
+}
+
+enum Named {
+    Syms(Vec<SymId>),
+    Value(Ty),
+    External(String),
+    None,
+}
+
+pub struct EcmaResolver<'m> {
+    m: &'m Model,
+    /// Top-level definitions by file and name.
+    top: HashMap<FileIdx, HashMap<String, Vec<SymId>>>,
+    module_vars: HashMap<FileIdx, HashMap<String, TypeExpr>>,
+    bindings: HashMap<FileIdx, HashMap<String, usize>>,
+    globs: HashMap<FileIdx, Vec<usize>>,
+    /// Fields by owner; the flag says the type was declared.
+    fields: HashMap<SymId, HashMap<String, (TypeExpr, bool)>>,
+    /// Definitions written directly inside another, by name.
+    members: HashMap<SymId, HashMap<String, Vec<SymId>>>,
+    parents: HashMap<SymId, Vec<TypeExpr>>,
+    /// Import specifier → file, per importing file.
+    specifiers: HashMap<FileIdx, HashMap<String, Option<FileIdx>>>,
+}
+
+fn is_ecma(language: Option<Language>) -> bool {
+    matches!(language, Some(Language::JavaScript | Language::TypeScript))
+}
+
+impl<'m> EcmaResolver<'m> {
+    pub fn new(model: &'m Model) -> Self {
+        let mut resolver = Self {
+            m: model,
+            top: HashMap::new(),
+            module_vars: HashMap::new(),
+            bindings: HashMap::new(),
+            globs: HashMap::new(),
+            fields: HashMap::new(),
+            members: HashMap::new(),
+            parents: HashMap::new(),
+            specifiers: HashMap::new(),
+        };
+        for (file, info) in model.files.iter().enumerate() {
+            if !is_ecma(info.language) {
+                continue;
+            }
+            for &sym in &info.symbols {
+                let s = &model.symbols[sym];
+                if s.kind == Kind::Module {
+                    continue;
+                }
+                match s.parent {
+                    None => resolver
+                        .top
+                        .entry(file)
+                        .or_default()
+                        .entry(s.name.clone())
+                        .or_default()
+                        .push(sym),
+                    Some(parent) => resolver
+                        .members
+                        .entry(parent)
+                        .or_default()
+                        .entry(s.name.clone())
+                        .or_default()
+                        .push(sym),
+                }
+            }
+            for (i, binding) in info.bindings.iter().enumerate() {
+                if binding.kind == BindingKind::Glob {
+                    resolver.globs.entry(file).or_default().push(i);
+                } else {
+                    resolver
+                        .bindings
+                        .entry(file)
+                        .or_default()
+                        .insert(binding.name.clone(), i);
+                }
+            }
+            for field in &info.fields {
+                match field.owner_index.and_then(|i| info.symbols.get(i)) {
+                    Some(&owner) => {
+                        resolver
+                            .fields
+                            .entry(owner)
+                            .or_default()
+                            .entry(field.name.clone())
+                            .or_insert_with(|| (field.ty.clone(), field.kind == FieldKind::Field));
+                    }
+                    None => {
+                        resolver
+                            .module_vars
+                            .entry(file)
+                            .or_default()
+                            .insert(field.name.clone(), field.ty.clone());
+                    }
+                }
+            }
+            for heritage in &info.heritage {
+                if let Some(&child) = heritage.child_index.and_then(|i| info.symbols.get(i)) {
+                    resolver
+                        .parents
+                        .entry(child)
+                        .or_default()
+                        .push(heritage.parent.clone());
+                }
+            }
+            if let Some(rows) = model.imports.get(&file) {
+                for row in rows {
+                    let entry = resolver
+                        .specifiers
+                        .entry(file)
+                        .or_default()
+                        .entry(row.module_path.clone())
+                        .or_insert(None);
+                    if entry.is_none() {
+                        *entry = row.resolved_file;
+                    }
+                }
+            }
+        }
+        resolver
+    }
+
+    // ------------------------------------------------------------------
+    // Modules and names
+    // ------------------------------------------------------------------
+
+    /// The file an import specifier names, or `None` when it is outside the
+    /// repository.
+    fn module_file(&self, from: FileIdx, specifier: &str) -> Option<FileIdx> {
+        if let Some(resolved) = self.specifiers.get(&from).and_then(|s| s.get(specifier)) {
+            if resolved.is_some() {
+                return *resolved;
+            }
+        }
+        if !specifier.starts_with('.') {
+            return None;
+        }
+        // A relative specifier the import phase has no row for (`require`).
+        let dir = Path::new(&self.m.files[from].path)
+            .parent()
+            .unwrap_or_else(|| Path::new(""));
+        let base = normalize(&dir.join(specifier));
+        let candidates = [
+            base.clone(),
+            format!("{base}.ts"),
+            format!("{base}.tsx"),
+            format!("{base}.js"),
+            format!("{base}.jsx"),
+            format!("{base}.mjs"),
+            format!("{base}.cjs"),
+            format!("{base}/index.ts"),
+            format!("{base}/index.tsx"),
+            format!("{base}/index.js"),
+        ];
+        candidates
+            .iter()
+            .find_map(|c| self.m.file_by_path.get(c).copied())
+    }
+
+    /// A name visible in a file: nested definitions of the enclosing
+    /// functions, top-level definitions, module-level values, imports.
+    fn lookup(&self, ctx: &Ctx, name: &str, depth: u32) -> Named {
+        let mut current = ctx.func;
+        let mut guard = 0;
+        while let Some(f) = current {
+            if let Some(nested) = self.members.get(&f).and_then(|m| m.get(name)) {
+                if self.m.symbols[f].kind.is_callable() {
+                    return Named::Syms(nested.clone());
+                }
+            }
+            current = self.m.symbols[f].parent;
+            guard += 1;
+            if guard > 32 {
+                break;
+            }
+        }
+        self.file_name(ctx.file, name, false, depth, &mut HashSet::new())
+    }
+
+    /// A name defined in, imported into, or (with `exported_only`)
+    /// exported from a file.
+    fn file_name(
+        &self,
+        file: FileIdx,
+        name: &str,
+        exported_only: bool,
+        depth: u32,
+        visited: &mut HashSet<(FileIdx, String)>,
+    ) -> Named {
+        if depth > MAX_DEPTH || !visited.insert((file, name.to_string())) {
+            return Named::None;
+        }
+        if let Some(syms) = self.top.get(&file).and_then(|t| t.get(name)) {
+            // A module-level `const` with a known value type reads as that
+            // value; functions and classes are definitions.
+            let definitions: Vec<SymId> = syms
+                .iter()
+                .copied()
+                .filter(|&s| {
+                    let kind = self.m.symbols[s].kind;
+                    kind.is_callable() || kind.is_type()
+                })
+                .collect();
+            if !definitions.is_empty() {
+                return Named::Syms(definitions);
+            }
+        }
+        if let Some(var) = self.module_vars.get(&file).and_then(|v| v.get(name)) {
+            let ctx = Ctx {
+                file,
+                class: None,
+                func: None,
+                subst: Vec::new(),
+                inside: true,
+            };
+            return Named::Value(self.eval(var, &ctx, depth + 1));
+        }
+        if let Some(&index) = self.bindings.get(&file).and_then(|b| b.get(name)) {
+            let binding = &self.m.files[file].bindings[index];
+            if !exported_only || binding.is_public {
+                return self.resolve_binding(file, binding, depth + 1, visited);
+            }
+        }
+        if exported_only || name != "default" {
+            for &index in self.globs.get(&file).map(Vec::as_slice).unwrap_or_default() {
+                let binding = &self.m.files[file].bindings[index];
+                let Some(specifier) = binding.target.first() else {
+                    continue;
+                };
+                if let Some(target) = self.module_file(file, specifier) {
+                    match self.file_name(target, name, true, depth + 1, visited) {
+                        Named::None => {}
+                        found => return found,
+                    }
+                }
+            }
+        }
+        if self.top.get(&file).is_some_and(|t| t.contains_key(name)) {
+            // A constant or variable whose value is not known.
+            return Named::Value(Ty::Unknown);
+        }
+        Named::None
+    }
+
+    fn resolve_binding(
+        &self,
+        file: FileIdx,
+        binding: &ParsedBinding,
+        depth: u32,
+        visited: &mut HashSet<(FileIdx, String)>,
+    ) -> Named {
+        let Some(specifier) = binding.target.first() else {
+            return Named::None;
+        };
+        if specifier.is_empty() {
+            // `export { local as name }`, `export default local`
+            return match binding.target.get(1) {
+                Some(local) => self.file_name(file, local, false, depth + 1, visited),
+                None => Named::None,
+            };
+        }
+        let Some(target) = self.module_file(file, specifier) else {
+            return Named::External(specifier.clone());
+        };
+        match binding.kind {
+            BindingKind::Module => Named::Value(Ty::Module(Some(target))),
+            _ => match binding.target.get(1) {
+                Some(name) => self.file_name(target, name, true, depth + 1, visited),
+                None => Named::None,
+            },
+        }
+    }
+
+    fn value_of(&self, named: Named) -> Ty {
+        match named {
+            Named::Syms(syms) => {
+                // A class or function is its own value; an interface or
+                // alias has none.
+                syms.iter()
+                    .find_map(|&sym| match self.m.symbols[sym].kind {
+                        Kind::Class | Kind::Enum => Some(Ty::Class(sym)),
+                        Kind::Function | Kind::Method => Some(Ty::Function(sym)),
+                        _ => None,
+                    })
+                    .unwrap_or(Ty::Unknown)
+            }
+            Named::Value(ty) => ty,
+            Named::External(name) => Ty::External(name),
+            Named::None => Ty::Unknown,
+        }
+    }
+
+    // ------------------------------------------------------------------
+    // Types
+    // ------------------------------------------------------------------
+
+    fn ctx_for_symbol(&self, sym: SymId, receiver: Option<(SymId, &[Ty])>) -> Ctx {
+        let s = &self.m.symbols[sym];
+        let class = receiver
+            .map(|(class, _)| class)
+            .or_else(|| self.owner_of(sym));
+        let mut subst = Vec::new();
+        if let Some((class, args)) = receiver {
+            // The declaring type's parameters take the receiver's arguments.
+            let declaring = self.owner_of(sym).unwrap_or(class);
+            for (param, arg) in self.m.symbols[declaring].facts.type_args.iter().zip(args) {
+                if let TypeExpr::Named { path, .. } = param {
+                    if path.len() == 1 && *arg != Ty::Unknown {
+                        subst.push((path[0].clone(), arg.clone()));
+                    }
+                }
+            }
+        }
+        Ctx {
+            file: s.file,
+            class,
+            func: s.kind.is_callable().then_some(sym),
+            subst,
+            inside: false,
+        }
+    }
+
+    /// The class or interface a member belongs to.
+    fn owner_of(&self, sym: SymId) -> Option<SymId> {
+        let mut current = self.m.symbols[sym].parent;
+        let mut guard = 0;
+        while let Some(parent) = current {
+            if self.m.symbols[parent].kind.is_type() {
+                return Some(parent);
+            }
+            current = self.m.symbols[parent].parent;
+            guard += 1;
+            if guard > 32 {
+                break;
+            }
+        }
+        None
+    }
+
+    fn type_param(&self, ctx: &Ctx, name: &str, depth: u32) -> Option<Ty> {
+        if let Some((_, ty)) = ctx.subst.iter().find(|(n, _)| n == name) {
+            return Some(ty.clone());
+        }
+        for sym in [ctx.func, ctx.class].into_iter().flatten() {
+            let declared = self.m.symbols[sym]
+                .facts
+                .type_params
+                .iter()
+                .any(|(n, _)| n == name);
+            if declared && !ctx.inside {
+                return Some(Ty::Unknown);
+            }
+            if let Some((_, bounds)) = self.m.symbols[sym]
+                .facts
+                .type_params
+                .iter()
+                .find(|(n, _)| n == name)
+            {
+                let bounds: Vec<Ty> = bounds
+                    .iter()
+                    .map(|b| self.eval(b, ctx, depth + 1))
+                    .filter(|t| *t != Ty::Unknown)
+                    .collect();
+                return Some(match bounds.len() {
+                    0 => Ty::Unknown,
+                    1 => bounds.into_iter().next().unwrap_or(Ty::Unknown),
+                    _ => Ty::All(bounds),
+                });
+            }
+        }
+        None
+    }
+
+    /// The type a type annotation names.
+    fn named_type(&self, path: &[String], args: &[TypeExpr], ctx: &Ctx, depth: u32) -> Ty {
+        let Some((first, rest)) = path.split_first() else {
+            return Ty::Unknown;
+        };
+        let arg = |i: usize| {
+            args.get(i)
+                .map(|a| self.eval(a, ctx, depth + 1))
+                .unwrap_or(Ty::Unknown)
+        };
+        if path.len() == 1 {
+            match first.as_str() {
+                "Self" => {
+                    return ctx
+                        .class
+                        .map(|sym| Ty::Instance {
+                            sym,
+                            args: Vec::new(),
+                        })
+                        .unwrap_or(Ty::Unknown)
+                }
+                "#super" => return ctx.class.map(Ty::Super).unwrap_or(Ty::Unknown),
+                "#fn" => {
+                    return Ty::Fn {
+                        ret: Box::new(arg(0)),
+                        params: (1..args.len()).map(arg).collect(),
+                    }
+                }
+                _ => {}
+            }
+            if let Some(param) = self.type_param(ctx, first, depth) {
+                return param;
+            }
+        }
+        // A type defined or imported here, possibly through a namespace.
+        let mut named = self.lookup(ctx, first, depth);
+        for segment in rest {
+            named = match self.value_of(named) {
+                Ty::Module(Some(file)) => {
+                    self.file_name(file, segment, true, depth + 1, &mut HashSet::new())
+                }
+                Ty::Module(None) => Named::External(segment.clone()),
+                _ => Named::None,
+            };
+        }
+        match named {
+            Named::Syms(syms) => {
+                let type_sym = syms
+                    .iter()
+                    .copied()
+                    .find(|&s| self.m.symbols[s].kind.is_type());
+                if let Some(sym) = type_sym {
+                    let evaluated: Vec<Ty> =
+                        args.iter().map(|a| self.eval(a, ctx, depth + 1)).collect();
+                    return self.instance_of(sym, evaluated, depth + 1);
+                }
+                Ty::Unknown
+            }
+            Named::External(name) => Ty::External(name),
+            Named::Value(_) | Named::None => {
+                let last = path.last().map(String::as_str).unwrap_or_default();
+                match last {
+                    "Array"
+                    | "ReadonlyArray"
+                    | "Set"
+                    | "ReadonlySet"
+                    | "Iterable"
+                    | "IterableIterator"
+                    | "Iterator"
+                    | "AsyncIterable"
+                    | "AsyncIterableIterator"
+                    | "Generator"
+                    | "AsyncGenerator"
+                    | "WeakSet" => Ty::Array(Box::new(arg(0))),
+                    "Promise" | "PromiseLike" => Ty::Promise(Box::new(arg(0))),
+                    "Awaited" => match arg(0) {
+                        Ty::Promise(inner) => *inner,
+                        other => other,
+                    },
+                    "Map" | "ReadonlyMap" | "WeakMap" | "Record" => {
+                        Ty::Map(Box::new(arg(0)), Box::new(arg(1)))
+                    }
+                    "Partial" | "Required" | "Readonly" | "NonNullable" | "Omit" | "Pick"
+                    | "Exclude" | "Extract" => arg(0),
+                    "string" | "number" | "boolean" | "bigint" | "symbol" | "object" | "any"
+                    | "unknown" | "String" | "Number" | "Boolean" | "Date" | "RegExp" | "Error"
+                    | "Function" | "Object" | "Request" | "Response" | "Headers" | "URL"
+                    | "URLSearchParams" | "Buffer" | "Uint8Array" | "ArrayBuffer" | "FormData"
+                    | "Blob" | "File" | "ReadableStream" | "WritableStream" | "AbortSignal"
+                    | "AbortController" => Ty::External(last.to_string()),
+                    _ => Ty::Unknown,
+                }
+            }
+        }
+    }
+
+    /// A value of a named type. Aliases stand for their target.
+    fn instance_of(&self, sym: SymId, args: Vec<Ty>, depth: u32) -> Ty {
+        let s = &self.m.symbols[sym];
+        if s.kind == Kind::TypeAlias {
+            if let Some(target) = &s.facts.declared_type {
+                let mut ctx = self.ctx_for_symbol(sym, None);
+                ctx.class = None;
+                for (param, arg) in s.facts.type_args.iter().zip(&args) {
+                    if let TypeExpr::Named { path, .. } = param {
+                        if path.len() == 1 && *arg != Ty::Unknown {
+                            ctx.subst.push((path[0].clone(), arg.clone()));
+                        }
+                    }
+                }
+                if depth > MAX_DEPTH {
+                    return Ty::Unknown;
+                }
+                return self.eval(target, &ctx, depth + 1);
+            }
+        }
+        Ty::Instance { sym, args }
+    }
+
+    fn eval(&self, expr: &TypeExpr, ctx: &Ctx, depth: u32) -> Ty {
+        if depth > MAX_DEPTH {
+            return Ty::Unknown;
+        }
+        match expr {
+            TypeExpr::Unknown | TypeExpr::Deref(_) => Ty::Unknown,
+            TypeExpr::Named { path, args } => self.named_type(path, args, ctx, depth),
+            TypeExpr::Item { path } => {
+                let Some((first, rest)) = path.split_first() else {
+                    return Ty::Unknown;
+                };
+                let mut value = self.value_of(self.lookup(ctx, first, depth));
+                for segment in rest {
+                    value = self.attribute(&value, segment, depth + 1);
+                }
+                value
+            }
+            TypeExpr::Call {
+                form,
+                name,
+                qualifier,
+                receiver,
+            } => match (name.as_str(), receiver) {
+                ("#value", Some(held)) => {
+                    let held = self.eval(held, ctx, depth + 1);
+                    self.call_result(&held, depth + 1)
+                }
+                ("#await", Some(inner)) => awaited(self.eval(inner, ctx, depth + 1)),
+                ("#index", Some(base)) => match self.eval(base, ctx, depth + 1) {
+                    Ty::Array(element) => *element,
+                    Ty::Map(_, value) => *value,
+                    Ty::Tuple(items) => simplify_union(items),
+                    _ => Ty::Unknown,
+                },
+                ("#param", Some(source)) => self.callback_param(source, qualifier, ctx, depth + 1),
+                (_, Some(receiver)) if *form == CallForm::Method => {
+                    let receiver = self.eval(receiver, ctx, depth + 1);
+                    self.method_result(&receiver, name, depth + 1)
+                }
+                _ => {
+                    let callee = self.value_of(self.lookup(ctx, name, depth));
+                    self.call_result(&callee, depth + 1)
+                }
+            },
+            TypeExpr::Field { base, name } => {
+                let base = self.eval(base, ctx, depth + 1);
+                self.attribute(&base, name, depth + 1)
+            }
+            TypeExpr::Inner(inner) => match self.eval(inner, ctx, depth + 1) {
+                Ty::Array(element) => *element,
+                Ty::Map(key, value) => Ty::Tuple(vec![*key, *value]),
+                _ => Ty::Unknown,
+            },
+            TypeExpr::TupleElem { base, index } => match self.eval(base, ctx, depth + 1) {
+                Ty::Tuple(items) => items.get(*index).cloned().unwrap_or(Ty::Unknown),
+                Ty::Array(element) => *element,
+                _ => Ty::Unknown,
+            },
+            TypeExpr::Tuple(items) => {
+                Ty::Tuple(items.iter().map(|i| self.eval(i, ctx, depth + 1)).collect())
+            }
+            TypeExpr::Union(items) => {
+                simplify_union(items.iter().map(|i| self.eval(i, ctx, depth + 1)).collect())
+            }
+            TypeExpr::Bound(items) => {
+                let members: Vec<Ty> = items
+                    .iter()
+                    .map(|i| self.eval(i, ctx, depth + 1))
+                    .filter(|t| *t != Ty::Unknown)
+                    .collect();
+                match members.len() {
+                    0 => Ty::Unknown,
+                    1 => members.into_iter().next().unwrap_or(Ty::Unknown),
+                    _ => Ty::All(members),
+                }
+            }
+        }
+    }
+
+    /// Type of an untyped callback parameter, from the function type the
+    /// callback must have.
+    fn callback_param(&self, source: &TypeExpr, selector: &[String], ctx: &Ctx, depth: u32) -> Ty {
+        let (Some(which), Some(position)) = (
+            selector.first(),
+            selector.get(1).and_then(|p| p.parse::<usize>().ok()),
+        ) else {
+            return Ty::Unknown;
+        };
+        let function_type = if which == "#self" {
+            self.eval(source, ctx, depth + 1)
+        } else {
+            let Ok(argument) = which.parse::<usize>() else {
+                return Ty::Unknown;
+            };
+            // Callbacks of array and promise methods receive the payload.
+            if let TypeExpr::Field { base, name } = source {
+                match self.eval(base, ctx, depth + 1) {
+                    Ty::Array(element)
+                        if argument == 0 && crate::parse::ecma::is_element_callback(name) =>
+                    {
+                        return if position == 0 { *element } else { Ty::Unknown };
+                    }
+                    Ty::Promise(inner) if argument == 0 && name == "then" => {
+                        return if position == 0 { *inner } else { Ty::Unknown };
+                    }
+                    _ => {}
+                }
+            }
+            match self.eval(source, ctx, depth + 1) {
+                Ty::Function(callee) => {
+                    let Some(param) = self.m.symbols[callee].facts.params.get(argument) else {
+                        return Ty::Unknown;
+                    };
+                    let callee_ctx = self.ctx_for_symbol(callee, None);
+                    self.eval(param, &callee_ctx, depth + 1)
+                }
+                Ty::Fn { params, .. } => params.get(argument).cloned().unwrap_or(Ty::Unknown),
+                _ => Ty::Unknown,
+            }
+        };
+        fn pick(ty: &Ty, position: usize) -> Ty {
+            match ty {
+                Ty::Fn { params, .. } => params.get(position).cloned().unwrap_or(Ty::Unknown),
+                // Every alternative must agree on the parameter.
+                Ty::Union(members) => {
+                    let found: Vec<Ty> = members
+                        .iter()
+                        .map(|m| pick(m, position))
+                        .filter(|t| *t != Ty::Unknown)
+                        .collect();
+                    match found.split_first() {
+                        Some((first, rest)) if rest.iter().all(|t| t == first) => first.clone(),
+                        _ => Ty::Unknown,
+                    }
+                }
+                _ => Ty::Unknown,
+            }
+        }
+        pick(&function_type, position)
+    }
+
+    fn call_result(&self, callee: &Ty, depth: u32) -> Ty {
+        if depth > MAX_DEPTH {
+            return Ty::Unknown;
+        }
+        match callee {
+            Ty::Class(class) => Ty::Instance {
+                sym: *class,
+                args: Vec::new(),
+            },
+            Ty::Function(function) => self.return_type(*function, None, depth + 1),
+            Ty::Fn { ret, .. } => (**ret).clone(),
+            Ty::Union(members) => simplify_union(
+                members
+                    .iter()
+                    .map(|m| self.call_result(m, depth + 1))
+                    .collect(),
+            ),
+            _ => Ty::Unknown,
+        }
+    }
+
+    fn return_type(&self, function: SymId, receiver: Option<(SymId, &[Ty])>, depth: u32) -> Ty {
+        let Some(declared) = &self.m.symbols[function].facts.declared_type else {
+            return Ty::Unknown;
+        };
+        let ctx = self.ctx_for_symbol(function, receiver);
+        self.eval(declared, &ctx, depth + 1)
+    }
+
+    /// Types a class or interface extends or implements, as symbols.
+    fn parent_types(&self, sym: SymId) -> Vec<SymId> {
+        let ctx = Ctx {
+            file: self.m.symbols[sym].file,
+            class: None,
+            func: self.m.symbols[sym]
+                .parent
+                .filter(|&p| self.m.symbols[p].kind.is_callable()),
+            subst: Vec::new(),
+            inside: true,
+        };
+        let mut out = Vec::new();
+        for parent in self
+            .parents
+            .get(&sym)
+            .map(Vec::as_slice)
+            .unwrap_or_default()
+        {
+            let mut stack = vec![self.eval(parent, &ctx, 1)];
+            while let Some(ty) = stack.pop() {
+                match ty {
+                    Ty::Instance { sym: p, .. } | Ty::Class(p) if p != sym => {
+                        if !out.contains(&p) {
+                            out.push(p);
+                        }
+                    }
+                    Ty::All(members) | Ty::Union(members) => stack.extend(members),
+                    _ => {}
+                }
+            }
+        }
+        out
+    }
+
+    fn has_external_parent(&self, sym: SymId, seen: &mut HashSet<SymId>) -> bool {
+        if !seen.insert(sym) {
+            return false;
+        }
+        let declared = self.parents.get(&sym).map(Vec::len).unwrap_or(0);
+        let resolved = self.parent_types(sym);
+        if resolved.len() < declared {
+            return true;
+        }
+        resolved
+            .into_iter()
+            .any(|p| self.has_external_parent(p, seen))
+    }
+
+    fn linearise(&self, sym: SymId, order: &mut Vec<SymId>, seen: &mut HashSet<SymId>, depth: u32) {
+        if depth > 24 || !seen.insert(sym) {
+            return;
+        }
+        order.push(sym);
+        for parent in self.parent_types(sym) {
+            self.linearise(parent, order, seen, depth + 1);
+        }
+    }
+
+    /// What `name` is on a type: the nearest declaration along the type and
+    /// what it extends or implements. A field hides a method further up.
+    fn member(&self, sym: SymId, name: &str, skip_own: bool) -> Option<Member> {
+        let mut order = Vec::new();
+        self.linearise(sym, &mut order, &mut HashSet::new(), 0);
+        let mut inferred: Option<Member> = None;
+        for (i, &owner) in order.iter().enumerate() {
+            if skip_own && i == 0 {
+                continue;
+            }
+            if let Some(found) = self.members.get(&owner).and_then(|m| m.get(name)) {
+                let callables: Vec<SymId> = found
+                    .iter()
+                    .copied()
+                    .filter(|&s| self.m.symbols[s].kind.is_callable())
+                    .collect();
+                // A getter and setter share a name; overload signatures of
+                // an interface method share a symbol in the compiler too.
+                if let Some(&first) = callables
+                    .iter()
+                    .find(|&&s| !self.has_decorator(s, "setter"))
+                    .or(callables.first())
+                {
+                    return Some(Member::Method(first));
+                }
+            }
+            if let Some((ty, declared)) = self.fields.get(&owner).and_then(|f| f.get(name)) {
+                if *declared {
+                    return Some(Member::Field(owner, ty.clone()));
+                }
+                inferred.get_or_insert(Member::Field(owner, ty.clone()));
+            }
+        }
+        inferred
+    }
+
+    fn find_member(&self, sym: SymId, name: &str, skip_own: bool) -> Option<SymId> {
+        match self.member(sym, name, skip_own) {
+            Some(Member::Method(method)) => Some(method),
+            _ => None,
+        }
+    }
+
+    fn has_decorator(&self, sym: SymId, decorator: &str) -> bool {
+        self.m.symbols[sym]
+            .decorators
+            .iter()
+            .any(|d| d == decorator)
+    }
+
+    fn find_field(&self, sym: SymId, name: &str) -> Option<(SymId, TypeExpr)> {
+        match self.member(sym, name, false) {
+            Some(Member::Field(owner, ty)) => Some((owner, ty)),
+            _ => None,
+        }
+    }
+
+    /// The value of `base.name`.
+    fn attribute(&self, base: &Ty, name: &str, depth: u32) -> Ty {
+        if depth > MAX_DEPTH {
+            return Ty::Unknown;
+        }
+        match base {
+            Ty::Module(Some(file)) => {
+                self.value_of(self.file_name(*file, name, true, depth, &mut HashSet::new()))
+            }
+            Ty::Module(None) => Ty::External(name.to_string()),
+            Ty::Instance { sym, args } => {
+                if let Some((owner, field)) = self.find_field(*sym, name) {
+                    let mut ctx = self.ctx_for_symbol(owner, Some((*sym, args)));
+                    ctx.func = None;
+                    ctx.class = Some(*sym);
+                    return self.eval(&field, &ctx, depth + 1);
+                }
+                match self.find_member(*sym, name, false) {
+                    Some(member) if self.has_decorator(member, "getter") => {
+                        self.return_type(member, Some((*sym, args)), depth + 1)
+                    }
+                    Some(member) => Ty::Function(member),
+                    None => Ty::Unknown,
+                }
+            }
+            Ty::Class(sym) | Ty::Super(sym) => match self.find_field(*sym, name) {
+                Some((owner, field)) => {
+                    let mut ctx = self.ctx_for_symbol(owner, None);
+                    ctx.func = None;
+                    ctx.class = Some(*sym);
+                    self.eval(&field, &ctx, depth + 1)
+                }
+                None => self
+                    .find_member(*sym, name, matches!(base, Ty::Super(_)))
+                    .map(Ty::Function)
+                    .unwrap_or(Ty::Unknown),
+            },
+            Ty::Union(members) => simplify_union(
+                members
+                    .iter()
+                    .map(|m| self.attribute(m, name, depth + 1))
+                    .collect(),
+            ),
+            Ty::All(members) => members
+                .iter()
+                .map(|m| self.attribute(m, name, depth + 1))
+                .find(|t| *t != Ty::Unknown)
+                .unwrap_or(Ty::Unknown),
+            _ => Ty::Unknown,
+        }
+    }
+
+    /// Result type of `receiver.name(…)`.
+    fn method_result(&self, receiver: &Ty, name: &str, depth: u32) -> Ty {
+        if depth > MAX_DEPTH {
+            return Ty::Unknown;
+        }
+        match receiver {
+            Ty::Module(Some(file)) => {
+                let callee =
+                    self.value_of(self.file_name(*file, name, true, depth, &mut HashSet::new()));
+                self.call_result(&callee, depth + 1)
+            }
+            Ty::Instance { sym, args } => match self.find_member(*sym, name, false) {
+                Some(member) => self.return_type(member, Some((*sym, args)), depth + 1),
+                None => {
+                    let held = self.attribute(receiver, name, depth + 1);
+                    self.call_result(&held, depth + 1)
+                }
+            },
+            Ty::Class(sym) | Ty::Super(sym) => {
+                match self.find_member(*sym, name, matches!(receiver, Ty::Super(_))) {
+                    Some(member) => self.return_type(member, Some((*sym, &[])), depth + 1),
+                    None => Ty::Unknown,
+                }
+            }
+            Ty::Array(element) => match name {
+                "find" | "findLast" | "at" | "pop" | "shift" => (**element).clone(),
+                "filter" | "slice" | "concat" | "reverse" | "sort" | "toSorted" | "toReversed"
+                | "splice" | "values" | "flat" => receiver.clone(),
+                _ => Ty::Unknown,
+            },
+            Ty::Promise(_) => match name {
+                "catch" | "finally" => receiver.clone(),
+                _ => Ty::Unknown,
+            },
+            Ty::Map(key, value) => match name {
+                "get" => (**value).clone(),
+                "values" => Ty::Array(value.clone()),
+                "keys" => Ty::Array(key.clone()),
+                "entries" => Ty::Array(Box::new(Ty::Tuple(vec![
+                    (**key).clone(),
+                    (**value).clone(),
+                ]))),
+                _ => Ty::Unknown,
+            },
+            Ty::Union(members) => simplify_union(
+                members
+                    .iter()
+                    .map(|m| self.method_result(m, name, depth + 1))
+                    .collect(),
+            ),
+            Ty::All(members) => members
+                .iter()
+                .map(|m| self.method_result(m, name, depth + 1))
+                .find(|t| *t != Ty::Unknown)
+                .unwrap_or(Ty::Unknown),
+            _ => Ty::Unknown,
+        }
+    }
+
+    // ------------------------------------------------------------------
+    // Decisions
+    // ------------------------------------------------------------------
+
+    fn ctx_for_call(&self, call: &CallRow) -> Ctx {
+        let mut ctx = Ctx {
+            file: call.file,
+            class: None,
+            func: None,
+            subst: Vec::new(),
+            inside: true,
+        };
+        if let Some(caller) = call.caller {
+            let s = &self.m.symbols[caller];
+            if s.kind.is_type() {
+                ctx.class = Some(caller);
+            } else if s.kind.is_callable() {
+                ctx.func = Some(caller);
+                ctx.class = self.owner_of(caller);
+            }
+        }
+        ctx
+    }
+
+    fn link_named(&self, syms: Vec<SymId>, call: &CallRow, name: &str) -> Decision {
+        let targets: Vec<SymId> = syms
+            .into_iter()
+            .filter(|&s| {
+                let kind = self.m.symbols[s].kind;
+                kind.is_callable() || kind == Kind::Class
+            })
+            .collect();
+        match targets.as_slice() {
+            [] => Decision::unlinked(
+                Label::Unknown,
+                format!("`{name}` is not a function or class"),
+            ),
+            [target] => self.linked_by_file(*target, call, format!("definition of `{name}`")),
+            many => Decision::ambiguous(
+                many.to_vec(),
+                format!("`{name}` is defined more than once in the same scope"),
+            ),
+        }
+    }
+
+    fn linked_by_file(&self, target: SymId, call: &CallRow, why: String) -> Decision {
+        let label = if self.m.symbols[target].file == call.file {
+            Label::SameFile
+        } else {
+            Label::Import
+        };
+        Decision::linked(target, label, why)
+    }
+
+    /// A call through a variable, parameter or property: it names the
+    /// variable, not a definition, so it is not linked.
+    fn held_value(&self, held: &Ty, name: &str) -> Decision {
+        let mut candidates = Vec::new();
+        let what = match held {
+            Ty::External(what) => {
+                return Decision::unlinked(
+                    Label::External,
+                    format!("`{what}` is defined outside the repository"),
+                )
+            }
+            Ty::Class(sym) => {
+                candidates.push(*sym);
+                Some(format!("the class `{}`", self.m.symbols[*sym].name))
+            }
+            Ty::Function(sym) => {
+                candidates.push(*sym);
+                Some(format!("the function `{}`", self.m.symbols[*sym].name))
+            }
+            Ty::Fn { .. } => Some("a function".to_string()),
+            _ => None,
+        };
+        let evidence = match what {
+            Some(what) => format!("`{name}` is a variable holding {what}"),
+            None => format!("`{name}` is a variable; what it holds is not known"),
+        };
+        let mut decision = Decision::unlinked(Label::Local, evidence);
+        decision.candidates = candidates;
+        decision
+    }
+
+    /// `new Class(…)`: the class's own constructor when it declares one,
+    /// otherwise the class. An inherited constructor is not named by the
+    /// call, so it is not the target.
+    fn construct(&self, class: SymId, call: &CallRow) -> Decision {
+        let name = &self.m.symbols[class].name;
+        let constructor = self
+            .members
+            .get(&class)
+            .and_then(|m| m.get("constructor"))
+            .and_then(|c| c.first());
+        match constructor {
+            Some(&constructor) => {
+                self.linked_by_file(constructor, call, format!("constructor of `{name}`"))
+            }
+            None => self.linked_by_file(class, call, format!("class `{name}`")),
+        }
+    }
+
+    fn method_decision(&self, receiver: &Ty, name: &str, depth: u32) -> Decision {
+        match receiver {
+            Ty::Module(Some(file)) => {
+                let path = &self.m.files[*file].path;
+                match self.file_name(*file, name, true, depth, &mut HashSet::new()) {
+                    Named::Syms(syms) => {
+                        let targets: Vec<SymId> = syms
+                            .into_iter()
+                            .filter(|&s| {
+                                let kind = self.m.symbols[s].kind;
+                                kind.is_callable() || kind == Kind::Class
+                            })
+                            .collect();
+                        match targets.as_slice() {
+                            [target] => Decision::linked(
+                                *target,
+                                Label::Qualified,
+                                format!("`{name}` exported by `{path}`"),
+                            ),
+                            [] => Decision::unlinked(
+                                Label::Unknown,
+                                format!("`{name}` of `{path}` is not a function or class"),
+                            ),
+                            many => Decision::ambiguous(
+                                many.to_vec(),
+                                format!("`{path}` defines `{name}` more than once"),
+                            ),
+                        }
+                    }
+                    Named::Value(held) => self.held_value(&held, name),
+                    Named::External(what) => Decision::unlinked(
+                        Label::External,
+                        format!("`{what}` is defined outside the repository"),
+                    ),
+                    Named::None => Decision::unlinked(
+                        Label::Unknown,
+                        format!("`{path}` does not export `{name}`"),
+                    ),
+                }
+            }
+            Ty::Module(None) => {
+                Decision::unlinked(Label::External, "a module outside the repository")
+            }
+            Ty::Instance { sym, .. } | Ty::Class(sym) | Ty::Super(sym) => {
+                let type_name = &self.m.symbols[*sym].name;
+                let skip_own = matches!(receiver, Ty::Super(_));
+                if let Some(member) = self.find_member(*sym, name, skip_own) {
+                    let owner = self
+                        .owner_of(member)
+                        .map(|o| self.m.symbols[o].name.clone())
+                        .unwrap_or_default();
+                    let how = if owner == *type_name {
+                        format!("method `{name}` of `{type_name}`")
+                    } else {
+                        format!("method `{name}` of `{type_name}`, declared by `{owner}`")
+                    };
+                    return Decision::linked(member, Label::ReceiverType, how);
+                }
+                if self.find_field(*sym, name).is_some() {
+                    let held = self.attribute(receiver, name, depth + 1);
+                    return self.held_value(&held, name);
+                }
+                if self.has_external_parent(*sym, &mut HashSet::new()) {
+                    Decision::unlinked(
+                        Label::External,
+                        format!(
+                            "`{type_name}` inherits `{name}` from a type outside the repository"
+                        ),
+                    )
+                } else {
+                    Decision::unlinked(
+                        Label::Unknown,
+                        format!("`{type_name}` and the types it extends declare no `{name}`"),
+                    )
+                }
+            }
+            Ty::Union(members) => {
+                let decisions: Vec<Decision> = members
+                    .iter()
+                    .filter(|m| **m != Ty::Unknown)
+                    .map(|m| self.method_decision(m, name, depth + 1))
+                    .collect();
+                merge_decisions(decisions, name)
+            }
+            Ty::All(members) => members
+                .iter()
+                .map(|m| self.method_decision(m, name, depth + 1))
+                .find(|d| d.target.is_some())
+                .unwrap_or_else(|| {
+                    Decision::unlinked(Label::Unknown, format!("no constraint declares `{name}`"))
+                }),
+            Ty::Array(_)
+            | Ty::Promise(_)
+            | Ty::Map(_, _)
+            | Ty::Tuple(_)
+            | Ty::Fn { .. }
+            | Ty::Function(_) => {
+                Decision::unlinked(Label::Builtin, format!("`{name}` of a built-in type"))
+            }
+            Ty::External(what) => Decision::unlinked(
+                Label::External,
+                format!("`{what}` is defined outside the repository"),
+            ),
+            Ty::Unknown => Decision::unlinked(Label::Unknown, "the receiver's type is not known"),
+        }
+    }
+
+    pub fn resolve(&self, call: &CallRow) -> Decision {
+        let ctx = self.ctx_for_call(call);
+        let name = call
+            .callee_name
+            .rsplit(['.', '?'])
+            .next()
+            .unwrap_or(&call.callee_name);
+        match call.form {
+            CallForm::Method => {
+                let receiver = call
+                    .receiver_type
+                    .as_ref()
+                    .map(|r| self.eval(r, &ctx, 0))
+                    .unwrap_or(Ty::Unknown);
+                let mut decision = self.method_decision(&receiver, name, 0);
+                if decision.label == Label::Unknown && decision.candidates.is_empty() {
+                    if is_runtime_object(call.receiver.as_deref().unwrap_or_default()) {
+                        return Decision::unlinked(Label::Builtin, "a runtime object");
+                    }
+                    decision.candidates = self.same_named_methods(name);
+                }
+                decision
+            }
+            CallForm::New => {
+                let class = match &call.receiver_type {
+                    // `super(…)`: the parent's constructor.
+                    Some(TypeExpr::Named { path, .. }) if path == &["#super"] => ctx
+                        .class
+                        .and_then(|sym| self.parent_types(sym).first().copied())
+                        .map(Ty::Class)
+                        .unwrap_or(Ty::Unknown),
+                    // `new ns.Class(…)`
+                    Some(held @ TypeExpr::Field { .. }) => self.eval(held, &ctx, 0),
+                    // `new local(…)`: a variable holding a class.
+                    Some(held) => {
+                        let held = self.eval(held, &ctx, 0);
+                        return self.held_value(&held, name);
+                    }
+                    None => self.value_of(self.lookup(&ctx, name, 0)),
+                };
+                match class {
+                    Ty::Class(class) => self.construct(class, call),
+                    Ty::External(what) => Decision::unlinked(
+                        Label::External,
+                        format!("`{what}` is defined outside the repository"),
+                    ),
+                    Ty::Module(None) => {
+                        Decision::unlinked(Label::External, "a module outside the repository")
+                    }
+                    _ if is_builtin(name) => {
+                        Decision::unlinked(Label::Builtin, format!("`{name}` is a built-in"))
+                    }
+                    _ => Decision::unlinked(
+                        Label::Unknown,
+                        format!("no class named `{name}` is in scope"),
+                    ),
+                }
+            }
+            _ => {
+                if let Some(held) = &call.receiver_type {
+                    let held = self.eval(held, &ctx, 0);
+                    return self.held_value(&held, name);
+                }
+                match self.lookup(&ctx, name, 0) {
+                    Named::Syms(syms) => self.link_named(syms, call, name),
+                    Named::Value(held) => self.held_value(&held, name),
+                    Named::External(what) => Decision::unlinked(
+                        Label::External,
+                        format!("`{name}` is imported from `{what}`, outside the repository"),
+                    ),
+                    Named::None => {
+                        if is_builtin(name) {
+                            Decision::unlinked(Label::Builtin, format!("`{name}` is a built-in"))
+                        } else {
+                            Decision::unlinked(
+                                Label::Unknown,
+                                format!("no definition of `{name}` is in scope"),
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    fn same_named_methods(&self, name: &str) -> Vec<SymId> {
+        let mut out: Vec<SymId> = self
+            .m
+            .by_name
+            .get(name)
+            .map(|syms| {
+                syms.iter()
+                    .copied()
+                    .filter(|&s| {
+                        self.m.symbols[s].kind.is_callable() && is_ecma(self.m.language_of(s))
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
+        out.truncate(20);
+        out
+    }
+}
+
+/// Several possible receiver types: link only when all agree.
+fn merge_decisions(decisions: Vec<Decision>, name: &str) -> Decision {
+    let mut targets: Vec<SymId> = Vec::new();
+    let mut unlinked: Option<Decision> = None;
+    let mut first_linked: Option<Decision> = None;
+    for decision in decisions {
+        match decision.target {
+            Some(target) => {
+                if !targets.contains(&target) {
+                    targets.push(target);
+                }
+                first_linked.get_or_insert(decision);
+            }
+            None => {
+                if decision.label == Label::Ambiguous {
+                    for candidate in &decision.candidates {
+                        if !targets.contains(candidate) {
+                            targets.push(*candidate);
+                        }
+                    }
+                }
+                unlinked.get_or_insert(decision);
+            }
+        }
+    }
+    match (targets.len(), first_linked, unlinked) {
+        (1, Some(linked), None) => linked,
+        (0, _, Some(unlinked)) => unlinked,
+        (0, _, None) => Decision::unlinked(Label::Unknown, "the receiver's type is not known"),
+        _ => Decision::ambiguous(
+            targets,
+            format!("`{name}`: the value may be one of several types"),
+        ),
+    }
+}
+
+fn awaited(ty: Ty) -> Ty {
+    match ty {
+        Ty::Promise(inner) => *inner,
+        Ty::Union(members) => simplify_union(members.into_iter().map(awaited).collect()),
+        other => other,
+    }
+}
+
+fn simplify_union(members: Vec<Ty>) -> Ty {
+    let mut out: Vec<Ty> = Vec::new();
+    for member in members {
+        match member {
+            Ty::Unknown => {}
+            Ty::Union(inner) => {
+                for ty in inner {
+                    if ty != Ty::Unknown && !out.contains(&ty) {
+                        out.push(ty);
+                    }
+                }
+            }
+            ty => {
+                if !out.contains(&ty) {
+                    out.push(ty);
+                }
+            }
+        }
+    }
+    match out.len() {
+        0 => Ty::Unknown,
+        1 => out.remove(0),
+        _ => Ty::Union(out),
+    }
+}
+
+fn normalize(path: &Path) -> String {
+    let mut parts: Vec<String> = Vec::new();
+    for component in path.components() {
+        match component {
+            std::path::Component::ParentDir => {
+                parts.pop();
+            }
+            std::path::Component::CurDir => {}
+            other => parts.push(other.as_os_str().to_string_lossy().to_string()),
+        }
+    }
+    parts.join("/")
+}
+
+fn is_runtime_object(receiver: &str) -> bool {
+    let head = receiver
+        .split(['.', '(', '[', '?', '!'])
+        .next()
+        .unwrap_or(receiver);
+    matches!(
+        head,
+        "console"
+            | "window"
+            | "document"
+            | "navigator"
+            | "location"
+            | "history"
+            | "Math"
+            | "JSON"
+            | "Object"
+            | "Array"
+            | "Promise"
+            | "Number"
+            | "String"
+            | "Boolean"
+            | "RegExp"
+            | "Date"
+            | "Map"
+            | "Set"
+            | "WeakMap"
+            | "WeakSet"
+            | "Symbol"
+            | "Proxy"
+            | "Reflect"
+            | "Intl"
+            | "process"
+            | "Buffer"
+            | "global"
+            | "globalThis"
+            | "Error"
+            | "URL"
+            | "URLSearchParams"
+            | "Headers"
+            | "Request"
+            | "Response"
+            | "TextEncoder"
+            | "TextDecoder"
+            | "AbortController"
+            | "AbortSignal"
+            | "FormData"
+            | "Blob"
+            | "File"
+            | "crypto"
+            | "performance"
+            | "Atomics"
+            | "ArrayBuffer"
+            | "Uint8Array"
+            | "BigInt"
+    )
+}
+
+fn is_builtin(name: &str) -> bool {
+    matches!(
+        name,
+        "setTimeout"
+            | "setInterval"
+            | "clearTimeout"
+            | "clearInterval"
+            | "requestAnimationFrame"
+            | "cancelAnimationFrame"
+            | "parseInt"
+            | "parseFloat"
+            | "isNaN"
+            | "isFinite"
+            | "encodeURI"
+            | "decodeURI"
+            | "encodeURIComponent"
+            | "decodeURIComponent"
+            | "fetch"
+            | "atob"
+            | "btoa"
+            | "structuredClone"
+            | "eval"
+            | "alert"
+            | "confirm"
+            | "prompt"
+            | "require"
+            | "import"
+            | "Number"
+            | "String"
+            | "Boolean"
+            | "Array"
+            | "Object"
+            | "Symbol"
+            | "BigInt"
+            | "Error"
+            | "TypeError"
+            | "RangeError"
+            | "SyntaxError"
+            | "ReferenceError"
+            | "setImmediate"
+            | "clearImmediate"
+            | "queueMicrotask"
+            | "Promise"
+            | "Map"
+            | "Set"
+            | "WeakMap"
+            | "WeakSet"
+            | "Date"
+            | "RegExp"
+            | "Proxy"
+            | "URL"
+            | "URLSearchParams"
+            | "Headers"
+            | "Request"
+            | "Response"
+            | "TextEncoder"
+            | "TextDecoder"
+            | "AbortController"
+            | "FormData"
+            | "Blob"
+            | "File"
+            | "Uint8Array"
+            | "ArrayBuffer"
+            | "DataView"
+            | "Function"
+            | "Intl"
+            | "WebSocket"
+            | "EventSource"
+            | "Worker"
+            | "Event"
+            | "CustomEvent"
+            | "ReadableStream"
+            | "WritableStream"
+            | "TransformStream"
+            | "CompressionStream"
+            | "DecompressionStream"
+            | "Int8Array"
+            | "Float32Array"
+            | "Float64Array"
+            | "Uint16Array"
+            | "Uint32Array"
+            | "Int32Array"
+            | "WeakRef"
+    )
+}

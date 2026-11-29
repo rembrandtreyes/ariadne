@@ -216,20 +216,8 @@ impl TypeScriptParser {
 
                 // ── Call expressions ─────────────────────────────────────
                 "call_expression" | "new_expression" => {
-                    if let Some(func_node) = child.child_by_field_name("function") {
-                        let callee = func_node
-                            .utf8_text(source.as_bytes())
-                            .unwrap_or_default()
-                            .to_string();
-                        let caller = parent_name.unwrap_or("<module>").to_string();
-                        result.calls.push(ParsedCall {
-                            caller_name: caller,
-                            callee_name: callee,
-                            line: child.start_position().row as u32 + 1,
-                            ..Default::default()
-                        });
-                    }
-                    // Recurse into arguments to find nested calls
+                    // Call sites are recorded by the shared semantic pass
+                    // (`ecma::analyze`); recurse for nested declarations.
                     Self::extract_symbols(child, source, result, parent_name);
                 }
 
@@ -471,7 +459,10 @@ impl TypeScriptParser {
                 let is_function = unwrapped_value.is_some_and(|v| {
                     matches!(
                         v.kind(),
-                        "arrow_function" | "function_expression" | "function"
+                        "arrow_function"
+                            | "function_expression"
+                            | "function"
+                            | "generator_function"
                     )
                 });
 
@@ -788,13 +779,34 @@ impl LanguageParser for TypeScriptParser {
         };
         parser.set_language(&language.into())?;
 
-        let tree = parser
+        let mut tree = parser
             .parse(source, None)
             .ok_or_else(|| anyhow::anyhow!("Failed to parse {}", file_path))?;
+        let mut error_count = crate::parse::count_syntax_errors(tree.root_node());
+
+        // The grammar misreads a call signature that starts with `<` on the
+        // line after a member ending in `]`, `)` or `}` (it tries to continue
+        // the previous member). Making the separator explicit keeps every
+        // line and column where it was.
+        let separated;
+        let mut source = source;
+        if error_count > 0 {
+            if let Some(candidate) = separate_members(source) {
+                if let Some(retry) = parser.parse(&candidate, None) {
+                    let retry_errors = crate::parse::count_syntax_errors(retry.root_node());
+                    if retry_errors < error_count {
+                        tree = retry;
+                        error_count = retry_errors;
+                        separated = candidate;
+                        source = &separated;
+                    }
+                }
+            }
+        }
 
         let root = tree.root_node();
         let mut result = ParseResult {
-            syntax_error_count: crate::parse::count_syntax_errors(root),
+            syntax_error_count: error_count,
             ..ParseResult::default()
         };
 
@@ -818,7 +830,32 @@ impl LanguageParser for TypeScriptParser {
         });
 
         Self::extract_symbols(root, source, &mut result, None);
+        crate::parse::ecma::analyze(root, source, &mut result);
 
         Ok(result)
     }
+}
+
+/// Append `;` to a line ending in `]`, `)` or `}` when the next line of code
+/// starts with `<`. Returns `None` when nothing changes.
+fn separate_members(source: &str) -> Option<String> {
+    let lines: Vec<&str> = source.split('\n').collect();
+    let mut out: Vec<String> = Vec::with_capacity(lines.len());
+    let mut changed = false;
+    for (i, line) in lines.iter().enumerate() {
+        let trimmed = line.trim_end();
+        let ends_member =
+            trimmed.ends_with(']') || trimmed.ends_with(')') || trimmed.ends_with('}');
+        let next_code = lines[i + 1..]
+            .iter()
+            .map(|l| l.trim_start())
+            .find(|l| !l.is_empty() && !l.starts_with("//"));
+        if ends_member && next_code.is_some_and(|l| l.starts_with('<')) {
+            out.push(format!("{trimmed};"));
+            changed = true;
+        } else {
+            out.push((*line).to_string());
+        }
+    }
+    changed.then(|| out.join("\n"))
 }

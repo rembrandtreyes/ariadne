@@ -132,20 +132,8 @@ impl JavaScriptParser {
 
                 // ── Call expressions ─────────────────────────────────────
                 "call_expression" | "new_expression" => {
-                    if let Some(func_node) = child.child_by_field_name("function") {
-                        let callee = func_node
-                            .utf8_text(source.as_bytes())
-                            .unwrap_or_default()
-                            .to_string();
-                        let caller = parent_name.unwrap_or("<module>").to_string();
-                        result.calls.push(ParsedCall {
-                            caller_name: caller,
-                            callee_name: callee,
-                            line: child.start_position().row as u32 + 1,
-                            ..Default::default()
-                        });
-                    }
-                    // Recurse into arguments to find nested calls
+                    // Call sites are recorded by the shared semantic pass
+                    // (`ecma::analyze`); recurse for nested declarations.
                     Self::extract_symbols(child, source, result, parent_name);
                 }
 
@@ -382,7 +370,10 @@ impl JavaScriptParser {
                 let is_function = unwrapped_value.is_some_and(|v| {
                     matches!(
                         v.kind(),
-                        "arrow_function" | "function_expression" | "function"
+                        "arrow_function"
+                            | "function_expression"
+                            | "function"
+                            | "generator_function"
                     )
                 });
 
@@ -738,6 +729,7 @@ impl LanguageParser for JavaScriptParser {
         });
 
         Self::extract_symbols(root, source, &mut result, None);
+        crate::parse::ecma::analyze(root, source, &mut result);
 
         Ok(result)
     }
