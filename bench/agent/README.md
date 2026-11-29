@@ -159,7 +159,7 @@ is the old one, now behind `ariadne serve --tools legacy`. Fixed before the
 new arm's first run:
 
 ```bash
-python3 bench/agent/harness.py run --run-id run-3 --arms ariadne
+python3 bench/agent/harness.py run --run-id run-3 --arms ariadne --structural-only
 python3 bench/agent/harness.py gate --arm ariadne --run run-3 --baseline run-1 run-2
 ```
 
@@ -173,10 +173,69 @@ The gate passes when all of these hold, and exits non-zero otherwise:
    median billed tokens per structural run are no higher than grep-only's
    over the baseline runs.
 3. **Surface.** The arm's server lists at most 5 tools, and their
-   definitions are at most 4,096 bytes as sent.
+   definitions are at most 4,000 bytes as sent. (The limit was 4,096 when
+   this was written; it was tightened before the second run so that "4 KB"
+   holds under either reading.)
 
 At most two iterations of the surface are measured this way; each is a run
 of its own and both are reported.
+
+### Outcome: the accuracy check is not met
+
+Both runs are of the 16 structural tasks on both tiers (32 runs each,
+`--structural-only`); the control tasks do not enter the gate and were not
+run for this arm.
+
+| | Run 3 (iteration 1) | Run 4 (iteration 2) |
+|---|---|---|
+| Structural accuracy, arm against grep-only | 0.946 against 0.913 | 0.930 against 0.913 |
+| Pairs better / worse, of 32 | 6 / 2 | 5 / 2 |
+| p (two-sided sign-flip) | 0.22 | 0.53 |
+| **Accuracy above grep-only, p < 0.05** | **not met** | **not met** |
+| Median billed tokens, medium repository | 25,566 against 51,287 | 26,521 against 51,287 |
+| Median billed tokens, large repository | 25,991 against 36,067 | 26,065 against 36,067 |
+| Tokens no higher | met | met |
+| Tools / bytes of definitions | 4 / 3,840 | 4 / 3,990 |
+| At most 5 tools in 4 KB | met | met |
+
+What the runs do show:
+
+- **The agent now uses the tools.** It called an Ariadne tool in 32 of 32
+  runs in each run, against 0 of 70 with the 32-tool surface, and finished
+  in a median of 3 turns against grep-only's 7.
+- **It spends about half the tokens of grep-only** on the medium repository
+  and about 70% on the large one, at an accuracy that is not lower.
+- **28 of 32 answers were exactly right in each run.** Grep-only was exactly
+  right, in both baseline runs, on 24 of the 32 pairs. That leaves 8 pairs
+  on which an arm can do better, and a sign-flip test over that few needs
+  nearly every one to go the same way.
+
+What each iteration was, and what it changed:
+
+1. **Iteration 1 (run 3).** Four tools, with descriptions and server
+   instructions that say which questions to bring to them before Grep. A
+   first two-run probe with understated descriptions saw neither model call
+   a tool; that wording was replaced before the run.
+2. **Iteration 2 (run 4).** In run 3 every "which tests" question was asked
+   with no depth limit, and the answer was copied whole: tests three calls
+   away were listed for a question about two. `tests` became groups by
+   distance, tests with an unlinked call became a marked group, and an
+   answer that reaches past direct callers now says how to read distance. A
+   four-run probe of the grouping alone showed no change; the note on
+   reading was added after it, and run 4 measured the result with no
+   further probe. It fixed one pair (`django-tests`, haiku) and another
+   went the other way (`axum-tests`, haiku, 1 of 5 tests given).
+
+The two runs differ from each other by 0.016, as much as run 4's whole
+margin over grep-only: at this sample size the margin is inside the noise.
+
+`ceiling.py` scores what the tools themselves answer for each task, with no
+agent and at no cost in agent runs. One call answers 14 of the 16 tasks
+exactly from linked calls alone, and `django-callers` exactly once the
+possible callers of a name defined once are counted. The sixteenth,
+`axum-tests-typed`, scores 0.73, with its three other tests listed as
+possible. The gap between that and the agent runs is
+how agents read the question and the answer, not what the index holds.
 
 ## What is recorded
 

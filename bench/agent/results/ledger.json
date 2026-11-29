@@ -1307,6 +1307,134 @@
   {
    "run": "pilot-4",
    "what": "ariadne__django-tests__haiku"
+  },
+  {
+   "run": "run-4",
+   "what": "ariadne__rust-path__haiku"
+  },
+  {
+   "run": "run-4",
+   "what": "ariadne__rust-impact__haiku"
+  },
+  {
+   "run": "run-4",
+   "what": "ariadne__axum-callers-typed-1__haiku"
+  },
+  {
+   "run": "run-4",
+   "what": "ariadne__axum-path__sonnet"
+  },
+  {
+   "run": "run-4",
+   "what": "ariadne__django-path__haiku"
+  },
+  {
+   "run": "run-4",
+   "what": "ariadne__rust-callers__haiku"
+  },
+  {
+   "run": "run-4",
+   "what": "ariadne__django-impact__haiku"
+  },
+  {
+   "run": "run-4",
+   "what": "ariadne__django-impact__sonnet"
+  },
+  {
+   "run": "run-4",
+   "what": "ariadne__rust-impact__sonnet"
+  },
+  {
+   "run": "run-4",
+   "what": "ariadne__axum-tests-typed__haiku"
+  },
+  {
+   "run": "run-4",
+   "what": "ariadne__rust-callers__sonnet"
+  },
+  {
+   "run": "run-4",
+   "what": "ariadne__axum-callers-typed-1__sonnet"
+  },
+  {
+   "run": "run-4",
+   "what": "ariadne__django-callers__haiku"
+  },
+  {
+   "run": "run-4",
+   "what": "ariadne__axum-impact-typed__sonnet"
+  },
+  {
+   "run": "run-4",
+   "what": "ariadne__axum-impact__sonnet"
+  },
+  {
+   "run": "run-4",
+   "what": "ariadne__axum-callers-typed-2__haiku"
+  },
+  {
+   "run": "run-4",
+   "what": "ariadne__axum-tests__haiku"
+  },
+  {
+   "run": "run-4",
+   "what": "ariadne__django-path__sonnet"
+  },
+  {
+   "run": "run-4",
+   "what": "ariadne__axum-impact__haiku"
+  },
+  {
+   "run": "run-4",
+   "what": "ariadne__axum-callers__haiku"
+  },
+  {
+   "run": "run-4",
+   "what": "ariadne__rust-tests__haiku"
+  },
+  {
+   "run": "run-4",
+   "what": "ariadne__axum-path__haiku"
+  },
+  {
+   "run": "run-4",
+   "what": "ariadne__axum-callers-typed-2__sonnet"
+  },
+  {
+   "run": "run-4",
+   "what": "ariadne__rust-path__sonnet"
+  },
+  {
+   "run": "run-4",
+   "what": "ariadne__axum-impact-typed__haiku"
+  },
+  {
+   "run": "run-4",
+   "what": "ariadne__django-tests__haiku"
+  },
+  {
+   "run": "run-4",
+   "what": "ariadne__axum-tests-typed__sonnet"
+  },
+  {
+   "run": "run-4",
+   "what": "ariadne__axum-tests__sonnet"
+  },
+  {
+   "run": "run-4",
+   "what": "ariadne__django-callers__sonnet"
+  },
+  {
+   "run": "run-4",
+   "what": "ariadne__rust-tests__sonnet"
+  },
+  {
+   "run": "run-4",
+   "what": "ariadne__django-tests__sonnet"
+  },
+  {
+   "run": "run-4",
+   "what": "ariadne__axum-callers__sonnet"
   }
  ]
 }

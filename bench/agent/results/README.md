@@ -1,8 +1,8 @@
 # Agent benchmark results
 
 Raw results of the runs described in [`../README.md`](../README.md). They
-are a record, not yet a comparison to quote: the method's limits are listed
-there, and Ariadne's tool surface is about to change.
+are a record, not a comparison to quote: the method's limits are listed
+there.
 
 | Path | What |
 |---|---|
@@ -11,6 +11,9 @@ there, and Ariadne's tool surface is about to change.
 | `pilot/`, `pilot-2/` | Five plumbing runs on one task; in no result |
 | `run-1/` | 152 runs: 19 tasks, 4 arms, 2 model tiers |
 | `run-2/` | 128 runs: the 16 structural tasks again |
+| `pilot-3/`, `pilot-4/` | Eight probe runs of the four-tool surface on one or two tasks; in no result |
+| `run-3/` | 32 runs: the four-tool surface, first iteration, structural tasks |
+| `run-4/` | 32 runs: the four-tool surface, second iteration, structural tasks |
 
 Each run directory holds `report.md` (tables), `report.json` (the same
 figures), `runs.json` (one row per agent run, with its parsed answer) and
@@ -46,6 +49,33 @@ Structural accuracy, mean over 32 runs per arm, with run 1's 95% interval:
   a different method of the same name, which reaches the target only
   through a third call. Grep-only scores 0.99 or 1.00 on the other three
   typed tasks.
+
+## What runs 3 and 4 show: the four-tool surface
+
+`python3 bench/agent/harness.py gate --arm ariadne --run run-3 --baseline
+run-1 run-2` (and the same for `run-4`) prints, and exits 1:
+
+| Check | Run 3 | Run 4 |
+|---|---|---|
+| structural accuracy above grep-only, p < 0.05 | FAIL: 0.946 against 0.913, +0.033, 6 better, 2 worse, p = 0.2185 | FAIL: 0.930 against 0.913, +0.017, 5 better, 2 worse, p = 0.5314 |
+| median billed tokens no higher, medium | PASS: 25,566 against 51,287 | PASS: 26,521 against 51,287 |
+| median billed tokens no higher, large | PASS: 25,991 against 36,067 | PASS: 26,065 against 36,067 |
+| at most 5 tools in at most 4 KB | PASS: 4 tools, 3,840 bytes | PASS: 4 tools, 3,990 bytes |
+
+- **The accuracy check is not met in either run.** The arm scores above
+  grep-only both times, by less than the two runs differ from each other.
+- **The agent called an Ariadne tool in every run** (32 of 32, twice) and
+  took a median of 3 turns; grep-only takes 7.
+- **Tokens are about half of grep-only's** on the medium repository, about
+  70% on the large one.
+- **Where points were lost.** Three of the four imperfect answers in each
+  run are on "which tests" questions: the agent asks for callers at any
+  distance and lists every test it gets back, where the question is about
+  two calls. On `axum-tests-typed` that gives the same 43 tests grep-only
+  lists, and the same 0.28.
+
+[`../README.md`](../README.md#outcome-the-accuracy-check-is-not-met) has
+what each iteration changed.
 
 ## Indexing the large repository
 
