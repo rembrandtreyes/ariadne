@@ -23,8 +23,8 @@ use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 
 use crate::parse::c_family::{
-    call_site_parts, ANONYMOUS_NAMESPACE, CALLABLE, DECLARATION, DEFAULTS, MACRO, MACRO_DEFINED,
-    POINTER, PURE_VIRTUAL, SELF_TYPE, SPECIFIER, STATIC, VARIADIC,
+    call_site_parts, ANONYMOUS_NAMESPACE, CALLABLE, DECLARATION, DEFAULTS, MACRO, MACRO_ARGUMENT,
+    MACRO_DEFINED, POINTER, PURE_VIRTUAL, SELF_TYPE, SPECIFIER, STATIC, VARIADIC,
 };
 use crate::parse::types::{BindingKind, CallForm, Language, TypeExpr};
 
@@ -190,6 +190,11 @@ pub struct CFamilyResolver<'m> {
     /// Definitions written with a qualifier that names no class or
     /// namespace of the repository.
     unplaced: HashSet<SymId>,
+    /// Names passed to a macro at file level, with the macro: it may
+    /// define a function of that name.
+    macro_named: HashMap<String, String>,
+    /// What [`CFamilyResolver::pasted_from`] found for a name.
+    pasted: RefCell<HashMap<String, Option<(String, String)>>>,
 }
 
 fn is_c_family(language: Option<Language>) -> bool {
@@ -314,7 +319,7 @@ fn is_standard_type(name: &str) -> bool {
 }
 
 /// A key that is the same for a parameter type however it is qualified:
-/// `const leveldb::Slice&` and `Slice` agree.
+/// `const store::Slice&` and `Slice` agree.
 fn type_key(ty: &TypeExpr) -> String {
     match ty {
         TypeExpr::Named { path, args } => {
@@ -403,6 +408,8 @@ impl<'m> CFamilyResolver<'m> {
             internal: HashSet::new(),
             scope_names: HashSet::new(),
             unplaced: HashSet::new(),
+            macro_named: HashMap::new(),
+            pasted: RefCell::new(HashMap::new()),
         };
         let files: Vec<FileIdx> = (0..model.files.len())
             .filter(|&f| is_c_family(model.files[f].language))
@@ -524,6 +531,15 @@ impl<'m> CFamilyResolver<'m> {
                 }
             }
             for binding in &info.bindings {
+                if let [marker, macro_name] = binding.target.as_slice() {
+                    if marker == MACRO_ARGUMENT {
+                        resolver
+                            .macro_named
+                            .entry(binding.name.clone())
+                            .or_insert_with(|| macro_name.clone());
+                        continue;
+                    }
+                }
                 resolver.usings.entry(file).or_default().push(Using {
                     level: without_anonymous(&binding.module),
                     name: binding.name.clone(),
@@ -1989,6 +2005,9 @@ impl<'m> CFamilyResolver<'m> {
         if self.macros.contains_key(name) {
             return Decision::unlinked(Label::Macro, format!("`{name}` is a macro"));
         }
+        if let Some(decision) = self.defined_by_macro(name) {
+            return decision;
+        }
         let at = declarations
             .first()
             .map(|&d| self.path(self.m.symbols[d].file))
@@ -1996,6 +2015,63 @@ impl<'m> CFamilyResolver<'m> {
         Self::external(format!(
             "`{name}` is declared in `{at}`; the repository has no definition of it"
         ))
+    }
+
+    /// `DEFINE_METHOD(type, name) { … }` and `DEFINE_STACK(entry)`: a
+    /// macro given this name where a declaration stands may define the
+    /// function, and one given a part of the name may paste the rest to
+    /// it (`entry##_push`). What a macro expands to is not read.
+    fn defined_by_macro(&self, name: &str) -> Option<Decision> {
+        if let Some(by) = self.macro_named.get(name) {
+            return Some(self.unknown(
+                name,
+                format!("`{name}` is passed to the macro `{by}`, which may define it"),
+            ));
+        }
+        let (part, by) = self.pasted_from(name)?;
+        Some(self.unknown(
+            name,
+            format!("the macro `{by}` is given `{part}` and may define `{name}`"),
+        ))
+    }
+
+    /// A part of `name` that is passed to a macro, with the macro. A part
+    /// is one word of the name or several, as `_` or a capital after a
+    /// small letter set them apart: `sk_ENTRY_push` has `ENTRY` in it,
+    /// `printf` has no `int`.
+    fn pasted_from(&self, name: &str) -> Option<(String, String)> {
+        if let Some(known) = self.pasted.borrow().get(name) {
+            return known.clone();
+        }
+        let mut found = None;
+        if !self.macro_named.is_empty() {
+            let letters: Vec<(usize, char)> = name.char_indices().collect();
+            let mut bounds = vec![0];
+            for pair in letters.windows(2) {
+                let ((_, before), (at, after)) = (pair[0], pair[1]);
+                let capital = after.is_uppercase() && !before.is_uppercase() && before != '_';
+                if before == '_' || after == '_' || capital {
+                    bounds.push(at);
+                }
+            }
+            bounds.push(name.len());
+            'parts: for (nth, start) in bounds.iter().enumerate() {
+                for end in bounds.iter().skip(nth + 1) {
+                    let part = name.get(*start..*end).unwrap_or_default();
+                    if part.len() == name.len() {
+                        continue;
+                    }
+                    if let Some(by) = self.macro_named.get(part) {
+                        found = Some((part.to_string(), by.clone()));
+                        break 'parts;
+                    }
+                }
+            }
+        }
+        self.pasted
+            .borrow_mut()
+            .insert(name.to_string(), found.clone());
+        found
     }
 
     /// Every candidate has internal linkage in a file this one does not
@@ -2256,6 +2332,9 @@ impl<'m> CFamilyResolver<'m> {
                 format!("`{name}` may be inherited from a base class that could not be read")
             };
             return self.unknown(name, why);
+        }
+        if let Some(decision) = self.defined_by_macro(name) {
+            return decision;
         }
         if !functions.is_empty() {
             return self.hidden(name, functions, ctx);

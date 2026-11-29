@@ -810,11 +810,11 @@ fn cpp_several_definitions_are_decided_by_includes_or_left_ambiguous() {
             "class Env { public: static Env* Default(); void Sleep(); };\n",
         ),
         (
-            "env_posix.cc",
+            "sys_posix.cc",
             "#include \"env.h\"\nEnv* Env::Default() { return 0; }\nvoid Env::Sleep() {}\n",
         ),
         (
-            "env_windows.cc",
+            "sys_windows.cc",
             "#include \"env.h\"\nEnv* Env::Default() { return 0; }\n",
         ),
         ("port_a.h", "class Mutex { public: void Lock() {} };\n"),
@@ -841,7 +841,7 @@ fn cpp_several_definitions_are_decided_by_includes_or_left_ambiguous() {
         "use.cc",
         4,
         "Sleep",
-        "env_posix.cc:3",
+        "sys_posix.cc:3",
         "receiver_type",
     );
     // Two headers define a class `Mutex`; this file includes one.
@@ -1119,4 +1119,72 @@ fn c_cast_and_macro_declarator_are_not_calls_into_a_library() {
     )]);
     assert_unlinked(&sites, "tables.c", 4, "count_t", "builtin");
     assert_unlinked(&sites, "tables.c", 4, "PRIV", "macro");
+}
+
+#[test]
+fn c_function_a_macro_may_define_is_not_external() {
+    // `DEFINE_METHOD(md, sha256_method) { … }` and `DEFINE_GETTER(md5_method);`
+    // may define the functions they are given the names of. What they
+    // expand to is not read, so a call of such a name is neither linked
+    // nor said to leave the repository.
+    let sites = index(&[
+        (
+            "digest.h",
+            "const struct md *sha256_method(void);\n\
+             const struct md *md5_method(void);\n\
+             int library_call(void);\n",
+        ),
+        (
+            "digest.c",
+            "#include \"digest.h\"\n\
+             DEFINE_METHOD(md, sha256_method) { fill(); }\n\
+             DEFINE_GETTER(md5_method);\n",
+        ),
+        (
+            "use.c",
+            "#include \"digest.h\"\n\
+             int use(void) { sha256_method(); md5_method(); undeclared_md(); return library_call(); }\n\
+             DEFINE_HOOK(undeclared_md, 1);\n",
+        ),
+    ]);
+    assert_unlinked(&sites, "use.c", 2, "sha256_method", "unknown");
+    assert_unlinked(&sites, "use.c", 2, "md5_method", "unknown");
+    assert_unlinked(&sites, "use.c", 2, "undeclared_md", "unknown");
+    assert_unlinked(&sites, "use.c", 2, "library_call", "external");
+}
+
+#[test]
+fn c_function_a_macro_may_paste_together_is_not_external() {
+    let sites = index(&[
+        (
+            "types.h",
+            "typedef struct item_st ITEM;\n ITEM *ITEM_new(void);\n void ITEM_free(ITEM *item);\n int in_assembly(int);\n",
+        ),
+        (
+            "types.c",
+            "#include \"types.h\"\nIMPLEMENT_FUNCTIONS(ITEM)\n\nDEFINE_STACK_OF(ITEM)\nDECLARE_GETTER(int, all)\n",
+        ),
+        (
+            "use.c",
+            "#include \"types.h\"\n int use(ITEM *item) { ITEM_free(ITEM_new()); sk_ITEM_push(item); printf(\"x\"); return in_assembly(1) + library_call(2); }\n",
+        ),
+    ]);
+    assert_unlinked(&sites, "use.c", 2, "ITEM_new", "unknown");
+    assert_unlinked(&sites, "use.c", 2, "ITEM_free", "unknown");
+    assert_unlinked(&sites, "use.c", 2, "sk_ITEM_push", "unknown");
+    // `all` and `int` are passed to a macro, but stand in these names as
+    // no word of their own.
+    assert_unlinked(&sites, "use.c", 2, "in_assembly", "external");
+    assert_unlinked(&sites, "use.c", 2, "library_call", "external");
+    assert_unlinked(&sites, "use.c", 2, "printf", "external");
+}
+
+#[test]
+fn c_definition_after_a_macro_without_a_semicolon_is_linked() {
+    let sites = index(&[(
+        "a.c",
+        "IMPLEMENT_FUNCTIONS(ITEM)\nint after_macro(int x) { return x; }\nREGISTER(ITEM)\n\nREGISTER(OTHER)\nstatic int also_after(void) { return 1; }\nint use(void) { return after_macro(1) + also_after(); }\n",
+    )]);
+    assert_linked(&sites, "a.c", 7, "after_macro", "a.c:2", "same_file");
+    assert_linked(&sites, "a.c", 7, "also_after", "a.c:6", "same_file");
 }
