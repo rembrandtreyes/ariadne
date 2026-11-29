@@ -13,14 +13,18 @@ Needs `cargo`, `git`, `python3`, `node`/`npm` and a logged-in `claude` CLI.
 A full run is 120 headless agent runs. Checkouts, tools and indexes are
 cached under `bench/agent/.cache/`.
 
-Everything on this page was fixed before the first measured run.
+Everything on this page was fixed before the first measured run. Five
+pilot runs on one task (`results/pilot`, `results/pilot-2`) checked the
+plumbing first. They showed the deferral described below, which is why
+`ToolSearch` is offered; nothing else changed after them, and they are in
+no result.
 
 ## What is run
 
 One headless agent per combination of arm, task and model tier:
 
 ```
-claude -p <prompt> --model <tier> --tools Read,Grep,Glob
+claude -p <prompt> --model <tier> --tools Read,Grep,Glob,ToolSearch
        --strict-mcp-config --mcp-config <the arm's server, or none>
        --setting-sources "" --disable-slash-commands --max-turns 40
 ```
@@ -29,11 +33,17 @@ The agent starts in a checkout of the repository with the arm's index
 already built. It cannot run commands or edit files. A run is cut off after
 40 turns or 15 minutes and scores what it answered, or zero.
 
+`ToolSearch` is the client's own tool for loading MCP tools it has not
+put in the prompt. The CLI defers a server's tools when there are many of
+them: of the three servers here, only Ariadne's 32 are deferred. Offering
+`ToolSearch` to every arm keeps them reachable, as they are for anyone
+running the CLI with its defaults.
+
 ### Arms
 
 | Arm | Tools |
 |---|---|
-| `grep` | Read, Grep, Glob |
+| `grep` | Read, Grep, Glob, ToolSearch |
 | `ariadne-32` | The same, plus `ariadne serve` with its 32 tools |
 | `codegraph` | The same, plus CodeGraph 1.6.5 (`codegraph serve --mcp`) |
 | `codebase-memory-mcp` | The same, plus codebase-memory-mcp 0.12.1 |
@@ -133,5 +143,5 @@ sample; the interval says how small.
 - Keys cover uniquely named functions only (see above).
 - The comparison tools run with default settings and no vendor prompt
   additions; their own benchmarks configure them differently.
-- A tool that fails to index a repository still runs: its agent has Read,
-  Grep and Glob, and whatever the server answers.
+- A tool that fails to index a repository still runs: its agent has the
+  built-in tools, and whatever the server answers.

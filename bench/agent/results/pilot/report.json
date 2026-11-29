@@ -1,0 +1,169 @@
+{
+  "arms": {
+    "grep": {
+      "runs": 1,
+      "unfinished": 0,
+      "structural_accuracy": 1.0,
+      "structural_interval": [
+        1.0,
+        1.0
+      ],
+      "control_accuracy": null,
+      "median_billed_tokens": 41956,
+      "median_tool_calls": 7,
+      "median_turns": 8,
+      "median_wall_seconds": 16.15,
+      "total_cost_usd": 0.0
+    },
+    "ariadne-32": {
+      "runs": 1,
+      "unfinished": 0,
+      "structural_accuracy": 1.0,
+      "structural_interval": [
+        1.0,
+        1.0
+      ],
+      "control_accuracy": null,
+      "median_billed_tokens": 30092,
+      "median_tool_calls": 6,
+      "median_turns": 7,
+      "median_wall_seconds": 14.5,
+      "total_cost_usd": 0.0
+    },
+    "codegraph": {
+      "runs": 1,
+      "unfinished": 0,
+      "structural_accuracy": 1.0,
+      "structural_interval": [
+        1.0,
+        1.0
+      ],
+      "control_accuracy": null,
+      "median_billed_tokens": 49927,
+      "median_tool_calls": 7,
+      "median_turns": 8,
+      "median_wall_seconds": 16.46,
+      "total_cost_usd": 0.0
+    },
+    "codebase-memory-mcp": {
+      "runs": 1,
+      "unfinished": 0,
+      "structural_accuracy": 1.0,
+      "structural_interval": [
+        1.0,
+        1.0
+      ],
+      "control_accuracy": null,
+      "median_billed_tokens": 54556,
+      "median_tool_calls": 6,
+      "median_turns": 7,
+      "median_wall_seconds": 15.31,
+      "total_cost_usd": 0.01
+    }
+  },
+  "by_size": {
+    "small": {
+      "grep": {
+        "runs": 1,
+        "unfinished": 0,
+        "structural_accuracy": 1.0,
+        "structural_interval": [
+          1.0,
+          1.0
+        ],
+        "control_accuracy": null,
+        "median_billed_tokens": 41956,
+        "median_tool_calls": 7,
+        "median_turns": 8,
+        "median_wall_seconds": 16.15,
+        "total_cost_usd": 0.0
+      },
+      "ariadne-32": {
+        "runs": 1,
+        "unfinished": 0,
+        "structural_accuracy": 1.0,
+        "structural_interval": [
+          1.0,
+          1.0
+        ],
+        "control_accuracy": null,
+        "median_billed_tokens": 30092,
+        "median_tool_calls": 6,
+        "median_turns": 7,
+        "median_wall_seconds": 14.5,
+        "total_cost_usd": 0.0
+      },
+      "codegraph": {
+        "runs": 1,
+        "unfinished": 0,
+        "structural_accuracy": 1.0,
+        "structural_interval": [
+          1.0,
+          1.0
+        ],
+        "control_accuracy": null,
+        "median_billed_tokens": 49927,
+        "median_tool_calls": 7,
+        "median_turns": 8,
+        "median_wall_seconds": 16.46,
+        "total_cost_usd": 0.0
+      },
+      "codebase-memory-mcp": {
+        "runs": 1,
+        "unfinished": 0,
+        "structural_accuracy": 1.0,
+        "structural_interval": [
+          1.0,
+          1.0
+        ],
+        "control_accuracy": null,
+        "median_billed_tokens": 54556,
+        "median_tool_calls": 6,
+        "median_turns": 7,
+        "median_wall_seconds": 15.31,
+        "total_cost_usd": 0.01
+      }
+    }
+  },
+  "versus_grep": {
+    "ariadne-32": {
+      "pairs": 1,
+      "mean_difference": 0.0,
+      "wins": 0,
+      "losses": 0,
+      "p_value": 1.0,
+      "structural_tokens": {
+        "small": {
+          "median_billed_tokens": 30092,
+          "grep_median_billed_tokens": 41956
+        }
+      }
+    },
+    "codegraph": {
+      "pairs": 1,
+      "mean_difference": 0.0,
+      "wins": 0,
+      "losses": 0,
+      "p_value": 1.0,
+      "structural_tokens": {
+        "small": {
+          "median_billed_tokens": 49927,
+          "grep_median_billed_tokens": 41956
+        }
+      }
+    },
+    "codebase-memory-mcp": {
+      "pairs": 1,
+      "mean_difference": 0.0,
+      "wins": 0,
+      "losses": 0,
+      "p_value": 1.0,
+      "structural_tokens": {
+        "small": {
+          "median_billed_tokens": 54556,
+          "grep_median_billed_tokens": 41956
+        }
+      }
+    }
+  }
+}

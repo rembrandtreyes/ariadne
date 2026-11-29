@@ -1,0 +1,69 @@
+[
+ {
+  "arm": "ariadne-32",
+  "task": "axum-callers",
+  "type": "callers",
+  "repo": "axum",
+  "size": "small",
+  "tier": "haiku",
+  "score": 1.0,
+  "judged": "7/7 found, 7 given",
+  "answer": [
+   {
+    "file": "axum/src/extract/ws.rs",
+    "name": "handler"
+   },
+   {
+    "file": "axum/src/extract/ws.rs",
+    "name": "handler"
+   },
+   {
+    "file": "axum/src/extract/ws.rs",
+    "name": "echo_app"
+   },
+   {
+    "file": "examples/chat/src/main.rs",
+    "name": "websocket_handler"
+   },
+   {
+    "file": "examples/testing-websockets/src/main.rs",
+    "name": "integration_testable_handler"
+   },
+   {
+    "file": "examples/testing-websockets/src/main.rs",
+    "name": "unit_testable_handler"
+   },
+   {
+    "file": "examples/websockets-http2/src/main.rs",
+    "name": "ws_handler"
+   },
+   {
+    "file": "examples/websockets/src/main.rs",
+    "name": "ws_handler"
+   }
+  ],
+  "finished": true,
+  "stop": "success",
+  "turns": 7,
+  "tool_calls": 6,
+  "tool_calls_by_name": {
+   "Grep": 5,
+   "Read": 1
+  },
+  "graph_tool_calls": 0,
+  "billed_tokens": 28821,
+  "usage": {
+   "input_tokens": 6,
+   "cache_creation_input_tokens": 11337,
+   "cache_read_input_tokens": 14953,
+   "output_tokens": 2525
+  },
+  "cost_usd": 0.00368003,
+  "wall_seconds": 16.22,
+  "model": "claude-haiku-5-5",
+  "tools_offered": 4,
+  "mcp_servers": [
+   "ariadne:connected"
+  ]
+ }
+]

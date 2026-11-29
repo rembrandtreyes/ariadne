@@ -1,0 +1,264 @@
+[
+ {
+  "arm": "grep",
+  "task": "axum-callers",
+  "type": "callers",
+  "repo": "axum",
+  "size": "small",
+  "tier": "haiku",
+  "score": 1.0,
+  "judged": "7/7 found, 7 given",
+  "answer": [
+   {
+    "file": "axum/src/extract/ws.rs",
+    "name": "handler"
+   },
+   {
+    "file": "axum/src/extract/ws.rs",
+    "name": "echo_app"
+   },
+   {
+    "file": "examples/chat/src/main.rs",
+    "name": "websocket_handler"
+   },
+   {
+    "file": "examples/testing-websockets/src/main.rs",
+    "name": "integration_testable_handler"
+   },
+   {
+    "file": "examples/testing-websockets/src/main.rs",
+    "name": "unit_testable_handler"
+   },
+   {
+    "file": "examples/websockets-http2/src/main.rs",
+    "name": "ws_handler"
+   },
+   {
+    "file": "examples/websockets/src/main.rs",
+    "name": "ws_handler"
+   }
+  ],
+  "finished": true,
+  "stop": "success",
+  "turns": 8,
+  "tool_calls": 7,
+  "tool_calls_by_name": {
+   "Grep": 2,
+   "Read": 5
+  },
+  "graph_tool_calls": 0,
+  "billed_tokens": 41956,
+  "usage": {
+   "input_tokens": 8,
+   "cache_creation_input_tokens": 7959,
+   "cache_read_input_tokens": 31339,
+   "output_tokens": 2650
+  },
+  "cost_usd": 0.0032309900000000004,
+  "wall_seconds": 16.15,
+  "model": "claude-haiku-5-5",
+  "tools_offered": 3,
+  "mcp_servers": []
+ },
+ {
+  "arm": "ariadne-32",
+  "task": "axum-callers",
+  "type": "callers",
+  "repo": "axum",
+  "size": "small",
+  "tier": "haiku",
+  "score": 1.0,
+  "judged": "7/7 found, 7 given",
+  "answer": [
+   {
+    "file": "axum/src/extract/ws.rs",
+    "name": "handler"
+   },
+   {
+    "file": "axum/src/extract/ws.rs",
+    "name": "handler"
+   },
+   {
+    "file": "axum/src/extract/ws.rs",
+    "name": "echo_app"
+   },
+   {
+    "file": "examples/chat/src/main.rs",
+    "name": "websocket_handler"
+   },
+   {
+    "file": "examples/testing-websockets/src/main.rs",
+    "name": "integration_testable_handler"
+   },
+   {
+    "file": "examples/testing-websockets/src/main.rs",
+    "name": "unit_testable_handler"
+   },
+   {
+    "file": "examples/websockets-http2/src/main.rs",
+    "name": "ws_handler"
+   },
+   {
+    "file": "examples/websockets/src/main.rs",
+    "name": "ws_handler"
+   }
+  ],
+  "finished": true,
+  "stop": "success",
+  "turns": 7,
+  "tool_calls": 6,
+  "tool_calls_by_name": {
+   "Grep": 1,
+   "Read": 5
+  },
+  "graph_tool_calls": 0,
+  "billed_tokens": 30092,
+  "usage": {
+   "input_tokens": 6,
+   "cache_creation_input_tokens": 7033,
+   "cache_read_input_tokens": 21044,
+   "output_tokens": 2009
+  },
+  "cost_usd": 0.0026221400000000002,
+  "wall_seconds": 14.5,
+  "model": "claude-haiku-5-5",
+  "tools_offered": 3,
+  "mcp_servers": [
+   "ariadne:connected"
+  ]
+ },
+ {
+  "arm": "codegraph",
+  "task": "axum-callers",
+  "type": "callers",
+  "repo": "axum",
+  "size": "small",
+  "tier": "haiku",
+  "score": 1.0,
+  "judged": "7/7 found, 7 given",
+  "answer": [
+   {
+    "file": "axum/src/extract/ws.rs",
+    "name": "handler"
+   },
+   {
+    "file": "axum/src/extract/ws.rs",
+    "name": "handler"
+   },
+   {
+    "file": "axum/src/extract/ws.rs",
+    "name": "echo_app"
+   },
+   {
+    "file": "examples/chat/src/main.rs",
+    "name": "websocket_handler"
+   },
+   {
+    "file": "examples/testing-websockets/src/main.rs",
+    "name": "integration_testable_handler"
+   },
+   {
+    "file": "examples/testing-websockets/src/main.rs",
+    "name": "unit_testable_handler"
+   },
+   {
+    "file": "examples/websockets-http2/src/main.rs",
+    "name": "ws_handler"
+   },
+   {
+    "file": "examples/websockets/src/main.rs",
+    "name": "ws_handler"
+   }
+  ],
+  "finished": true,
+  "stop": "success",
+  "turns": 8,
+  "tool_calls": 7,
+  "tool_calls_by_name": {
+   "Grep": 1,
+   "Read": 6
+  },
+  "graph_tool_calls": 0,
+  "billed_tokens": 49927,
+  "usage": {
+   "input_tokens": 8,
+   "cache_creation_input_tokens": 15050,
+   "cache_read_input_tokens": 32281,
+   "output_tokens": 2588
+  },
+  "cost_usd": 0.004627610000000001,
+  "wall_seconds": 16.46,
+  "model": "claude-haiku-5-5",
+  "tools_offered": 4,
+  "mcp_servers": [
+   "codegraph:connected"
+  ]
+ },
+ {
+  "arm": "codebase-memory-mcp",
+  "task": "axum-callers",
+  "type": "callers",
+  "repo": "axum",
+  "size": "small",
+  "tier": "haiku",
+  "score": 1.0,
+  "judged": "7/7 found, 7 given",
+  "answer": [
+   {
+    "file": "axum/src/extract/ws.rs",
+    "name": "handler"
+   },
+   {
+    "file": "axum/src/extract/ws.rs",
+    "name": "handler"
+   },
+   {
+    "file": "axum/src/extract/ws.rs",
+    "name": "echo_app"
+   },
+   {
+    "file": "examples/chat/src/main.rs",
+    "name": "websocket_handler"
+   },
+   {
+    "file": "examples/testing-websockets/src/main.rs",
+    "name": "integration_testable_handler"
+   },
+   {
+    "file": "examples/testing-websockets/src/main.rs",
+    "name": "unit_testable_handler"
+   },
+   {
+    "file": "examples/websockets-http2/src/main.rs",
+    "name": "ws_handler"
+   },
+   {
+    "file": "examples/websockets/src/main.rs",
+    "name": "ws_handler"
+   }
+  ],
+  "finished": true,
+  "stop": "success",
+  "turns": 7,
+  "tool_calls": 6,
+  "tool_calls_by_name": {
+   "Grep": 1,
+   "Read": 5
+  },
+  "graph_tool_calls": 0,
+  "billed_tokens": 54556,
+  "usage": {
+   "input_tokens": 6,
+   "cache_creation_input_tokens": 21017,
+   "cache_read_input_tokens": 31281,
+   "output_tokens": 2252
+  },
+  "cost_usd": 0.00564281,
+  "wall_seconds": 15.31,
+  "model": "claude-haiku-5-5",
+  "tools_offered": 20,
+  "mcp_servers": [
+   "codebase-memory-mcp:connected"
+  ]
+ }
+]

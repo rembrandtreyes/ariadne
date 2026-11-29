@@ -1,0 +1,48 @@
+{
+  "arms": {
+    "ariadne-32": {
+      "runs": 1,
+      "unfinished": 0,
+      "structural_accuracy": 1.0,
+      "structural_interval": [
+        1.0,
+        1.0
+      ],
+      "control_accuracy": null,
+      "median_billed_tokens": 28821,
+      "median_tool_calls": 6,
+      "median_turns": 7,
+      "median_wall_seconds": 16.22,
+      "total_cost_usd": 0.0
+    }
+  },
+  "by_size": {
+    "small": {
+      "ariadne-32": {
+        "runs": 1,
+        "unfinished": 0,
+        "structural_accuracy": 1.0,
+        "structural_interval": [
+          1.0,
+          1.0
+        ],
+        "control_accuracy": null,
+        "median_billed_tokens": 28821,
+        "median_tool_calls": 6,
+        "median_turns": 7,
+        "median_wall_seconds": 16.22,
+        "total_cost_usd": 0.0
+      }
+    }
+  },
+  "versus_grep": {
+    "ariadne-32": {
+      "pairs": 0,
+      "mean_difference": null,
+      "wins": 0,
+      "losses": 0,
+      "p_value": null,
+      "structural_tokens": {}
+    }
+  }
+}

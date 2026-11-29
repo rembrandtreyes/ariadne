@@ -26,7 +26,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import common  # noqa: E402
 
-Function = collections.namedtuple("Function", "path name start end is_test")
+Function = collections.namedtuple("Function", "path name start end is_test is_method")
 
 # --------------------------------------------------------------------------
 # Reading a repository
@@ -45,6 +45,9 @@ _RUST_FN = re.compile(r"\bfn\s+([A-Za-z_][A-Za-z0-9_]*)")
 _RUST_CALL = re.compile(
     r"(?<![A-Za-z0-9_!])([A-Za-z_][A-Za-z0-9_]*)\s*(?:::\s*<[^;{}()]{0,200}?>\s*)?\("
 )
+_RUST_SELF = re.compile(r"\s*(?:&\s*(?:'\w+\s+)?)?(?:mut\s+)?self\b")
+# A call is recorded with how its name was reached.
+BARE, PATHED, DOTTED = "b:", "p:", "d:"
 _RUST_TEST_ATTR = re.compile(r"#\[\s*(?:[A-Za-z_][A-Za-z0-9_]*::)*(?:test|rstest|test_case)\b")
 
 
@@ -112,11 +115,13 @@ def read_rust(path, text):
             if _RUST_TEST_ATTR.search(lines[probe]):
                 is_test = True
             probe -= 1
-        spans.append((body, end, match.group(1), is_test, match.start()))
+        signature = code[match.end() : body]
+        is_method = bool(_RUST_SELF.match(signature[signature.find("(") + 1 :]))
+        spans.append((body, end, match.group(1), is_test, match.start(), is_method))
 
     functions = [
-        Function(path, name, line_of(offset), line_of(end), is_test)
-        for body, end, name, is_test, offset in spans
+        Function(path, name, line_of(offset), line_of(end), is_test, is_method)
+        for body, end, name, is_test, offset, is_method in spans
     ]
     calls = [set() for _ in spans]
     order = sorted(range(len(spans)), key=lambda i: spans[i][0])
@@ -144,7 +149,14 @@ def read_rust(path, text):
             if offset - spans[i][0] > 400_000:
                 break
         if best is not None:
-            calls[best].add(name)
+            # How the name is reached: `.name(`, `path::name(` or `name(`.
+            if before.endswith("."):
+                kind = DOTTED
+            elif before.endswith("::"):
+                kind = PATHED
+            else:
+                kind = BARE
+            calls[best].add(kind + name)
     return functions, calls
 
 
@@ -157,7 +169,7 @@ def read_python(path, text):
     in_tests = "/tests/" in "/" + path or base.startswith("test_") or base == "tests.py"
     functions, calls = [], []
 
-    def visit(node, owner):
+    def visit(node, owner, in_class):
         for child in ast.iter_child_nodes(node):
             if isinstance(child, (ast.FunctionDef, ast.AsyncFunctionDef)):
                 functions.append(
@@ -167,20 +179,24 @@ def read_python(path, text):
                         child.lineno,
                         child.end_lineno,
                         in_tests and child.name.startswith("test"),
+                        in_class,
                     )
                 )
                 calls.append(set())
-                visit(child, len(functions) - 1)
+                visit(child, len(functions) - 1, False)
+                continue
+            if isinstance(child, ast.ClassDef):
+                visit(child, owner, True)
                 continue
             if isinstance(child, ast.Call) and owner is not None:
                 func = child.func
                 if isinstance(func, ast.Name):
-                    calls[owner].add(func.id)
+                    calls[owner].add(BARE + func.id)
                 elif isinstance(func, ast.Attribute):
-                    calls[owner].add(func.attr)
-            visit(child, owner)
+                    calls[owner].add(DOTTED + func.attr)
+            visit(child, owner, in_class)
 
-    visit(tree, None)
+    visit(tree, None, False)
     return functions, calls
 
 
@@ -190,12 +206,25 @@ READERS = {".rs": read_rust, ".py": read_python}
 class Index:
     """Every function of a repository and the names each one calls."""
 
-    def __init__(self, repo):
+    def __init__(self, functions, calls, language):
+        self.functions = [Function(*f) for f in functions]
+        self.calls = [set(names) for names in calls]
+        self.by_name = collections.defaultdict(list)
+        for i, function in enumerate(self.functions):
+            self.by_name[function.name].append(i)
+        self.callers = collections.defaultdict(set)
+        for i, names in enumerate(self.calls):
+            for name in names:
+                self.callers[name].add(i)
+        self.dotted_for_functions = language == "python"
+
+    @staticmethod
+    def read(repo):
+        """Parse every source file of the repository's language."""
         checkout = common.ensure_checkout(repo)
         suffix = {"rust": ".rs", "python": ".py"}[repo["language"]]
         reader = READERS[suffix]
-        self.functions = []
-        self.calls = []
+        every_function, every_call = [], []
         for path in common.tracked_files(checkout):
             if not path.endswith(suffix):
                 continue
@@ -207,25 +236,47 @@ class Index:
             if len(text) > 4_000_000:
                 continue  # generated blobs and parser stress tests
             functions, calls = reader(path, text)
-            self.functions.extend(functions)
-            self.calls.extend(calls)
-        self.by_name = collections.defaultdict(list)
-        for i, function in enumerate(self.functions):
-            self.by_name[function.name].append(i)
-        self.callers = collections.defaultdict(set)
-        for i, names in enumerate(self.calls):
-            for name in names:
-                self.callers[name].add(i)
+            every_function.extend(tuple(f) for f in functions)
+            every_call.extend(sorted(names) for names in calls)
+        return every_function, every_call, repo["language"]
 
     def unique(self, name):
         """The one definition of `name`, or None."""
         found = self.by_name.get(name, ())
         return found[0] if len(found) == 1 else None
 
+    def reaches(self, name):
+        """The written forms that can call the uniquely defined `name`.
+
+        A method is called through a receiver, or in Rust by path
+        (`Type::name`). A Rust function is called bare or by path, never
+        through a receiver. A Python function is called bare or as a module
+        attribute.
+        """
+        target = self.functions[self.unique(name)]
+        if target.is_method:
+            kinds = (DOTTED,) if self.dotted_for_functions else (DOTTED, PATHED)
+        else:
+            kinds = (BARE, DOTTED) if self.dotted_for_functions else (BARE, PATHED)
+        return [kind + name for kind in kinds]
+
+    def calls_name(self, i, name):
+        """Does function `i` call the uniquely defined `name`?"""
+        return any(form in self.calls[i] for form in self.reaches(name))
+
+    def called_names(self, i):
+        """Uniquely defined names function `i` calls, in a fixed order."""
+        names = sorted({form[2:] for form in self.calls[i]})
+        return [n for n in names if self.unique(n) is not None and self.calls_name(i, n)]
+
     def callers_of(self, name):
         """Functions that call the uniquely defined `name`, without itself."""
         target = self.unique(name)
-        return sorted(i for i in self.callers.get(name, ()) if i != target)
+        found = set()
+        for form in self.reaches(name):
+            found |= self.callers.get(form, set())
+        found.discard(target)
+        return sorted(found)
 
     def describe(self, i):
         function = self.functions[i]
@@ -239,11 +290,11 @@ def load_index(repo):
     path = os.path.join(cache, f"{repo['name']}-{repo['commit'][:12]}-{stamp}.pkl")
     if os.path.exists(path):
         with open(path, "rb") as handle:
-            return pickle.load(handle)
-    index = Index(repo)
+            return Index(*pickle.load(handle))
+    data = Index.read(repo)
     with open(path, "wb") as handle:
-        pickle.dump(index, handle)
-    return index
+        pickle.dump(data, handle)
+    return Index(*data)
 
 
 # --------------------------------------------------------------------------
@@ -251,29 +302,52 @@ def load_index(repo):
 # --------------------------------------------------------------------------
 
 
+def described(index, ids):
+    """Functions as file-and-name pairs, each pair once."""
+    out = []
+    for i in ids:
+        item = index.describe(i)
+        if item not in out:
+            out.append(item)
+    return out
+
+
 def key_callers(index, task):
-    return [index.describe(i) for i in index.callers_of(task["target"])]
+    return described(index, index.callers_of(task["target"]))
+
+
+def is_distinctive(name):
+    """Two words or more: unlikely to also be a method of an outside type."""
+    return "_" in name.strip("_") and len(name) >= 8
 
 
 def two_hops(index, name):
-    """Direct callers, and callers of each direct caller that has a unique name."""
+    """Direct callers, and the callers of each direct caller.
+
+    The second hop is only followed by text where it is safe: the caller
+    is defined once and has a distinctive name. A test function is a leaf,
+    since nothing calls a test.
+    """
     first = index.callers_of(name)
     reached = set(first)
     for i in first:
+        if index.functions[i].is_test:
+            continue
         caller = index.functions[i].name
-        if index.unique(caller) is None:
-            raise ValueError(f"caller `{caller}` of `{name}` is not uniquely named")
+        if index.unique(caller) is None or not is_distinctive(caller):
+            raise ValueError(f"caller `{caller}` of `{name}` cannot be followed by text")
         reached.update(index.callers_of(caller))
     reached.discard(index.unique(name))
     return sorted(reached)
 
 
 def key_impact(index, task):
-    return [index.describe(i) for i in two_hops(index, task["target"])]
+    return described(index, two_hops(index, task["target"]))
 
 
 def key_tests(index, task):
-    return [index.describe(i) for i in two_hops(index, task["target"]) if index.functions[i].is_test]
+    reached = two_hops(index, task["target"])
+    return described(index, [i for i in reached if index.functions[i].is_test])
 
 
 def key_path(index, task):
@@ -291,9 +365,9 @@ def shortest_chain(index, source, target, limit):
     for _ in range(limit):
         following = []
         for i in frontier:
-            for name in sorted(index.calls[i]):
+            for name in index.called_names(i):
                 j = index.unique(name)
-                if j is None or j in previous:
+                if j in previous:
                     continue
                 previous[j] = i
                 if j == goal:
@@ -313,7 +387,7 @@ def chain_is_real(index, task, answer):
         return False
     for caller, callee in zip(names, names[1:]):
         i, j = index.unique(caller), index.unique(callee)
-        if i is None or j is None or callee not in index.calls[i]:
+        if i is None or j is None or not index.calls_name(i, callee):
             return False
     return True
 
@@ -383,13 +457,13 @@ def propose(index, repo_name, per_type=5):
                 break
     for name in sorted(candidates, key=lambda n: rank(repo_name, "impact", n)):
         callers = index.callers_of(name)
-        if not 3 <= len(callers) <= 8:
+        if not 2 <= len(callers) <= 10:
             continue
         try:
             reached = two_hops(index, name)
         except ValueError:
             continue
-        if 8 <= len(reached) <= 40 and len(reached) > len(callers):
+        if 5 <= len(reached) <= 40 and len(reached) > len(callers):
             out["impact"].append((name, len(callers), len(reached)))
             if len(out["impact"]) >= per_type:
                 break
@@ -412,9 +486,9 @@ def propose(index, repo_name, per_type=5):
         for _ in range(3):
             following = set()
             for i in level:
-                for callee in index.calls[i]:
+                for callee in index.called_names(i):
                     j = index.unique(callee)
-                    if j is not None and j not in seen and is_plain_target(index, j):
+                    if j not in seen and is_plain_target(index, j):
                         following.add(j)
             seen |= following
             level = following
@@ -427,6 +501,38 @@ def propose(index, repo_name, per_type=5):
                 if len(out["path"]) >= per_type:
                     break
     return out
+
+
+_LITERAL = re.compile(r'"([A-Za-z][A-Za-z ,.\'-]{34,70}[a-z.])"')
+
+
+def propose_string(repo, wanted=3):
+    """Message-like string literals that occur exactly once in the repository."""
+    import subprocess
+
+    checkout = common.checkout_path(repo)
+    suffix = {"rust": ".rs", "python": ".py"}[repo["language"]]
+    files = [f for f in common.tracked_files(checkout) if f.endswith(suffix)]
+    found = []
+    for path in sorted(files, key=lambda f: rank(repo["name"], "string-file", f))[:400]:
+        try:
+            with open(os.path.join(checkout, path), encoding="utf-8") as handle:
+                text = handle.read()
+        except (OSError, UnicodeDecodeError):
+            continue
+        literals = sorted(set(_LITERAL.findall(text)), key=lambda t: rank(repo["name"], "string", t))
+        for literal in literals[:1]:
+            if literal.count(" ") < 4:
+                continue
+            hits = subprocess.run(
+                ["git", "grep", "-F", "-c", "-e", literal], cwd=checkout, capture_output=True, text=True
+            ).stdout.split("\n")
+            counts = [int(h.rsplit(":", 1)[1]) for h in hits if h]
+            if len(counts) == 1 and counts[0] == 1:
+                found.append((literal, path))
+        if len(found) >= wanted:
+            break
+    return found
 
 
 def main():
@@ -447,6 +553,9 @@ def main():
             print(f"-- {kind}")
             for row in rows:
                 print("  ", row)
+        print("-- string")
+        for row in propose_string(repo):
+            print("  ", row)
         return
 
     with open(os.path.join(HERE, "tasks.json")) as handle:

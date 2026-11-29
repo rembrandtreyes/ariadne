@@ -1,0 +1,518 @@
+{
+ "tasks": [
+  {
+   "id": "axum-callers",
+   "repo": "axum",
+   "type": "callers",
+   "target": "on_upgrade",
+   "file": "axum/src/extract/ws.rs",
+   "key": [
+    {
+     "file": "axum/src/extract/ws.rs",
+     "name": "handler"
+    },
+    {
+     "file": "axum/src/extract/ws.rs",
+     "name": "echo_app"
+    },
+    {
+     "file": "examples/chat/src/main.rs",
+     "name": "websocket_handler"
+    },
+    {
+     "file": "examples/testing-websockets/src/main.rs",
+     "name": "integration_testable_handler"
+    },
+    {
+     "file": "examples/testing-websockets/src/main.rs",
+     "name": "unit_testable_handler"
+    },
+    {
+     "file": "examples/websockets-http2/src/main.rs",
+     "name": "ws_handler"
+    },
+    {
+     "file": "examples/websockets/src/main.rs",
+     "name": "ws_handler"
+    }
+   ],
+   "review": "First in the fixed order. Eight sites read: every receiver is axum's own WebSocketUpgrade. A rust-analyzer index of the checkout reports the same set (crosscheck.py)."
+  },
+  {
+   "id": "axum-impact",
+   "repo": "axum",
+   "type": "impact",
+   "target": "is_self_pat_type",
+   "file": "axum-macros/src/debug_handler.rs",
+   "key": [
+    {
+     "file": "axum-macros/src/debug_handler.rs",
+     "name": "expand"
+    },
+    {
+     "file": "axum-macros/src/debug_handler.rs",
+     "name": "check_inputs_impls_from_request"
+    },
+    {
+     "file": "axum-macros/src/debug_handler.rs",
+     "name": "check_output_impls_into_response"
+    },
+    {
+     "file": "axum-macros/src/debug_handler.rs",
+     "name": "check_future_send"
+    },
+    {
+     "file": "axum-macros/src/debug_handler.rs",
+     "name": "self_receiver"
+    }
+   ],
+   "review": "First in the fixed order. Both hops read: two direct callers and three callers of those, all in one file. A rust-analyzer index of the checkout reports the same set (crosscheck.py)."
+  },
+  {
+   "id": "axum-tests",
+   "repo": "axum",
+   "type": "tests",
+   "target": "add_tsr_redirect_route",
+   "file": "axum-extra/src/routing/mod.rs",
+   "key": [
+    {
+     "file": "axum-extra/src/routing/mod.rs",
+     "name": "test_tsr"
+    },
+    {
+     "file": "axum-extra/src/routing/mod.rs",
+     "name": "tsr_with_params"
+    },
+    {
+     "file": "axum-extra/src/routing/mod.rs",
+     "name": "tsr_maintains_query_params"
+    },
+    {
+     "file": "axum-extra/src/routing/mod.rs",
+     "name": "tsr_works_in_nested_router"
+    },
+    {
+     "file": "axum-extra/src/routing/mod.rs",
+     "name": "tsr_at_root"
+    }
+   ],
+   "review": "First in the fixed order. No test calls the target directly; five reach it through route_with_tsr. A rust-analyzer index of the checkout reports the same set (crosscheck.py)."
+  },
+  {
+   "id": "axum-path",
+   "repo": "axum",
+   "type": "path",
+   "source": "reset_fallback",
+   "target": "replace_endpoint",
+   "file": "axum/src/routing/path_router.rs",
+   "source_file": "axum/src/routing/mod.rs",
+   "key": [
+    {
+     "file": "axum/src/routing/mod.rs",
+     "name": "reset_fallback"
+    },
+    {
+     "file": "axum/src/routing/path_router.rs",
+     "name": "new_fallback"
+    },
+    {
+     "file": "axum/src/routing/path_router.rs",
+     "name": "set_fallback"
+    },
+    {
+     "file": "axum/src/routing/path_router.rs",
+     "name": "replace_endpoint"
+    }
+   ],
+   "review": "First in the fixed order. Shortest chain has three calls; each hop read. A rust-analyzer index of the checkout reports the same set (crosscheck.py)."
+  },
+  {
+   "id": "axum-string",
+   "repo": "axum",
+   "type": "string",
+   "needle": "to set up the WebSocket connection, this response must be returned",
+   "key": [
+    {
+     "file": "axum/src/extract/ws.rs"
+    }
+   ],
+   "review": "First literal in the fixed order that occurs exactly once."
+  },
+  {
+   "id": "django-callers",
+   "repo": "django",
+   "type": "callers",
+   "target": "set_unusable_password",
+   "file": "django/contrib/auth/base_user.py",
+   "key": [
+    {
+     "file": "django/contrib/auth/forms.py",
+     "name": "set_password_and_save"
+    },
+    {
+     "file": "tests/admin_views/tests.py",
+     "name": "test_hide_change_password"
+    },
+    {
+     "file": "tests/auth_tests/test_basic.py",
+     "name": "test_user"
+    },
+    {
+     "file": "tests/auth_tests/test_forms.py",
+     "name": "test_unusable_password"
+    },
+    {
+     "file": "tests/auth_tests/test_views.py",
+     "name": "test_user_with_unusable_password_change_password"
+    },
+    {
+     "file": "tests/multiple_database/tests.py",
+     "name": "test_o2o_cross_database_protection"
+    }
+   ],
+   "review": "First in the fixed order. Six sites read: every receiver is a user model instance."
+  },
+  {
+   "id": "django-impact",
+   "repo": "django",
+   "type": "impact",
+   "target": "garbage_collect",
+   "file": "django/test/utils.py",
+   "key": [
+    {
+     "file": "tests/backends/postgresql/test_server_side_cursors.py",
+     "name": "test_closed_server_side_cursor"
+    },
+    {
+     "file": "tests/dispatch/tests.py",
+     "name": "test_garbage_collected_receiver"
+    },
+    {
+     "file": "tests/dispatch/tests.py",
+     "name": "test_garbage_collected_sender"
+    },
+    {
+     "file": "tests/dispatch/tests.py",
+     "name": "test_cached_garbaged_collected"
+    },
+    {
+     "file": "tests/dispatch/tests.py",
+     "name": "test_multiple_registration"
+    },
+    {
+     "file": "tests/dispatch/tests.py",
+     "name": "test_disconnection"
+    },
+    {
+     "file": "tests/model_regress/test_state.py",
+     "name": "test_one_to_one_field_cycle_collection"
+    },
+    {
+     "file": "tests/select_related/tests.py",
+     "name": "setup_gc_debug"
+    },
+    {
+     "file": "tests/select_related/tests.py",
+     "name": "assert_no_memory_leaks"
+    },
+    {
+     "file": "tests/select_related/tests.py",
+     "name": "test_select_related_memory_leak"
+    }
+   ],
+   "review": "First in the fixed order. Nine direct callers, one more through two helper methods."
+  },
+  {
+   "id": "django-tests",
+   "repo": "django",
+   "type": "tests",
+   "target": "get_references",
+   "file": "django/db/migrations/utils.py",
+   "key": [
+    {
+     "file": "tests/migrations/test_autodetector.py",
+     "name": "test_does_not_crash_after_rename_on_unique_together"
+    },
+    {
+     "file": "tests/migrations/test_state.py",
+     "name": "test_rename_model"
+    },
+    {
+     "file": "tests/migrations/test_state.py",
+     "name": "test_rename_model_no_relations"
+    },
+    {
+     "file": "tests/migrations/test_state.py",
+     "name": "test_rename_field"
+    },
+    {
+     "file": "tests/migrations/test_state.py",
+     "name": "test_rename_field_no_relations"
+    },
+    {
+     "file": "tests/migrations/test_state.py",
+     "name": "test_many_relations_to_same_model"
+    }
+   ],
+   "review": "First in the fixed order. No test calls the target directly; six reach it through rename_model or rename_field."
+  },
+  {
+   "id": "django-path",
+   "repo": "django",
+   "type": "path",
+   "source": "collect_replacements",
+   "target": "django_file_prefixes",
+   "file": "django/utils/deprecation.py",
+   "source_file": "django/db/models/sql/compiler.py",
+   "key": [
+    {
+     "file": "django/db/models/sql/compiler.py",
+     "name": "collect_replacements"
+    },
+    {
+     "file": "django/db/models/sql/query.py",
+     "name": "add_annotation"
+    },
+    {
+     "file": "django/db/models/sql/query.py",
+     "name": "check_alias"
+    },
+    {
+     "file": "django/utils/deprecation.py",
+     "name": "django_file_prefixes"
+    }
+   ],
+   "review": "First in the fixed order. Shortest chain has three calls; each hop read."
+  },
+  {
+   "id": "django-string",
+   "repo": "django",
+   "type": "string",
+   "needle": "The user tried to call a sync-only function from an async context.",
+   "key": [
+    {
+     "file": "django/core/exceptions.py"
+    }
+   ],
+   "review": "First literal in the fixed order that occurs exactly once."
+  },
+  {
+   "id": "rust-callers",
+   "repo": "rust",
+   "type": "callers",
+   "target": "print_generics",
+   "file": "src/librustdoc/html/format.rs",
+   "key": [
+    {
+     "file": "src/librustdoc/html/format.rs",
+     "name": "print_impl"
+    },
+    {
+     "file": "src/librustdoc/html/render/mod.rs",
+     "name": "assoc_const"
+    },
+    {
+     "file": "src/librustdoc/html/render/mod.rs",
+     "name": "assoc_type"
+    },
+    {
+     "file": "src/librustdoc/html/render/mod.rs",
+     "name": "assoc_method"
+    },
+    {
+     "file": "src/librustdoc/html/render/print_item.rs",
+     "name": "item_function"
+    },
+    {
+     "file": "src/librustdoc/html/render/print_item.rs",
+     "name": "item_trait"
+    },
+    {
+     "file": "src/librustdoc/html/render/print_item.rs",
+     "name": "item_trait_alias"
+    },
+    {
+     "file": "src/librustdoc/html/render/print_item.rs",
+     "name": "item_type_alias"
+    },
+    {
+     "file": "src/librustdoc/html/render/print_item.rs",
+     "name": "render_into"
+    },
+    {
+     "file": "src/librustdoc/html/render/print_item.rs",
+     "name": "item_constant"
+    },
+    {
+     "file": "src/librustdoc/html/render/print_item.rs",
+     "name": "render_union"
+    },
+    {
+     "file": "src/librustdoc/html/render/print_item.rs",
+     "name": "render_struct"
+    }
+   ],
+   "review": "First in the fixed order. Twelve callers in librustdoc, every site a bare call."
+  },
+  {
+   "id": "rust-impact",
+   "repo": "rust",
+   "type": "impact",
+   "target": "_mm256_fmsubadd_ps",
+   "file": "library/stdarch/crates/core_arch/src/x86/fma.rs",
+   "key": [
+    {
+     "file": "library/stdarch/crates/core_arch/src/x86/avx512f.rs",
+     "name": "_mm256_mask_fmsubadd_ps"
+    },
+    {
+     "file": "library/stdarch/crates/core_arch/src/x86/avx512f.rs",
+     "name": "_mm256_maskz_fmsubadd_ps"
+    },
+    {
+     "file": "library/stdarch/crates/core_arch/src/x86/avx512f.rs",
+     "name": "_mm256_mask3_fmsubadd_ps"
+    },
+    {
+     "file": "library/stdarch/crates/core_arch/src/x86/avx512f.rs",
+     "name": "test_mm256_mask_fmsubadd_ps"
+    },
+    {
+     "file": "library/stdarch/crates/core_arch/src/x86/avx512f.rs",
+     "name": "test_mm256_maskz_fmsubadd_ps"
+    },
+    {
+     "file": "library/stdarch/crates/core_arch/src/x86/avx512f.rs",
+     "name": "test_mm256_mask3_fmsubadd_ps"
+    },
+    {
+     "file": "library/stdarch/crates/core_arch/src/x86/fma.rs",
+     "name": "test_mm256_fmsubadd_ps"
+    }
+   ],
+   "review": "First in the fixed order. Four direct callers, three more through the masked variants."
+  },
+  {
+   "id": "rust-tests",
+   "repo": "rust",
+   "type": "tests",
+   "target": "moniker_to_symbol",
+   "file": "src/tools/rust-analyzer/crates/rust-analyzer/src/cli/scip.rs",
+   "key": [
+    {
+     "file": "src/tools/rust-analyzer/crates/rust-analyzer/src/cli/scip.rs",
+     "name": "basic"
+    },
+    {
+     "file": "src/tools/rust-analyzer/crates/rust-analyzer/src/cli/scip.rs",
+     "name": "operator_overload"
+    },
+    {
+     "file": "src/tools/rust-analyzer/crates/rust-analyzer/src/cli/scip.rs",
+     "name": "symbol_for_trait"
+    },
+    {
+     "file": "src/tools/rust-analyzer/crates/rust-analyzer/src/cli/scip.rs",
+     "name": "symbol_for_trait_alias"
+    },
+    {
+     "file": "src/tools/rust-analyzer/crates/rust-analyzer/src/cli/scip.rs",
+     "name": "symbol_for_trait_constant"
+    },
+    {
+     "file": "src/tools/rust-analyzer/crates/rust-analyzer/src/cli/scip.rs",
+     "name": "symbol_for_trait_type"
+    },
+    {
+     "file": "src/tools/rust-analyzer/crates/rust-analyzer/src/cli/scip.rs",
+     "name": "symbol_for_trait_impl_function"
+    },
+    {
+     "file": "src/tools/rust-analyzer/crates/rust-analyzer/src/cli/scip.rs",
+     "name": "symbol_for_field"
+    },
+    {
+     "file": "src/tools/rust-analyzer/crates/rust-analyzer/src/cli/scip.rs",
+     "name": "symbol_for_param"
+    },
+    {
+     "file": "src/tools/rust-analyzer/crates/rust-analyzer/src/cli/scip.rs",
+     "name": "symbol_for_closure_param"
+    },
+    {
+     "file": "src/tools/rust-analyzer/crates/rust-analyzer/src/cli/scip.rs",
+     "name": "local_symbol_for_local"
+    },
+    {
+     "file": "src/tools/rust-analyzer/crates/rust-analyzer/src/cli/scip.rs",
+     "name": "global_symbol_for_pub_struct"
+    },
+    {
+     "file": "src/tools/rust-analyzer/crates/rust-analyzer/src/cli/scip.rs",
+     "name": "global_symbol_for_pub_struct_reference"
+    },
+    {
+     "file": "src/tools/rust-analyzer/crates/rust-analyzer/src/cli/scip.rs",
+     "name": "symbol_for_type_alias"
+    },
+    {
+     "file": "src/tools/rust-analyzer/crates/rust-analyzer/src/cli/scip.rs",
+     "name": "symbol_for_nested_function"
+    },
+    {
+     "file": "src/tools/rust-analyzer/crates/rust-analyzer/src/cli/scip.rs",
+     "name": "symbol_for_struct_in_function"
+    },
+    {
+     "file": "src/tools/rust-analyzer/crates/rust-analyzer/src/cli/scip.rs",
+     "name": "symbol_for_const_in_function"
+    },
+    {
+     "file": "src/tools/rust-analyzer/crates/rust-analyzer/src/cli/scip.rs",
+     "name": "symbol_for_static_in_function"
+    }
+   ],
+   "review": "First in the fixed order. No test calls the target directly; eighteen reach it through check_symbol."
+  },
+  {
+   "id": "rust-path",
+   "repo": "rust",
+   "type": "path",
+   "source": "collect_nonexhaustive_missing_variants",
+   "target": "is_variant_list_non_exhaustive",
+   "file": "compiler/rustc_middle/src/ty/adt.rs",
+   "source_file": "compiler/rustc_pattern_analysis/src/lints.rs",
+   "key": [
+    {
+     "file": "compiler/rustc_pattern_analysis/src/lints.rs",
+     "name": "collect_nonexhaustive_missing_variants"
+    },
+    {
+     "file": "compiler/rustc_pattern_analysis/src/rustc.rs",
+     "name": "is_foreign_non_exhaustive_enum"
+    },
+    {
+     "file": "compiler/rustc_middle/src/ty/adt.rs",
+     "name": "variant_list_has_applicable_non_exhaustive"
+    },
+    {
+     "file": "compiler/rustc_middle/src/ty/adt.rs",
+     "name": "is_variant_list_non_exhaustive"
+    }
+   ],
+   "review": "First in the fixed order. Shortest chain has three calls across two crates; each hop read."
+  },
+  {
+   "id": "rust-string",
+   "repo": "rust",
+   "type": "string",
+   "needle": "proc-macro crate did not build proc-macro artifact",
+   "key": [
+    {
+     "file": "src/tools/rust-analyzer/crates/base-db/src/input.rs"
+    }
+   ],
+   "review": "First literal in the fixed order that occurs exactly once."
+  }
+ ]
+}

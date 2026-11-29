@@ -1,0 +1,32 @@
+{
+ "runs": [
+  {
+   "run": "probe",
+   "what": "one-word reply, to see that headless runs work"
+  },
+  {
+   "run": "probe",
+   "what": "grep-only flags check on the small repository"
+  },
+  {
+   "run": "pilot",
+   "what": "codebase-memory-mcp__axum-callers__haiku"
+  },
+  {
+   "run": "pilot",
+   "what": "codegraph__axum-callers__haiku"
+  },
+  {
+   "run": "pilot",
+   "what": "ariadne-32__axum-callers__haiku"
+  },
+  {
+   "run": "pilot",
+   "what": "grep__axum-callers__haiku"
+  },
+  {
+   "run": "pilot-2",
+   "what": "ariadne-32__axum-callers__haiku"
+  }
+ ]
+}

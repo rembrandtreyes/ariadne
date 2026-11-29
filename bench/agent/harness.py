@@ -12,6 +12,7 @@ Methodology, and the reasons behind each choice, are in README.md.
 import argparse
 import collections
 import concurrent.futures
+import gzip
 import json
 import os
 import random
@@ -30,27 +31,28 @@ import keys  # noqa: E402
 RESULTS = os.path.join(HERE, "results")
 TOOLS = os.path.join(common.CACHE, "tools")
 LEDGER = os.path.join(RESULTS, "ledger.json")
-BUILTIN_TOOLS = "Read,Grep,Glob"
+BUILTIN_TOOLS = "Read,Grep,Glob,ToolSearch"
 MAX_TURNS = 40
 RUN_TIMEOUT_SECONDS = 900
 MODEL_TIERS = ["haiku", "sonnet"]
 STRUCTURAL = ("callers", "impact", "path", "tests")
 SEED = 20261129
 
+COMPILED_ONLY = " Count calls in source code only, not in comments or documentation examples."
 QUESTIONS = {
     "callers": (
         "Which functions directly call the function `{target}` (defined in `{file}`)? "
-        "List every calling function."
+        "List every calling function." + COMPILED_ONLY
     ),
     "impact": (
         "The signature of the function `{target}` (defined in `{file}`) is about to change. "
         "List every function that calls it directly, and every function that calls one of "
-        "those callers."
+        "those callers." + COMPILED_ONLY
     ),
     "tests": (
         "Which test functions exercise the function `{target}` (defined in `{file}`), either "
         "by calling it directly or by calling a function that calls it? List the test "
-        "functions only ({test_rule})."
+        "functions only ({test_rule})." + COMPILED_ONLY
     ),
     "path": (
         "Find a chain of direct calls leading from the function `{source}` (defined in "
@@ -131,6 +133,18 @@ def ensure_tools():
         handle.write(wanted)
 
 
+def hide_indexes(checkout):
+    """Keep every arm's index out of the other arms' file searches."""
+    exclude = os.path.join(checkout, ".git", "info", "exclude")
+    wanted = [".ariadne.db*", ".codegraph/", ".codebase-memory/", ".cbm/"]
+    have = open(exclude).read().split("\n") if os.path.exists(exclude) else []
+    missing = [line for line in wanted if line not in have]
+    if missing:
+        os.makedirs(os.path.dirname(exclude), exist_ok=True)
+        with open(exclude, "a") as handle:
+            handle.write("\n".join(missing) + "\n")
+
+
 def prepare(args):
     ensure_tools()
     os.makedirs(os.path.join(common.CACHE, "home"), exist_ok=True)
@@ -138,6 +152,7 @@ def prepare(args):
     log = json.load(open(log_path)) if os.path.exists(log_path) else {}
     for repo in common.load_repos(args.repos):
         checkout = common.ensure_checkout(repo)
+        hide_indexes(checkout)
         for arm in arms(args.arms):
             steps = arm.get("index")
             key = f"{arm['name']}:{repo['name']}:{repo['commit'][:12]}"
@@ -211,7 +226,7 @@ def mcp_config(arm, checkout, directory):
 
 def run_one(arm, task, tier, repo, run_dir, budget):
     name = f"{arm['name']}__{task['id']}__{tier}"
-    raw = os.path.join(run_dir, "raw", name + ".jsonl")
+    raw = os.path.join(run_dir, "raw", name + ".jsonl.gz")
     if os.path.exists(raw) and summarise(raw) is not None:
         return name, "kept"
     checkout = common.checkout_path(repo)
@@ -244,12 +259,100 @@ def run_one(arm, task, tier, repo, run_dir, budget):
         except subprocess.TimeoutExpired:
             code = "timeout"
     wall = time.perf_counter() - start
-    with open(raw + ".tmp", "a") as out:
+    with open(raw + ".tmp") as stream, gzip.open(raw + ".part", "wt") as out:
+        for line in stream:
+            try:
+                event = slim(json.loads(line))
+            except json.JSONDecodeError:
+                continue
+            if event is not None:
+                out.write(json.dumps(event, separators=(",", ":")) + "\n")
         out.write(json.dumps({"type": "harness", "exit": code, "wall_seconds": round(wall, 2)}) + "\n")
-    os.replace(raw + ".tmp", raw)
+    os.remove(raw + ".tmp")
+    os.replace(raw + ".part", raw)
     if os.path.getsize(raw + ".err") == 0:
         os.remove(raw + ".err")
     return name, f"exit {code}, {wall:.0f}s"
+
+
+RESULT_FIELDS = (
+    "subtype", "is_error", "result", "num_turns", "duration_ms", "duration_api_ms",
+    "total_cost_usd", "usage", "stop_reason", "permission_denials",
+)  # fmt: skip
+TOKEN_FIELDS = (
+    "input_tokens", "cache_creation_input_tokens", "cache_read_input_tokens", "output_tokens",
+)  # fmt: skip
+TOOL_RESULT_LIMIT = 4000
+
+
+def clip(text):
+    if len(text) <= TOOL_RESULT_LIMIT:
+        return text
+    return text[:TOOL_RESULT_LIMIT] + f"\n[... {len(text) - TOOL_RESULT_LIMIT} more characters]"
+
+
+def slim(event):
+    """What a reader needs to follow a run: messages, tool calls, the result.
+
+    The CLI's stream also carries token-by-token deltas, process statistics,
+    session ids and machine paths; none of that is kept.
+    """
+    kind = event.get("type")
+    if kind == "system" and event.get("subtype") == "init":
+        return {
+            "type": "system",
+            "subtype": "init",
+            "model": event.get("model"),
+            "claude_code_version": event.get("claude_code_version"),
+            "tools": event.get("tools", []),
+            "mcp_servers": [
+                {"name": s.get("name"), "status": s.get("status")}
+                for s in event.get("mcp_servers", [])
+            ],
+        }
+    if kind == "assistant":
+        blocks = []
+        for block in event.get("message", {}).get("content", []):
+            if block.get("type") == "text":
+                blocks.append({"type": "text", "text": block.get("text", "")})
+            elif block.get("type") == "tool_use":
+                blocks.append(
+                    {"type": "tool_use", "name": block.get("name"), "input": block.get("input")}
+                )
+            elif block.get("type") == "thinking":
+                blocks.append({"type": "thinking", "characters": len(block.get("thinking", ""))})
+        usage = event.get("message", {}).get("usage", {})
+        return {
+            "type": "assistant",
+            "message": {
+                "content": blocks,
+                "usage": {k: usage[k] for k in TOKEN_FIELDS if k in usage},
+            },
+        }
+    if kind == "user":
+        blocks = []
+        content = event.get("message", {}).get("content", [])
+        for block in content if isinstance(content, list) else []:
+            if block.get("type") != "tool_result":
+                continue
+            body = block.get("content")
+            if isinstance(body, list):
+                body = "\n".join(part.get("text", "") for part in body if isinstance(part, dict))
+            blocks.append(
+                {
+                    "type": "tool_result",
+                    "is_error": bool(block.get("is_error")),
+                    "content": clip(str(body or "")),
+                }
+            )
+        return {"type": "user", "message": {"content": blocks}}
+    if kind == "result":
+        kept = {k: event[k] for k in RESULT_FIELDS if k in event}
+        usage = kept.get("usage", {})
+        kept["usage"] = {k: usage[k] for k in TOKEN_FIELDS if k in usage}
+        kept["models"] = sorted(event.get("modelUsage", {}))
+        return {"type": "result", **kept}
+    return None
 
 
 def run(args):
@@ -283,7 +386,7 @@ def run(args):
 def summarise(raw):
     """One run's stream reduced to what the report needs; None if it never finished."""
     events = []
-    with open(raw) as handle:
+    with gzip.open(raw, "rt") as handle:
         for line in handle:
             line = line.strip()
             if line:
@@ -377,7 +480,7 @@ def collect(run_id):
         repo = repos[task["repo"]]
         for arm in arms():
             for tier in MODEL_TIERS:
-                raw = os.path.join(run_dir, "raw", f"{arm['name']}__{task['id']}__{tier}.jsonl")
+                raw = os.path.join(run_dir, "raw", f"{arm['name']}__{task['id']}__{tier}.jsonl.gz")
                 if not os.path.exists(raw):
                     continue
                 summary = summarise(raw)
@@ -520,11 +623,15 @@ def render(run_id, rows, analysis):
         "|---|---|---|---|---|---|---|---|---|---|",
     ]
 
+    def number(value, spec):
+        return "n/a" if value is None else format(value, spec)
+
     def row(name, s):
         interval = s["structural_interval"]
+        between = "n/a" if interval is None else f"{interval[0]:.3f} – {interval[1]:.3f}"
         return (
-            f"| {name} | {s['runs']} | {s['structural_accuracy']:.3f} | "
-            f"{interval[0]:.3f} – {interval[1]:.3f} | {s['control_accuracy']:.2f} | "
+            f"| {name} | {s['runs']} | {number(s['structural_accuracy'], '.3f')} | "
+            f"{between} | {number(s['control_accuracy'], '.2f')} | "
             f"{s['median_billed_tokens']:,} | {s['median_tool_calls']:g} | {s['median_turns']:g} | "
             f"{s['median_wall_seconds']:.0f} | {s['unfinished']} |"
         )
@@ -553,8 +660,9 @@ def render(run_id, rows, analysis):
             else "n/a"
         )
         lines.append(
-            f"| {arm} | {v['pairs']} | {v['mean_difference']:+.3f} | {v['wins']} / {v['losses']} | "
-            f"{v['p_value']:.4f} | {cell('medium')} | {cell('large')} |"
+            f"| {arm} | {v['pairs']} | {number(v['mean_difference'], '+.3f')} | "
+            f"{v['wins']} / {v['losses']} | {number(v['p_value'], '.4f')} | "
+            f"{cell('medium')} | {cell('large')} |"
         )
     lines += ["", "## Every run", "", "| Task | Tier | Arm | Score | Judged | Tokens | Tool calls | Turns | Stop |", "|---|---|---|---|---|---|---|---|---|"]
     for r in sorted(rows, key=lambda r: (r["task"], r["tier"], r["arm"])):
