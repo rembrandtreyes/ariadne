@@ -720,7 +720,8 @@ something. None did:
 
 - **Search by meaning (embeddings).** Every arm found every string it was
   asked to find: the three control tasks scored 1.00 in all four arms and
-  both tiers (`run-1`). None of the 14 imperfect answers of the Ariadne
+  both tiers of `run-1`, where the Ariadne arm was the earlier 32-tool
+  surface; they were not run again. None of the 14 imperfect answers of the Ariadne
   arm is a failure to find the thing asked about: 6 are index gaps in
   call resolution, 6 are the question's scope, 2 are slips of the model
   (above). The tasks name their targets, so this is no test of finding
