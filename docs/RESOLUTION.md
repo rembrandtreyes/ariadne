@@ -61,6 +61,9 @@ the resolver was not developed against:
 - Rust: calls written inside attribute arguments, such as the format
   arguments of a derive helper (`#[snafu(display("…", List::of(x)))]`), are
   not recorded.
+- Rust: calls written in a macro body that is not a list of expressions,
+  such as `json!({ "score": num(x) })`, are not recorded; the macro
+  invocation is. Found by `bench/agent/leftbehind.py`.
 - Rust: a method reached through `Box<T>` is linked to `T`'s
   implementation even when a third-party crate implements the same trait
   for `Box<T>` itself (serde's `Serialize`).

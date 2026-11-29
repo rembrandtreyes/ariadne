@@ -158,6 +158,14 @@ committed command reproduces:
 
 ### Added
 
+**The README leads with change safety, and every figure in it is
+measured** — what `ariadne check` reports and how far a BLOCK can be
+relied on (`bench/agent/leftbehind.py`: 44 of 48 references left behind
+were blocked, and no broken caller was named on 8 finished renames); what
+the pre-edit hook did over 96 agent runs (`bench/agent/edits.py`: nothing
+but cost when the agent has the MCP tools); the GitHub Action. A test
+holds the README's table of rules to the rules in the code.
+
 **`ariadne install --no-hook`** — sets up the MCP server and the
 instructions and leaves the Claude Code pre-edit hook out. Measured on
 renames (`bench/agent/README.md`, "The edit track"), the hook changed
@@ -245,6 +253,14 @@ README section "With a coding agent" summarises them; `bench/agent/README.md`
 has the method, the limits, and the check that was not met.
 
 ### Fixed
+
+**`ariadne check` warned of signature changes that were not there** — a
+file can hold several functions of one qualified name (two types called
+`N` in different modules, two `impl`s chosen by `cfg`), and the rule
+compared a function with whichever of them it met first, so the warning
+came and went between runs. A function is now matched by its signature as
+well, and has changed only when no function of its name had that
+signature before.
 
 **`ariadne check` blocked a complete rename when the caller also called a
 namesake** — a function that called both the renamed method and another

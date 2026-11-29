@@ -650,6 +650,68 @@ callers behind, two of them without the hook and one with it.
   feature that is off, are not counted for or against either arm.
 - Rust only, eight tasks, one run per combination.
 
+## A caller left behind
+
+The edit track asks whether an agent misses callers. This asks the other
+half: when a caller is missed, does `ariadne check` say so? No agent is
+run and nothing is sampled by hand.
+
+```bash
+python3 bench/agent/leftbehind.py run
+python3 bench/agent/leftbehind.py complete
+python3 bench/agent/leftbehind.py report
+```
+
+For each of the eight renames above, the rename is made in full from the
+compiler's key. Then six of its references, spread evenly over the sorted
+list, are each in turn put back as they were, alone, and
+`ariadne check --diff HEAD` is run on that tree. A reference counts as
+caught when the verdict is BLOCK and a `broken-callers` finding names the
+function the reference is written in (the compiler's enclosing function).
+
+| Rename | References | Left behind, one at a time | Caught | The finished rename |
+|---|---|---|---|---|
+| `into_make_service_with_connect_info` (axum) | 9 | 6 | 6 | PASS, no caller named broken |
+| `nest_service` (axum) | 14 | 6 | 6 | PASS, no caller named broken |
+| `read_json` (impeccable) | 28 | 6 | 4 | WARN, no caller named broken |
+| `num` (impeccable) | 32 | 6 | 4 | WARN, no caller named broken |
+| `label` (tauri) | 9 | 6 | 6 | PASS, no caller named broken |
+| `label` (tauri) | 11 | 6 | 6 | PASS, no caller named broken |
+| `workspace` (uv) | 22 | 6 | 6 | PASS, no caller named broken |
+| `from_path` (uv) | 25 | 6 | 6 | WARN, no caller named broken |
+
+Caught 44 of 48. Of the 46 that are calls written inside a function, 44;
+the 2 that are not are `use` lines, and neither was caught.
+
+- **The two calls missed** are in `Score::to_json`, inside a
+  `json!({ "overall": num(self.overall), … })` body. The index records the
+  macro invocation and not the calls written in such a body, so the
+  function is not known as a caller.
+- **The two others** are `use` lines naming the function. An import is not
+  a call, and the rule is about calls.
+- **The finished rename** is the control for false alarms. A rename made
+  from the compiler's key alone is not finished: that index stops short of
+  examples outside the workspace, of some macro arguments and of lines it
+  leaves unresolved, and the check rightly names callers there. So the
+  control uses the complete renames an agent made (`edit-2`, hook off,
+  the larger tier), in which the scorer found nothing missed. On none of
+  the eight did the check name a broken caller. The three WARN verdicts
+  are all `parse-errors`: a changed file holds syntax the Rust grammar
+  does not parse, as it did before the change.
+
+This measurement found two defects in `ariadne check`, both fixed, with
+tests, before the figures above were taken:
+
+- a caller that also called a *namesake* of the renamed method on a value
+  of unknown type was reported as broken
+  (`a_caller_that_also_calls_a_namesake_…` in `tests/test_check.rs`);
+- the signature rule compared a function with another of the same
+  qualified name in the same file, and warned of changes that were not
+  there (`functions_that_share_a_name_…`).
+
+Limits: renames only, Rust only, six references per rename, and a
+reference left behind alone, which is the easiest case to see.
+
 ## What is recorded
 
 Per run (`results/<run>/runs.json`): the score and how it was judged, the

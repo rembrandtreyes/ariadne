@@ -1,0 +1,514 @@
+[
+ {
+  "task": "axum-callers-typed-1",
+  "repo": "axum",
+  "target": "into_make_service_with_connect_info",
+  "references": 9,
+  "whole_rename_verdict": "PASS",
+  "whole_rename_names_a_broken_caller": false,
+  "left_behind": [
+   {
+    "file": "axum/src/extract/connect_info.rs",
+    "line": 255,
+    "written_in": "socket_addr",
+    "a_call": true,
+    "verdict": "BLOCK",
+    "caught": true,
+    "blocked_for_this_function": true
+   },
+   {
+    "file": "axum/src/extract/connect_info.rs",
+    "line": 344,
+    "written_in": "both_mock_and_real_connect_info",
+    "a_call": true,
+    "verdict": "BLOCK",
+    "caught": true,
+    "blocked_for_this_function": true
+   },
+   {
+    "file": "axum/src/serve/mod.rs",
+    "line": 553,
+    "written_in": "if_it_compiles_it_works",
+    "a_call": true,
+    "verdict": "BLOCK",
+    "caught": true,
+    "blocked_for_this_function": true
+   },
+   {
+    "file": "axum/src/serve/mod.rs",
+    "line": 564,
+    "written_in": "if_it_compiles_it_works",
+    "a_call": true,
+    "verdict": "BLOCK",
+    "caught": true,
+    "blocked_for_this_function": true
+   },
+   {
+    "file": "examples/serve-with-hyper/src/main.rs",
+    "line": 91,
+    "written_in": "serve_with_connect_info",
+    "a_call": true,
+    "verdict": "BLOCK",
+    "caught": true,
+    "blocked_for_this_function": true
+   },
+   {
+    "file": "examples/websockets/src/main.rs",
+    "line": 74,
+    "written_in": "main",
+    "a_call": true,
+    "verdict": "BLOCK",
+    "caught": true,
+    "blocked_for_this_function": true
+   }
+  ]
+ },
+ {
+  "task": "axum-callers-typed-2",
+  "repo": "axum",
+  "target": "nest_service",
+  "references": 14,
+  "whole_rename_verdict": "PASS",
+  "whole_rename_names_a_broken_caller": false,
+  "left_behind": [
+   {
+    "file": "axum/src/extract/matched_path.rs",
+    "line": 216,
+    "written_in": "cannot_extract_nested_matched_path_in_middleware",
+    "a_call": true,
+    "verdict": "BLOCK",
+    "caught": true,
+    "blocked_for_this_function": true
+   },
+   {
+    "file": "axum/src/routing/tests/fallback.rs",
+    "line": 203,
+    "written_in": "doesnt_panic_if_used_with_nested_router",
+    "a_call": true,
+    "verdict": "BLOCK",
+    "caught": true,
+    "blocked_for_this_function": true
+   },
+   {
+    "file": "axum/src/routing/tests/nest.rs",
+    "line": 105,
+    "written_in": "nest_service_at_empty_path",
+    "a_call": true,
+    "verdict": "BLOCK",
+    "caught": true,
+    "blocked_for_this_function": true
+   },
+   {
+    "file": "axum/src/routing/tests/nest.rs",
+    "line": 312,
+    "written_in": "nesting_with_root_inner_router",
+    "a_call": true,
+    "verdict": "BLOCK",
+    "caught": true,
+    "blocked_for_this_function": true
+   },
+   {
+    "file": "examples/static-file-server/src/main.rs",
+    "line": 53,
+    "written_in": "using_serve_dir_with_assets_fallback",
+    "a_call": true,
+    "verdict": "BLOCK",
+    "caught": true,
+    "blocked_for_this_function": true
+   },
+   {
+    "file": "examples/static-file-server/src/main.rs",
+    "line": 96,
+    "written_in": "calling_serve_dir_from_a_handler",
+    "a_call": true,
+    "verdict": "BLOCK",
+    "caught": true,
+    "blocked_for_this_function": true
+   }
+  ]
+ },
+ {
+  "task": "impeccable-callers-hard-1",
+  "repo": "impeccable",
+  "target": "read_json",
+  "references": 28,
+  "whole_rename_verdict": "WARN",
+  "whole_rename_names_a_broken_caller": false,
+  "left_behind": [
+   {
+    "file": "crates/context/src/context.rs",
+    "line": 7,
+    "written_in": null,
+    "a_call": false,
+    "verdict": "WARN",
+    "caught": false,
+    "blocked_for_this_function": false
+   },
+   {
+    "file": "crates/context/src/context_cli.rs",
+    "line": 114,
+    "written_in": "hook_enabled_at",
+    "a_call": true,
+    "verdict": "BLOCK",
+    "caught": true,
+    "blocked_for_this_function": true
+   },
+   {
+    "file": "crates/context/src/context_cli.rs",
+    "line": 794,
+    "written_in": "update_check_disabled_by_config",
+    "a_call": true,
+    "verdict": "BLOCK",
+    "caught": true,
+    "blocked_for_this_function": true
+   },
+   {
+    "file": "crates/context/src/staleness.rs",
+    "line": 6,
+    "written_in": null,
+    "a_call": false,
+    "verdict": "WARN",
+    "caught": false,
+    "blocked_for_this_function": false
+   },
+   {
+    "file": "crates/context/src/staleness_deep.rs",
+    "line": 201,
+    "written_in": "check_detector_ignores",
+    "a_call": true,
+    "verdict": "BLOCK",
+    "caught": true,
+    "blocked_for_this_function": true
+   },
+   {
+    "file": "crates/context/src/staleness_notice.rs",
+    "line": 75,
+    "written_in": "staleness_check_disabled",
+    "a_call": true,
+    "verdict": "BLOCK",
+    "caught": true,
+    "blocked_for_this_function": true
+   }
+  ]
+ },
+ {
+  "task": "impeccable-callers-hard-2",
+  "repo": "impeccable",
+  "target": "num",
+  "references": 32,
+  "whole_rename_verdict": "WARN",
+  "whole_rename_names_a_broken_caller": false,
+  "left_behind": [
+   {
+    "file": "crates/comp-verbs/src/build_phase.rs",
+    "line": 276,
+    "written_in": "record_json",
+    "a_call": true,
+    "verdict": "BLOCK",
+    "caught": true,
+    "blocked_for_this_function": true
+   },
+   {
+    "file": "crates/comp-verbs/src/comp_diff.rs",
+    "line": 40,
+    "written_in": "to_json",
+    "a_call": true,
+    "verdict": "WARN",
+    "caught": false,
+    "blocked_for_this_function": false
+   },
+   {
+    "file": "crates/comp-verbs/src/comp_diff.rs",
+    "line": 46,
+    "written_in": "to_json",
+    "a_call": true,
+    "verdict": "WARN",
+    "caught": false,
+    "blocked_for_this_function": false
+   },
+   {
+    "file": "crates/comp-verbs/src/comp_diff.rs",
+    "line": 441,
+    "written_in": "region_json",
+    "a_call": true,
+    "verdict": "BLOCK",
+    "caught": true,
+    "blocked_for_this_function": true
+   },
+   {
+    "file": "crates/comp-verbs/src/font_match.rs",
+    "line": 322,
+    "written_in": "compact_fp",
+    "a_call": true,
+    "verdict": "BLOCK",
+    "caught": true,
+    "blocked_for_this_function": true
+   },
+   {
+    "file": "crates/comp-verbs/src/util.rs",
+    "line": 81,
+    "written_in": "r4",
+    "a_call": true,
+    "verdict": "BLOCK",
+    "caught": true,
+    "blocked_for_this_function": true
+   }
+  ]
+ },
+ {
+  "task": "tauri-callers-hard-1",
+  "repo": "tauri",
+  "target": "label",
+  "references": 9,
+  "whole_rename_verdict": "BLOCK",
+  "whole_rename_names_a_broken_caller": true,
+  "left_behind": [
+   {
+    "file": "crates/tauri/src/manager/mod.rs",
+    "line": 1052,
+    "written_in": "run_emit_to_test",
+    "a_call": true,
+    "verdict": "BLOCK",
+    "caught": true,
+    "blocked_for_this_function": true
+   },
+   {
+    "file": "crates/tauri/src/manager/window.rs",
+    "line": 117,
+    "written_in": "attach_window",
+    "a_call": true,
+    "verdict": "BLOCK",
+    "caught": true,
+    "blocked_for_this_function": true
+   },
+   {
+    "file": "crates/tauri/src/manager/window.rs",
+    "line": 143,
+    "written_in": "emit_to_window",
+    "a_call": true,
+    "verdict": "BLOCK",
+    "caught": true,
+    "blocked_for_this_function": true
+   },
+   {
+    "file": "crates/tauri/src/webview/mod.rs",
+    "line": 2252,
+    "written_in": "on_message",
+    "a_call": true,
+    "verdict": "BLOCK",
+    "caught": true,
+    "blocked_for_this_function": true
+   },
+   {
+    "file": "crates/tauri/src/window/mod.rs",
+    "line": 1263,
+    "written_in": "webviews",
+    "a_call": true,
+    "verdict": "BLOCK",
+    "caught": true,
+    "blocked_for_this_function": true
+   },
+   {
+    "file": "crates/tauri/src/window/mod.rs",
+    "line": 1275,
+    "written_in": "is_webview_window",
+    "a_call": true,
+    "verdict": "BLOCK",
+    "caught": true,
+    "blocked_for_this_function": true
+   }
+  ]
+ },
+ {
+  "task": "tauri-callers-hard-2",
+  "repo": "tauri",
+  "target": "label",
+  "references": 11,
+  "whole_rename_verdict": "BLOCK",
+  "whole_rename_names_a_broken_caller": true,
+  "left_behind": [
+   {
+    "file": "crates/tauri/src/ipc/channel.rs",
+    "line": 313,
+    "written_in": "channel_on",
+    "a_call": true,
+    "verdict": "BLOCK",
+    "caught": true,
+    "blocked_for_this_function": true
+   },
+   {
+    "file": "crates/tauri/src/ipc/channel.rs",
+    "line": 496,
+    "written_in": "fetch",
+    "a_call": true,
+    "verdict": "BLOCK",
+    "caught": true,
+    "blocked_for_this_function": true
+   },
+   {
+    "file": "crates/tauri/src/manager/webview.rs",
+    "line": 683,
+    "written_in": "attach_webview",
+    "a_call": true,
+    "verdict": "BLOCK",
+    "caught": true,
+    "blocked_for_this_function": true
+   },
+   {
+    "file": "crates/tauri/src/webview/mod.rs",
+    "line": 1636,
+    "written_in": "is_registered",
+    "a_call": true,
+    "verdict": "BLOCK",
+    "caught": true,
+    "blocked_for_this_function": true
+   },
+   {
+    "file": "crates/tauri/src/webview/mod.rs",
+    "line": 2253,
+    "written_in": "on_message",
+    "a_call": true,
+    "verdict": "BLOCK",
+    "caught": true,
+    "blocked_for_this_function": true
+   },
+   {
+    "file": "crates/tauri/src/webview/webview_window.rs",
+    "line": 1694,
+    "written_in": "label",
+    "a_call": true,
+    "verdict": "BLOCK",
+    "caught": true,
+    "blocked_for_this_function": true
+   }
+  ]
+ },
+ {
+  "task": "uv-callers-hard-1",
+  "repo": "uv",
+  "target": "workspace",
+  "references": 22,
+  "whole_rename_verdict": "PASS",
+  "whole_rename_names_a_broken_caller": false,
+  "left_behind": [
+   {
+    "file": "crates/uv-distribution/src/metadata/build_requires.rs",
+    "line": 146,
+    "written_in": "from_project_workspace",
+    "a_call": true,
+    "verdict": "BLOCK",
+    "caught": true,
+    "blocked_for_this_function": true
+   },
+   {
+    "file": "crates/uv-project-commands/src/upgrade.rs",
+    "line": 223,
+    "written_in": "upgrade",
+    "a_call": true,
+    "verdict": "BLOCK",
+    "caught": true,
+    "blocked_for_this_function": true
+   },
+   {
+    "file": "crates/uv-project-commands/src/upgrade.rs",
+    "line": 421,
+    "written_in": "upgrade",
+    "a_call": true,
+    "verdict": "BLOCK",
+    "caught": true,
+    "blocked_for_this_function": true
+   },
+   {
+    "file": "crates/uv-project-commands/src/upgrade.rs",
+    "line": 851,
+    "written_in": "project_resolution_marker",
+    "a_call": true,
+    "verdict": "BLOCK",
+    "caught": true,
+    "blocked_for_this_function": true
+   },
+   {
+    "file": "crates/uv-workspace/src/workspace.rs",
+    "line": 2405,
+    "written_in": "workspace",
+    "a_call": true,
+    "verdict": "BLOCK",
+    "caught": true,
+    "blocked_for_this_function": true
+   },
+   {
+    "file": "crates/uv-workspace/src/workspace.rs",
+    "line": 3660,
+    "written_in": "exclude_package_with_normalized_glob_and_escaped_root",
+    "a_call": true,
+    "verdict": "BLOCK",
+    "caught": true,
+    "blocked_for_this_function": true
+   }
+  ]
+ },
+ {
+  "task": "uv-callers-hard-2",
+  "repo": "uv",
+  "target": "from_path",
+  "references": 25,
+  "whole_rename_verdict": "WARN",
+  "whole_rename_names_a_broken_caller": false,
+  "left_behind": [
+   {
+    "file": "crates/uv-distribution-filename/src/lib.rs",
+    "line": 61,
+    "written_in": "try_from_filename_with_reason",
+    "a_call": true,
+    "verdict": "BLOCK",
+    "caught": true,
+    "blocked_for_this_function": true
+   },
+   {
+    "file": "crates/uv-distribution/src/metadata/lowering.rs",
+    "line": 716,
+    "written_in": "git_source",
+    "a_call": true,
+    "verdict": "BLOCK",
+    "caught": true,
+    "blocked_for_this_function": true
+   },
+   {
+    "file": "crates/uv-lock/src/lock/export/pylock_toml.rs",
+    "line": 1911,
+    "written_in": "to_dist",
+    "a_call": true,
+    "verdict": "BLOCK",
+    "caught": true,
+    "blocked_for_this_function": true
+   },
+   {
+    "file": "crates/uv-lock/src/lock/mod.rs",
+    "line": 7327,
+    "written_in": "to_source_dist",
+    "a_call": true,
+    "verdict": "BLOCK",
+    "caught": true,
+    "blocked_for_this_function": true
+   },
+   {
+    "file": "crates/uv-lock/src/lock/mod.rs",
+    "line": 8469,
+    "written_in": "is_wheel",
+    "a_call": true,
+    "verdict": "BLOCK",
+    "caught": true,
+    "blocked_for_this_function": true
+   },
+   {
+    "file": "crates/uv-pypi-types/src/parsed_url.rs",
+    "line": 543,
+    "written_in": "try_from",
+    "a_call": true,
+    "verdict": "BLOCK",
+    "caught": true,
+    "blocked_for_this_function": true
+   }
+  ]
+ }
+]

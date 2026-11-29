@@ -878,3 +878,32 @@ fn test_every_repository_url_names_the_same_owner() {
         );
     }
 }
+
+/// The rules `ariadne check` can report, as the README tables them, are the
+/// rules the code has: none missing, none invented.
+#[test]
+fn test_readme_check_rules_match_the_code() {
+    let readme = read_repo_file("README.md");
+    let section = readme
+        .split("## Change safety")
+        .nth(1)
+        .and_then(|rest| rest.split("\n## ").next())
+        .expect("README has a `## Change safety` section");
+    let mut documented: Vec<String> = section
+        .lines()
+        .filter(|line| line.starts_with("| `"))
+        .filter_map(|line| line.split('`').nth(1))
+        .filter(|cell| !cell.starts_with("edit-"))
+        .map(str::to_string)
+        .collect();
+    documented.sort();
+    let mut in_code: Vec<String> = ariadne::analysis::check::RULES
+        .iter()
+        .map(|(id, _)| id.to_string())
+        .collect();
+    in_code.sort();
+    assert_eq!(
+        documented, in_code,
+        "README's rule table and `check::RULES` differ"
+    );
+}

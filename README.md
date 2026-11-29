@@ -3,13 +3,14 @@
 </h1>
 
 <p align="center">
-  <strong>The thread through the labyrinth -- universal dependency graph for AI coding agents</strong>
+  <strong>The thread through the labyrinth -- know what a change touches before it lands</strong>
 </p>
 
 
 <p align="center">
   <a href="#install">Install</a> |
   <a href="#quick-start">Quick Start</a> |
+  <a href="#change-safety">Change safety</a> |
   <a href="#features">Features</a> |
   <a href="#how-it-works">How It Works</a> |
   <a href="#mcp-integration">MCP Integration</a> |
@@ -29,7 +30,33 @@
 
 AI coding agents change code without seeing how it connects to the rest of the codebase. A renamed function breaks three callers; a refactor turns into whack-a-mole.
 
-**Ariadne gives your agent a map of the codebase** -- functions, calls, imports and class hierarchies across nine languages, in a local index it can query before it edits.
+**Ariadne says what a change touches, to the agent before it edits and to you before it merges.** It keeps a local index of functions, calls, imports and class hierarchies across nine languages, with every call edge decided on evidence, and answers from it in two places:
+
+- **Before the edit.** Four MCP tools the agent calls instead of searching: who calls this, what does changing it reach, which tests cover it, how does this function get to that one.
+- **Before the merge.** `ariadne check` compares the working tree with a base revision and gives one verdict, PASS, WARN or BLOCK, naming the callers a change left behind.
+
+```
+$ ariadne check --diff origin/main
+## Ariadne check: BLOCK
+
+2 files changed against `origin/main`. 2 functions touched, 1 test to run.
+
+### Findings
+
+- **BLOCK** `broken-callers`: `tax_for` (billing/tax.py) is removed or renamed by this change, but 1 function still calls it. (billing/report.py:4)
+  - `tax_line` at billing/report.py:4
+```
+
+### What has been measured
+
+Every figure here comes from a committed script over pinned public repositories, and the command beside it prints it again. Where a result is not what was hoped for, it is in the table as it came out.
+
+| Question | What came out | Rerun |
+|---|---|---|
+| Do the call edges agree with a compiler? | Precision 98.4% to 100% and recall 81.6% to 100% over ten repositories in Rust, TypeScript and Python | `bench/oracle/run.sh` ([Accuracy](#accuracy)) |
+| Does an agent answer "who calls this" questions better with Ariadne? | As accurately as with text search, 0.924 against 0.918, in 3 turns against 9 and 44% of the tokens. Not more accurately | `bench/agent/harness.py gate` ([With a coding agent](#with-a-coding-agent)) |
+| Does an agent leave callers behind when it renames a function? | With Ariadne's tools, none: 0 of 1,200 references over 64 runs. Without them, 3 runs in 32 renamed the definition and nothing else | `bench/agent/edits.py gate` ([Change safety](#change-safety)) |
+| Does `ariadne check` catch a caller that was left behind? | 44 of 48, each left behind alone in an otherwise complete rename. On the same renames done in full, it named no broken caller in any of 8 | `bench/agent/leftbehind.py run` ([Change safety](#change-safety)) |
 
 ### How Ariadne compares
 
@@ -40,13 +67,14 @@ Three open-source code-graph servers lead this field. The table records what eac
 | Licence | MIT or Apache-2.0 | MIT | MIT | PolyForm Noncommercial |
 | Languages | 9 | 164 languages and file formats | 20+ | 18 |
 | Call resolution uses types | Rust, TypeScript, JavaScript, Python; other languages by scope and import | Yes | Not stated | Yes |
-| Installer writes agent config | No | Yes | Yes | Yes |
+| Installer writes agent config | Yes | Yes | Yes | Yes |
 | File watcher | Yes | Yes | Yes | Yes |
 | Community detection | Yes | Yes | Not stated | Not stated |
 | Routes or cross-service calls linked | Yes | Yes | Routes to handlers | Not stated |
 | Change impact | Yes, with WILL/MAY certainty tiers | Yes, with risk classification | Yes | Yes |
 | Tests affected by a change | Yes, ordered | Experimental | Not stated | Not stated |
 | Architecture rules enforced in CI | Yes | Not stated | Not stated | Not stated |
+| One verdict for a diff, with an exit code | Yes | Not stated | Not stated | Not stated |
 | Git history fused with the graph | Yes | Not stated | Not stated | Not stated |
 | SCIP export | Yes | Not stated | Not stated | Not stated |
 | LSP server | Yes | Not stated | Not stated | Not stated |
@@ -56,7 +84,7 @@ Three open-source code-graph servers lead this field. The table records what eac
 
 [Serena](https://github.com/oraios/serena) takes a different route: it drives language servers instead of storing a graph, and adds symbol-level editing.
 
-**Known limits.** Call edges are linked only on evidence: scope, import, qualifier or receiver type. Rust, TypeScript, JavaScript and Python resolve receivers from types; Go, Java, C#, Ruby and PHP link what scope and imports decide. A call the evidence does not settle is left unlinked with a label saying why, so graphs miss method calls on values whose type cannot be read from the source. [Accuracy](#accuracy) has the measured figures. Setup takes manual steps: build the binary, run `ariadne index`, and add the server to your agent's MCP config.
+**Known limits.** Call edges are linked only on evidence: scope, import, qualifier or receiver type. Rust, TypeScript, JavaScript and Python resolve receivers from types; Go, Java, C#, Ruby and PHP link what scope and imports decide. A call the evidence does not settle is left unlinked with a label saying why, so graphs miss method calls on values whose type cannot be read from the source. [Accuracy](#accuracy) has the measured figures.
 
 ## Install
 
@@ -66,7 +94,7 @@ In your project, one command sets up your coding agent and builds the index:
 ariadne install
 ```
 
-It writes the MCP server entry each agent reads and a marked section in the project's instruction file (`CLAUDE.md` or `AGENTS.md`) saying when to use the tools. Claude Code, Cursor and Codex CLI are set up when found on the machine; `--agent` names others, `--dry-run` prints every file as it would be and writes nothing, and `ariadne uninstall` removes exactly what was added. Then start your agent and ask it who calls a function.
+It writes the MCP server entry each agent reads, a marked section in the project's instruction file (`CLAUDE.md` or `AGENTS.md`) saying when to use the tools, and for Claude Code a [pre-edit hook](#at-the-edit-the-pre-edit-hook) (`--no-hook` leaves it out). Claude Code, Cursor and Codex CLI are set up when found on the machine; `--agent` names others, `--dry-run` prints every file as it would be and writes nothing, and `ariadne uninstall` removes exactly what was added. Then start your agent and ask it who calls a function.
 
 To get the `ariadne` binary:
 
@@ -113,6 +141,76 @@ ariadne serve
 # Launch the visual dashboard
 ariadne dash
 ```
+
+## Change safety
+
+### One verdict for a change
+
+```bash
+ariadne check --diff origin/main        # the working tree against a base revision
+ariadne check                           # uncommitted changes against HEAD
+```
+
+Both ends are indexed, the base from a copy of its files, so the repository is not touched. The verdict is the worst finding:
+
+| Rule | Level | What it found |
+|---|---|---|
+| `broken-callers` | BLOCK | A function this change removes or renames is still called; the callers are named |
+| `rule-violation` | BLOCK or WARN | The change breaks an architecture rule of `ariadne.toml` that held before; the level is the rule's severity |
+| `new-cycle` | WARN | The change closes a cycle of calls across files that was not there before |
+| `signature-changed` | WARN | A function's signature changed and callers of it were left as they were |
+| `file-risk` | WARN | A changed file is called from many places and no test reaches what changed |
+| `parse-errors` | WARN | A changed file has syntax errors, so the index may miss part of it |
+
+Around the findings the report lists the functions the change touches, how many callers each has outside the change, and the tests to run, nearest first. `--format json` and `--format sarif` are for programs; the exit code is 1 on BLOCK, or on WARN as well with `--fail-on warn`.
+
+How much a BLOCK can be relied on was measured without an agent, on the eight renames of the edit track below. Each rename was made in full; then, one reference at a time, a reference was put back as it was and the verdict asked for:
+
+```bash
+python3 bench/agent/leftbehind.py run        # one reference left behind at a time
+python3 bench/agent/leftbehind.py complete   # the renames an agent finished
+```
+
+| | |
+|---|---|
+| References left behind, six per rename | 48 |
+| Blocked, with the function holding the reference named | 44 |
+| of the 46 that are calls written inside a function | 44 |
+| of the 2 that are `use` lines | 0 |
+| Finished renames on which a broken caller was named | 0 of 8 |
+
+The two calls it missed are written inside a `json!({ … })` body, which the index does not read. The other two are `use` lines, which are not calls. A BLOCK, then, is not a build: it catches most of what a rename leaves behind and said nothing false about a finished one, here, on four Rust repositories.
+
+### In CI
+
+```yaml
+- uses: actions/checkout@v4
+  with:
+    fetch-depth: 0          # the base revision has to be in the checkout
+- uses: rembrandtreyes/ariadne@main
+```
+
+The action runs the check against the pull request's base, posts the verdict as a comment that later pushes update, and fails the job on BLOCK. `fail-on: warn`, `comment: false`, `base:` and `binary:` (an `ariadne` you built yourself) are its inputs. Until a release is tagged it builds Ariadne from source on each run. This repository runs it on every push: [`.github/workflows/smoke.yml`](.github/workflows/smoke.yml).
+
+### At the edit: the pre-edit hook
+
+For Claude Code, `ariadne install` also writes a hook into `.claude/settings.json`. Before each edit it is handed the edit, and when the lines being replaced belong to functions that have callers it adds them to the agent's context: name, file and line of each call, tests marked, within 1,500 characters. It never blocks an edit.
+
+Whether it helps was measured on eight renames of functions whose names other functions share, in four pinned Rust repositories, with two model tiers ([`bench/agent/README.md`](bench/agent/README.md), "The edit track"):
+
+```bash
+python3 bench/agent/edits.py gate --run-id edit-1    # and edit-2, edit-3
+```
+
+| Run | The agent has | References missed, hook off | Hook on | Tokens, hook on |
+|---|---|---|---|---|
+| `edit-1` | Ariadne's MCP tools; told to update every reference | 0 of 300 | 0 of 300 | 13% more |
+| `edit-2` | Ariadne's MCP tools; asked only to rename the function | 0 of 300 | 0 of 300 | 15% more |
+| `edit-3` | No Ariadne tools; asked only to rename the function | 23 of 300 | 11 of 300 | 31% more |
+
+- **With the MCP tools, the hook changed nothing but the cost.** No reference was left behind in 64 runs, with it or without it.
+- **Without them, it may help.** In `edit-3` every miss is a whole run in which the smaller model renamed the definition and stopped: two runs without the hook, one with it. That is too few to tell from chance (p = 0.75).
+- **So it is optional.** `ariadne install --no-hook` leaves it out, and deleting the entry that runs `ariadne hook pre-edit` from `.claude/settings.json` removes it later.
 
 ## Features
 
@@ -203,7 +301,7 @@ parse-file: func(source: string, file-path: string) -> parse-result;
 ariadne install
 ```
 
-in the project writes `.mcp.json` and a marked section in `CLAUDE.md`. Claude Code asks once whether to trust the project's MCP server, then starts `ariadne serve` itself; nothing has to be indexed or kept running by hand.
+in the project writes `.mcp.json`, a marked section in `CLAUDE.md` and the pre-edit hook in `.claude/settings.json`. Claude Code asks once whether to trust the project's MCP server, then starts `ariadne serve` itself; nothing has to be indexed or kept running by hand.
 
 As a plugin instead, with the MCP server, a skill and a session hook:
 
@@ -332,16 +430,17 @@ language = "typescript"
 
 ## CI Integration
 
-Ariadne is a single static binary, so CI integration is three commands — no
-dedicated action required:
+[Change safety](#change-safety) has the GitHub Action. Elsewhere, Ariadne is a single static binary and a check is one command with an exit code:
 
 ```yaml
-- name: Enforce architecture rules
-  run: |
-    ariadne index .
-    ariadne check-rules
-    ariadne affected-tests --diff origin/main..HEAD
+- name: What does this change touch?
+  run: ariadne check --diff origin/main
+
+- name: Which tests does it reach?
+  run: ariadne affected-tests --diff origin/main..HEAD
 ```
+
+`ariadne check-rules` checks the architecture rules of `ariadne.toml` over the whole repository rather than a change.
 
 ## Performance
 

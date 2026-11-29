@@ -1,0 +1,58 @@
+[
+ {
+  "task": "axum-callers-typed-1",
+  "repo": "axum",
+  "target": "into_make_service_with_connect_info",
+  "verdict": "PASS",
+  "broken_callers_named": []
+ },
+ {
+  "task": "axum-callers-typed-2",
+  "repo": "axum",
+  "target": "nest_service",
+  "verdict": "PASS",
+  "broken_callers_named": []
+ },
+ {
+  "task": "impeccable-callers-hard-1",
+  "repo": "impeccable",
+  "target": "read_json",
+  "verdict": "WARN",
+  "broken_callers_named": []
+ },
+ {
+  "task": "impeccable-callers-hard-2",
+  "repo": "impeccable",
+  "target": "num",
+  "verdict": "WARN",
+  "broken_callers_named": []
+ },
+ {
+  "task": "tauri-callers-hard-1",
+  "repo": "tauri",
+  "target": "label",
+  "verdict": "PASS",
+  "broken_callers_named": []
+ },
+ {
+  "task": "tauri-callers-hard-2",
+  "repo": "tauri",
+  "target": "label",
+  "verdict": "PASS",
+  "broken_callers_named": []
+ },
+ {
+  "task": "uv-callers-hard-1",
+  "repo": "uv",
+  "target": "workspace",
+  "verdict": "PASS",
+  "broken_callers_named": []
+ },
+ {
+  "task": "uv-callers-hard-2",
+  "repo": "uv",
+  "target": "from_path",
+  "verdict": "WARN",
+  "broken_callers_named": []
+ }
+]
