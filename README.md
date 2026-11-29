@@ -30,7 +30,7 @@
 
 AI coding agents change code without seeing how it connects to the rest of the codebase. A renamed function breaks three callers; a refactor turns into whack-a-mole.
 
-**Ariadne says what a change touches, to the agent before it edits and to you before it merges.** It keeps a local index of functions, calls, imports and class hierarchies across nine languages, with every call edge decided on evidence, and answers from it in two places:
+**Ariadne says what a change touches, to the agent before it edits and to you before it merges.** It keeps a local index of functions, calls, imports and class hierarchies across thirteen languages, with every call edge decided on evidence, and answers from it in two places:
 
 - **Before the edit.** Four MCP tools the agent calls instead of searching: who calls this, what does changing it reach, which tests cover it, how does this function get to that one.
 - **Before the merge.** `ariadne check` compares the working tree with a base revision and gives one verdict, PASS, WARN or BLOCK, naming the callers a change left behind.
@@ -53,7 +53,7 @@ Every figure here comes from a committed script over pinned public repositories,
 
 | Question | What came out | Rerun |
 |---|---|---|
-| Do the call edges agree with a compiler? | Precision 98.4% to 100% and recall 81.6% to 100% over ten repositories in Rust, TypeScript and Python | `bench/oracle/run.sh` ([Accuracy](#accuracy)) |
+| Do the call edges agree with a compiler? | Precision 98.4% to 100% and recall 81.6% to 100% over eighteen repositories in Rust, TypeScript, Python, C, C++, Kotlin and Swift | `bench/oracle/run.sh` ([Accuracy](#accuracy)) |
 | Does an agent answer "who calls this" questions better with Ariadne? | As accurately as with text search, 0.924 against 0.918, in 3 turns against 9 and 44% of the tokens. Not more accurately | `bench/agent/harness.py gate` ([With a coding agent](#with-a-coding-agent)) |
 | Does an agent leave callers behind when it renames a function? | With Ariadne's tools, none: 0 of 1,200 references over 64 runs. Without them, 3 runs in 32 renamed the definition and nothing else | `bench/agent/edits.py gate` ([Change safety](#change-safety)) |
 | Does `ariadne check` catch a caller that was left behind? | 44 of 48, each left behind alone in an otherwise complete rename. On the same renames done in full, it named no broken caller in any of 8 | `bench/agent/leftbehind.py run` ([Change safety](#change-safety)) |
@@ -65,8 +65,8 @@ Three open-source code-graph servers lead this field. The table records what eac
 | | Ariadne | [codebase-memory-mcp](https://github.com/DeusData/codebase-memory-mcp) | [CodeGraph](https://github.com/colbymchenry/codegraph) | [GitNexus](https://github.com/abhigyanpatwari/GitNexus) |
 |---|---|---|---|---|
 | Licence | MIT or Apache-2.0 | MIT | MIT | PolyForm Noncommercial |
-| Languages | 9 | 164 languages and file formats | 20+ | 18 |
-| Call resolution uses types | Rust, TypeScript, JavaScript, Python; other languages by scope and import | Yes | Not stated | Yes |
+| Languages | 13 | 164 languages and file formats | 20+ | 18 |
+| Call resolution uses types | Rust, TypeScript, JavaScript, Python, C, C++, Kotlin, Swift; other languages by scope and import | Yes | Not stated | Yes |
 | Installer writes agent config | Yes | Yes | Yes | Yes |
 | File watcher | Yes | Yes | Yes | Yes |
 | Community detection | Yes | Yes | Not stated | Not stated |
@@ -84,7 +84,7 @@ Three open-source code-graph servers lead this field. The table records what eac
 
 [Serena](https://github.com/oraios/serena) takes a different route: it drives language servers instead of storing a graph, and adds symbol-level editing.
 
-**Known limits.** Call edges are linked only on evidence: scope, import, qualifier or receiver type. Rust, TypeScript, JavaScript and Python resolve receivers from types; Go, Java, C#, Ruby and PHP link what scope and imports decide. A call the evidence does not settle is left unlinked with a label saying why, so graphs miss method calls on values whose type cannot be read from the source. [Accuracy](#accuracy) has the measured figures.
+**Known limits.** Call edges are linked only on evidence: scope, import, qualifier or receiver type. Rust, TypeScript, JavaScript, Python, C, C++, Kotlin and Swift resolve receivers from types; Go, Java, C#, Ruby and PHP link what scope and imports decide. A call the evidence does not settle is left unlinked with a label saying why, so graphs miss method calls on values whose type cannot be read from the source. [Accuracy](#accuracy) has the measured figures.
 
 ## Install
 
@@ -215,7 +215,7 @@ python3 bench/agent/edits.py gate --run-id edit-1    # and edit-2, edit-3
 ## Features
 
 ### Dependency Graph Analysis
-Ariadne builds a complete dependency graph of your codebase by parsing source files with tree-sitter grammars. It understands function calls, imports, class hierarchies, and API endpoints across nine languages.
+Ariadne builds a complete dependency graph of your codebase by parsing source files with tree-sitter grammars. It understands function calls, imports, class hierarchies, and API endpoints across thirteen languages.
 
 ### Blast Radius
 Ask "what breaks if I change this?" and get an instant answer. Ariadne traces all direct and transitive dependents of any symbol, across files, modules, and services.
@@ -490,21 +490,26 @@ Queries are fast after indexing because:
 
 ## Accuracy
 
-Call edges are checked against compiler-built indexes of three pinned open-source repositories: rust-analyzer for ripgrep, scip-typescript for hono, scip-python for flask. The figures below are from 2026-11-29; the command prints them and exits non-zero if any target is missed.
+Call edges are checked against indexes built by each language's own compiler, on pinned open-source repositories. The figures below are from 2026-11-29; each command prints them and exits non-zero if any target is missed.
 
 ```bash
-bench/oracle/run.sh --gate
+bench/oracle/run.sh --gate                 # Rust, TypeScript, Python
+bench/oracle/run.sh --gate --set breadth   # C, C++, Kotlin, Swift
 ```
 
-| Repository | Language | Precision | Recall | Links chosen by tie-break |
-|---|---|---|---|---|
-| ripgrep 16.0.0 | Rust | 99.9% | 97.9% | 0 |
-| hono 4.13.23 | TypeScript | 99.7% | 85.7% | 0 |
-| flask 3.1.3 | Python | 99.7% | 98.1% | 0 |
+| Repository | Language | Compiler | Precision | Recall | Links chosen by tie-break |
+|---|---|---|---|---|---|
+| ripgrep 16.0.0 | Rust | rust-analyzer | 99.9% | 97.9% | 0 |
+| hono 4.13.23 | TypeScript | scip-typescript | 99.7% | 85.7% | 0 |
+| flask 3.1.3 | Python | scip-python | 99.7% | 98.1% | 0 |
+| lua 5.4.7 | C | clang | 100.0% | 99.7% | 0 |
+| leveldb 1.23 | C++ | clang | 100.0% | 99.8% | 0 |
+| moshi 2.0.0-alpha.1 | Kotlin | kotlinc | 99.9% | 96.1% | 0 |
+| swift-argument-parser 1.7.2 | Swift | swiftc | 100.0% | 95.7% | 0 |
 
 Precision is the share of Ariadne's call edges the compiler agrees with. Recall is the share of the compiler's call edges between repository functions that Ariadne links. The targets are 98% and 80%. [`bench/oracle/README.md`](bench/oracle/README.md) defines the terms and lists the choices behind them. Go, Java, C#, Ruby and PHP are not measured this way yet.
 
-The resolver was developed against those three repositories. Seven more were measured afterwards (`bench/oracle/run.sh --set holdout`, `--set blind` and `--set bench`); the first run on six of them found gaps, which that README lists with the figures before and after.
+Each resolver was developed against the repository in its row. Eleven more repositories were measured afterwards (`bench/oracle/run.sh --set holdout`, `--set blind`, `--set bench` and `--set breadth-holdout`). The first run on nine of them found gaps: for the four new languages, zlib came out at 95.4% precision, kotlinpoet at 95.9% and ninja with seven unlabelled misses, and only Ink passed as it stood. That README lists every first-run figure beside the figure now, and what was fixed in between.
 
 Every row of the `calls` table says how it was decided: [`docs/RESOLUTION.md`](docs/RESOLUTION.md).
 
@@ -541,6 +546,10 @@ python3 bench/agent/harness.py gate --arm ariadne --run run-4 run-5 \
 | C# | tree-sitter | Yes | Scope, imports | No |
 | Ruby | tree-sitter | Yes | Scope, imports | No |
 | PHP | tree-sitter | Yes | Scope, imports | No |
+| C | tree-sitter | Yes | Linkage, includes, a declaration in sight | Yes |
+| C++ | tree-sitter | Yes | Namespaces, includes, class members, receiver types, overloads | Yes |
+| Kotlin | tree-sitter | Yes | Scope, imports, receiver types, extensions, overloads | Yes |
+| Swift | tree-sitter | Yes | Scope, modules, receiver types, protocol requirements, argument labels | Yes |
 
 How calls are resolved differs by language; see Known limits above.
 

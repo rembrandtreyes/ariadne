@@ -52,6 +52,8 @@ the whole index.
 | TypeScript, JavaScript | Module scope, imports, re-exports, default exports, namespaces, `require` | Annotations, `new`, class fields, parameter properties, destructuring, `for…of`, `await`, `instanceof`, callback parameters, interfaces and class hierarchies |
 | Python | Interpreter import order, relative imports, `__init__` re-exports, function-local imports | Annotations, assignments, `self` attributes, base classes, `super()`, returned expressions |
 | Swift | The enclosing type and its extensions, nested types, the module (`Sources/<Target>/` beside a `Package.swift`), imports, `private` and `fileprivate` | Declared types, initializers, `if let`, `guard let`, `for`, `as`, closure parameters, return types, generic arguments, typealiases; superclasses and protocol extensions; a value known by a protocol calls the requirement; overloads by argument labels, then by argument types where both are readable |
+| C | Linkage (`static`, macros that expand to it), the include closure; a link needs the definition or a declaration of it in sight; of several definitions, the one the caller includes | None: a call through a struct member or a function pointer is `local` |
+| C++ | Namespaces, `using`, the include closure, the enclosing class and its bases, out-of-line definitions placed in their class | Declared types of parameters, locals and fields, `this`, `new`, return types, `auto` from a constructor, containers, smart pointers and iterators; a call through an abstract base is a call of the method declared there; overloads by arity, argument types, then which conversions are possible |
 | Kotlin | Local functions, implicit receivers innermost first (lambda receivers, the extension receiver, enclosing classes and companions), nested classes, explicit imports, the package, star imports; `expect`/`actual` as one declaration | Declared types, constructor calls, return types with their type arguments, `is` and null checks, `this` and `super`, collection elements, destructuring; extensions by receiver type; overloads by arity, names, defaults, `vararg` and argument types, and only where the arguments fit for certain |
 | Go | File and package scope, imports | The method's own receiver variable |
 | Java, C# | The enclosing class, imports | `this` |
@@ -75,6 +77,15 @@ the resolver was not developed against:
   in its body; they are attributed to the enclosing function or the module.
 - Python: a `with` target is `unknown` when the manager's class inherits
   `__enter__` from outside the repository.
+- C and C++: the build's configuration is not known, so a function
+  defined in several `#if` branches, or once per platform file
+  (`env_posix.cc`, `env_windows.cc`), is `ambiguous` to its callers; both
+  branches are indexed. Calls a macro's body makes are not recorded, and a
+  name a macro may define is `unknown`. Overloads that differ in `const`
+  or in what converts to `va_list` are `ambiguous`. A class with template
+  specialisations is `ambiguous`. Angle includes are matched to
+  repository files by path suffix. `.inl`, `.ipp` and `.tcc` files are not
+  read.
 - Kotlin: a receiver that comes from a library the resolver has no
   signatures for (okio, `java.lang.reflect`, `javax.lang.model`) is
   `unknown`, and overloads decided by such a value are `ambiguous`; so are

@@ -158,6 +158,40 @@ committed command reproduces:
 
 ### Added
 
+**C, C++, Kotlin and Swift** — four more languages are parsed and their
+calls resolved on evidence, each held to its own compiler the way Rust,
+TypeScript and Python are (`bench/oracle/run.sh --gate --set breadth`):
+
+| Repository | Language | Precision | Recall |
+|---|---|---|---|
+| lua 5.4.7 | C | 100.0% | 99.7% |
+| leveldb 1.23 | C++ | 100.0% | 99.8% |
+| moshi 2.0.0-alpha.1 | Kotlin | 99.9% | 96.1% |
+| swift-argument-parser 1.7.2 | Swift | 100.0% | 95.7% |
+
+No link is chosen by tie-break and every missed call carries the label
+`ambiguous` or `unknown`. C links on linkage, includes and a declaration
+in sight; C++ adds namespaces, class members, receiver types and
+overloads; Kotlin and Swift resolve through scopes, receiver types,
+extensions and overloads, Swift by argument labels. A `.h` is read as C++
+where the repository has C++ sources. What each leaves unlinked is in
+`docs/RESOLUTION.md`.
+
+Four more repositories were measured once each language met its targets.
+Three of them failed that first run (zlib and kotlinpoet on precision,
+ninja on unlabelled misses), and what they showed is fixed;
+`bench/oracle/README.md` has the figures before and after.
+
+No SCIP indexer for these languages could be installed where the harness
+was built, so it asks the compilers themselves: clang through libclang,
+the Kotlin compiler with its SCIP plugin, and the index store `swiftc`
+writes (`bench/oracle/clang_index.py`, `kotlin_index.py`,
+`swift_index.py`).
+
+**`scripts/verify.sh`** reruns every check the README's claims rest on
+and prints, for each, the command, its exit code and the lines that
+matter.
+
 **The dashboard shows the verdict on your change** — the overview page
 opens with what `ariadne check` says of the working tree against the last
 commit: PASS, WARN or BLOCK, each finding with the callers it names, and

@@ -6,7 +6,7 @@ Universal dependency graph for AI coding agents. Indexes multi-language codebase
 
 - Rust 2021 edition
 - Axum (dashboard/REST), rmcp (MCP server), tower-lsp (LSP)
-- tree-sitter (parsing 9 languages), petgraph (graph), rusqlite (SQLite)
+- tree-sitter (parsing 13 languages), petgraph (graph), rusqlite (SQLite)
 - clap (CLI), rayon (parallelism), tokio (async runtime)
 
 ## Commands
@@ -26,7 +26,7 @@ src/
   lib.rs           — public module exports
   commands/        — CLI subcommand handlers
   pipeline/        — 15-phase indexing pipeline (parse -> resolve -> analyze)
-  parse/           — tree-sitter parsers per language (Python, JS, TS, Go, Java, Rust, C#, Ruby, PHP)
+  parse/           — tree-sitter parsers per language (Python, JS, TS, Go, Java, Rust, C#, Ruby, PHP, C, C++, Kotlin, Swift)
   db/              — SQLite database wrapper, schema, queries
   graph/           — in-memory call graph, blast radius, call chains, circular detection
   analysis/        — dead code, community detection, arch rules, SCIP export
