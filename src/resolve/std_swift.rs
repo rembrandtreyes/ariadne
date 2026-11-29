@@ -342,6 +342,18 @@ pub fn refines(protocol: &str) -> &'static [&'static str] {
     }
 }
 
+/// Can a literal of this kind (`int`, `float`, `string`, `bool`) be a
+/// value of a type of this scalar family?
+pub fn literal_fits(kind: &str, family: &str) -> bool {
+    match kind {
+        "int" => family == "Double" || family == "Float" || INTEGER.contains(&family),
+        "float" => family == "Double" || family == "Float",
+        "string" => family == "String" || family == "Character",
+        "bool" => family == "Bool",
+        _ => true,
+    }
+}
+
 /// What a member of a sequence gives, in terms of the sequence.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Gives {

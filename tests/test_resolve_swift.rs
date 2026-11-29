@@ -249,6 +249,25 @@ fn nested_types_are_found_from_inside_and_by_path() {
 }
 
 #[test]
+fn an_outer_type_is_in_scope_only_inside_its_braces() {
+    let rows = one("func make() {}\n\
+         struct Outer {\n\
+         \x20 static func make() {}\n\
+         \x20 struct Inner {\n\
+         \x20   func run() { make() }\n\
+         \x20 }\n\
+         }\n\
+         extension Outer.Inner {\n\
+         \x20 func more() { make() }\n\
+         }\n");
+    // Written inside `Outer { … }`: its static member.
+    links(&rows, 5, "make", "Outer.make@3");
+    // An extension is written at the top of the file: `Outer` is not
+    // around it, and the name is the global's.
+    links(&rows, 9, "make", "make@1");
+}
+
+#[test]
 fn a_package_target_is_a_module_and_others_need_an_import() {
     let rows = index(&[
         ("Package.swift", "let package = 1\n"),
@@ -607,6 +626,48 @@ fn a_concrete_type_gets_the_default_from_the_protocol_extension() {
 }
 
 #[test]
+fn a_requirement_anywhere_in_the_hierarchy_comes_before_an_extension() {
+    let rows = one("protocol A { func f() }\n\
+         protocol B: A { func g() }\n\
+         extension B { func f() {} }\n\
+         extension A { func g() {} }\n\
+         struct S: B { func g() {} }\n\
+         func use(b: B, s: S) {\n\
+         \x20 b.f()\n\
+         \x20 b.g()\n\
+         \x20 s.f()\n\
+         \x20 s.g()\n\
+         }\n");
+    // `b` is known by its protocol: the call goes through the requirement
+    // `A` declares, though an extension of `B` implements it.
+    links(&rows, 7, "f", "A.f@1");
+    links(&rows, 8, "g", "B.g@2");
+    // `S` is concrete: the implementation it gets from the extension.
+    links(&rows, 9, "f", "B.f@3");
+    links(&rows, 10, "g", "S.g@5");
+}
+
+#[test]
+fn the_extension_of_the_more_refined_protocol_gives_the_default() {
+    let rows = one("protocol C {}\n\
+         protocol D: C {}\n\
+         extension C { func h() {} }\n\
+         extension D { func h() {} }\n\
+         struct T: D {}\n\
+         struct U: C {}\n\
+         func use(d: D, t: T, c: C, u: U) {\n\
+         \x20 d.h()\n\
+         \x20 t.h()\n\
+         \x20 c.h()\n\
+         \x20 u.h()\n\
+         }\n");
+    links(&rows, 8, "h", "D.h@4");
+    links(&rows, 9, "h", "D.h@4");
+    links(&rows, 10, "h", "C.h@3");
+    links(&rows, 11, "h", "C.h@3");
+}
+
+#[test]
 fn protocol_inheritance_reaches_the_refined_protocol() {
     let rows = one("protocol Named { func name() -> String }\n\
          protocol Command: Named { func run() }\n\
@@ -713,6 +774,40 @@ fn overloads_are_told_apart_by_argument_types_where_they_are_readable() {
     // repository does not define says nothing either.
     unlinked(&rows, 12, "remove", "ambiguous");
     unlinked(&rows, 13, "remove", "ambiguous");
+}
+
+#[test]
+fn a_literal_is_not_a_library_type_it_cannot_be_written_as() {
+    let rows = one("class Base {\n\
+         \x20 func take(_ x: Int) {}\n\
+         }\n\
+         class Sub: Base {\n\
+         \x20 func take(_ x: String) {}\n\
+         \x20 func take(_ x: Tagged) {}\n\
+         \x20 func go() {\n\
+         \x20   take(1)\n\
+         \x20   take(true)\n\
+         \x20 }\n\
+         }\n\
+         struct Tagged {}\n\
+         enum Token {\n\
+         \x20 case word(String)\n\
+         \x20 static func word(_ n: Int) -> Token { .word(String(n)) }\n\
+         }\n\
+         func use() {\n\
+         \x20 let a: Token = .word(\"x\")\n\
+         \x20 let b: Token = .word(1)\n\
+         }\n");
+    // `1` cannot be a `String`; whether `Tagged` can be written as a number
+    // the index does not know, so two remain.
+    let take = row(&rows, "a.swift", 8, "take");
+    assert_eq!(take.resolution, "ambiguous");
+    assert_eq!(take.candidate_count, Some(2));
+    // `true` is not an `Int` and not a `String`.
+    links(&rows, 9, "take", "Sub.take@6");
+    // A case and a static function of one name: the argument tells them apart.
+    unlinked(&rows, 18, "word", "constructor");
+    links(&rows, 19, "word", "Token.word@15");
 }
 
 #[test]
@@ -837,6 +932,22 @@ fn an_initializer_through_an_optional_context_is_the_wrapped_types() {
     links(&rows, 10, "init", "Help.init@2");
     // One unlabelled argument: `Optional(value)` is possible too.
     unlinked(&rows, 11, "init", "unknown");
+}
+
+#[test]
+fn one_unlabelled_argument_in_an_optional_context_is_told_by_its_type() {
+    let rows = one("struct Help { init(_ text: String) {} }\n\
+         struct Holder {\n\
+         \x20 var help: Help?\n\
+         \x20 mutating func set(text: String, other: Help) {\n\
+         \x20   self.help = .init(text)\n\
+         \x20   self.help = .init(other)\n\
+         \x20 }\n\
+         }\n");
+    // A `String` is not a `Help`, so not `Optional(help)`.
+    links(&rows, 5, "init", "Help.init@1");
+    // A `Help`: wrapped by `Optional`'s own initializer.
+    unlinked(&rows, 6, "init", "external");
 }
 
 #[test]

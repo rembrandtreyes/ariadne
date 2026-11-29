@@ -50,6 +50,9 @@ enum Ty {
     Tuple(Vec<Ty>),
     /// A function value: parameter types and result.
     Function(Vec<Ty>, Box<Ty>),
+    /// A literal passed as an argument: `int`, `float`, `string` or
+    /// `bool`. Its type is the parameter's, if that can be written so.
+    Literal(String),
     Unknown,
 }
 
@@ -91,6 +94,9 @@ struct Field {
     file: FileIdx,
     /// The type it is declared in or on.
     home: Option<TypeKey>,
+    /// The type whose braces its type is written inside; `None` in an
+    /// extension and at the top of a file.
+    scope: Option<SymId>,
 }
 
 #[derive(Default)]
@@ -504,6 +510,10 @@ impl<'m> SwiftResolver<'m> {
                             Field {
                                 ty: field.ty.clone(),
                                 file,
+                                scope: match &key {
+                                    TypeKey::Repo(sym) => Some(*sym),
+                                    TypeKey::Ext(_) => None,
+                                },
                                 home: Some(key),
                             },
                         );
@@ -519,10 +529,11 @@ impl<'m> SwiftResolver<'m> {
                     continue;
                 }
                 let body_owner = field.owner_index.and_then(|i| info.symbols.get(i)).copied();
-                let stored = |home: Option<TypeKey>| Field {
+                let stored = |home: Option<TypeKey>, scope: Option<SymId>| Field {
                     ty: field.ty.clone(),
                     file,
                     home,
+                    scope,
                 };
                 if let Some(owner) = body_owner {
                     let key = TypeKey::Repo(owner);
@@ -532,7 +543,7 @@ impl<'m> SwiftResolver<'m> {
                         .or_default()
                         .entry(field.name.clone())
                         .or_default()
-                        .push(stored(Some(key)));
+                        .push(stored(Some(key), Some(owner)));
                     continue;
                 }
                 let Some((last, outer)) = field.owner.split_last() else {
@@ -540,7 +551,7 @@ impl<'m> SwiftResolver<'m> {
                         .vars
                         .entry(field.name.clone())
                         .or_default()
-                        .push(stored(None));
+                        .push(stored(None, None));
                     continue;
                 };
                 // The payload of an enum case, or a property an extension adds.
@@ -548,11 +559,18 @@ impl<'m> SwiftResolver<'m> {
                     .then(|| resolver.owner_key(file, outer))
                     .filter(|key| resolver.variants.get(key).is_some_and(|v| v.contains(last)));
                 match case_of {
-                    Some(key) => resolver
-                        .payloads
-                        .entry((key.clone(), last.clone()))
-                        .or_default()
-                        .push((field.name.clone(), stored(Some(key)))),
+                    // A case is declared in the body of its enum.
+                    Some(key) => {
+                        let scope = match &key {
+                            TypeKey::Repo(sym) => Some(*sym),
+                            TypeKey::Ext(_) => None,
+                        };
+                        resolver
+                            .payloads
+                            .entry((key.clone(), last.clone()))
+                            .or_default()
+                            .push((field.name.clone(), stored(Some(key), scope)));
+                    }
                     None => {
                         let key = resolver.owner_key(file, &field.owner);
                         resolver
@@ -561,12 +579,13 @@ impl<'m> SwiftResolver<'m> {
                             .or_default()
                             .entry(field.name.clone())
                             .or_default()
-                            .push(stored(Some(key)));
+                            .push(stored(Some(key), None));
                     }
                 }
             }
             for heritage in &info.heritage {
-                let key = match heritage.child_index.and_then(|i| info.symbols.get(i)) {
+                let declared = heritage.child_index.and_then(|i| info.symbols.get(i));
+                let key = match declared {
                     Some(&child) => TypeKey::Repo(child),
                     None => match &heritage.child {
                         TypeExpr::Named { path, .. } => resolver.owner_key(file, path),
@@ -581,6 +600,7 @@ impl<'m> SwiftResolver<'m> {
                         ty: heritage.parent.clone(),
                         file,
                         home: Some(key),
+                        scope: declared.copied(),
                     });
             }
         }
@@ -677,6 +697,7 @@ impl<'m> SwiftResolver<'m> {
                 .join(" & "),
             Ty::Tuple(_) => "a tuple".to_string(),
             Ty::Function(..) => "a function".to_string(),
+            Ty::Literal(kind) => format!("a {kind} literal"),
             Ty::Unknown => "an unknown type".to_string(),
         }
     }
@@ -774,36 +795,39 @@ impl<'m> SwiftResolver<'m> {
         None
     }
 
-    /// The type a type is written inside, lexically.
-    fn outer_type(&self, sym: SymId) -> Option<TypeKey> {
-        if let Some(key) = self.home.get(&sym) {
-            return Some(key.clone());
-        }
-        let parent = self.m.symbols[sym].parent?;
-        if self.m.symbols[parent].kind.is_type() {
-            return Some(TypeKey::Repo(parent));
-        }
-        self.member_around(parent)
-            .and_then(|m| self.home.get(&m))
-            .cloned()
-    }
-
-    /// The enclosing types of a context, innermost first.
+    /// The types whose members code names without a qualifier, innermost
+    /// first: the type it belongs to, then every type whose braces it is
+    /// written inside. An extension is written at the top of a file, so
+    /// nothing is around it: `extension Outer.Inner` does not see `Outer`.
     fn enclosing_types(&self, ctx: &Ctx) -> Vec<Ty> {
-        let mut out = Vec::new();
+        let mut out: Vec<Ty> = Vec::new();
         let Some(innermost) = &ctx.self_ty else {
             return out;
         };
         out.push(innermost.clone());
-        let mut key = innermost.key();
-        while let Some(TypeKey::Repo(sym)) = key {
-            if out.len() > 16 {
+        let push = |out: &mut Vec<Ty>, key: TypeKey| {
+            if !out.iter().any(|t| t.key().as_ref() == Some(&key)) {
+                out.push(self.ty_of_key(&key));
+            }
+        };
+        let mut current = ctx.sym;
+        let mut guard = 0;
+        while let Some(sym) = current {
+            guard += 1;
+            if guard > 64 {
                 break;
             }
-            key = self.outer_type(sym);
-            if let Some(outer) = &key {
-                out.push(self.ty_of_key(outer));
+            let s = &self.m.symbols[sym];
+            if s.kind.is_type() {
+                push(&mut out, TypeKey::Repo(sym));
+                // A type declared in `extension X { … }` is inside `X`.
+                if s.parent.is_none() {
+                    if let Some(extended) = self.home.get(&sym) {
+                        push(&mut out, extended.clone());
+                    }
+                }
             }
+            current = s.parent;
         }
         out
     }
@@ -868,13 +892,9 @@ impl<'m> SwiftResolver<'m> {
     }
 
     fn field_ctx(&self, field: &Field, through: Option<&Ty>) -> Ctx {
-        let sym = match &field.home {
-            Some(TypeKey::Repo(sym)) => Some(*sym),
-            _ => None,
-        };
         Ctx {
             file: field.file,
-            sym,
+            sym: field.scope,
             self_ty: through
                 .cloned()
                 .or_else(|| field.home.as_ref().map(|k| self.ty_of_key(k))),
@@ -1175,16 +1195,16 @@ impl<'m> SwiftResolver<'m> {
                 };
                 let lineage = self.lineage(&key);
                 if self.is_protocol(&key) {
-                    // A value known by its protocol calls the requirement;
-                    // an extension's member where there is none.
-                    for protocol in &lineage.protocols {
-                        let (requirements, added): (Vec<SymId>, Vec<SymId>) = self
-                            .members_named(protocol, name, from)
-                            .into_iter()
-                            .partition(|&s| self.m.symbols[s].parent.is_some());
-                        levels.push(requirements);
-                        levels.push(added);
-                    }
+                    // A value known by its protocol calls the requirement,
+                    // wherever in the hierarchy it is declared; an
+                    // extension's member only where there is none.
+                    let (requirements, added): (Vec<SymId>, Vec<SymId>) = lineage
+                        .protocols
+                        .iter()
+                        .flat_map(|protocol| self.members_named(protocol, name, from))
+                        .partition(|&s| self.m.symbols[s].parent.is_some());
+                    levels.push(requirements);
+                    levels.push(added);
                 } else {
                     for class in &lineage.classes {
                         levels.push(self.members_named(class, name, from));
@@ -1214,7 +1234,7 @@ impl<'m> SwiftResolver<'m> {
         match self.eval(param, ctx, depth + 1).unwrapped() {
             Ty::Function(..) | Ty::Unknown | Ty::Bound(_) => true,
             Ty::Ext(name, _) => !std_swift::is_concrete(&name) && !std_swift::is_protocol(&name),
-            Ty::Repo(..) | Ty::Tuple(_) | Ty::Meta(_) => false,
+            Ty::Repo(..) | Ty::Tuple(_) | Ty::Meta(_) | Ty::Literal(_) => false,
         }
     }
 
@@ -1247,6 +1267,19 @@ impl<'m> SwiftResolver<'m> {
         let param = param.clone().unwrapped();
         let arg = arg.clone().unwrapped();
         let concrete = |sym: &SymId| !self.is_protocol(&TypeKey::Repo(*sym));
+        if let Ty::Literal(kind) = &arg {
+            // A literal is whatever type the parameter is, as long as that
+            // type can be written as one. A type of the repository may be;
+            // of the library's own, each is known.
+            return match &param {
+                Ty::Ext(name, _) => match std_swift::scalar_family(name) {
+                    Some(family) => !std_swift::literal_fits(kind, family),
+                    None => std_swift::is_concrete(name),
+                },
+                Ty::Meta(_) | Ty::Function(..) | Ty::Tuple(_) => true,
+                _ => false,
+            };
+        }
         match (&param, &arg) {
             (Ty::Repo(p, _), Ty::Repo(a, _)) => {
                 concrete(p)
@@ -1304,6 +1337,40 @@ impl<'m> SwiftResolver<'m> {
         true
     }
 
+    /// Does type `a` inherit from or refine type `b`?
+    fn refines(&self, a: &TypeKey, b: &TypeKey) -> bool {
+        if a == b {
+            return false;
+        }
+        let lineage = self.lineage(a);
+        lineage.protocols.contains(b) || lineage.classes.contains(b)
+    }
+
+    /// Among members of one name that all take the arguments, drop those
+    /// another one replaces: a member of a protocol's extension gives way
+    /// to the same member in an extension of a protocol that refines it.
+    fn most_refined(&self, fit: Vec<SymId>) -> Vec<SymId> {
+        if fit.len() < 2 {
+            return fit;
+        }
+        let replaced = |x: SymId| {
+            fit.iter().any(|&y| {
+                y != x
+                    && !params_differ(&self.m.symbols[x].facts, &self.m.symbols[y].facts)
+                    && matches!(
+                        (self.home.get(&y), self.home.get(&x)),
+                        (Some(hy), Some(hx)) if self.refines(hy, hx)
+                    )
+            })
+        };
+        let kept: Vec<SymId> = fit.iter().copied().filter(|&x| !replaced(x)).collect();
+        if kept.is_empty() {
+            fit
+        } else {
+            kept
+        }
+    }
+
     /// Choose among members by argument labels and readable argument
     /// types. `want_static` keeps the members a type (true) or an instance
     /// (false) can be asked for; `through` is the receiver's type.
@@ -1330,6 +1397,7 @@ impl<'m> SwiftResolver<'m> {
                 .into_iter()
                 .filter(|&s| self.accepts(s, through, args, depth))
                 .collect();
+            let fit = self.most_refined(fit);
             match fit.as_slice() {
                 [] => continue,
                 [only] => {
@@ -1445,6 +1513,10 @@ impl<'m> SwiftResolver<'m> {
                         _ => Ty::Unknown,
                     }
                 }
+                Some("#literal") => match path.get(1) {
+                    Some(kind) => Ty::Literal(kind.clone()),
+                    None => Ty::Unknown,
+                },
                 Some("#return") => {
                     let function = args
                         .first()
@@ -2230,7 +2302,7 @@ impl<'m> SwiftResolver<'m> {
             Ty::Repo(..) | Ty::Ext(..) | Ty::Bound(..) => {
                 self.instance_call(receiver, name, args, ctx, depth)
             }
-            Ty::Tuple(_) | Ty::Function(..) => Outcome::unlinked(
+            Ty::Tuple(_) | Ty::Function(..) | Ty::Literal(_) => Outcome::unlinked(
                 Label::Unknown,
                 format!("`{name}` is called on {}", self.describe_ty(receiver)),
             ),
@@ -2334,16 +2406,52 @@ impl<'m> SwiftResolver<'m> {
         if let Some(key) = ty.key() {
             let lineage = self.lineage(&key);
             for class in &lineage.classes {
-                if self.variants.get(class).is_some_and(|v| v.contains(name)) {
-                    return Outcome {
-                        decision: Decision::unlinked(
-                            Label::Constructor,
-                            format!("`{name}` is a case of the enum `{described}`"),
-                        ),
-                        value: ty.clone(),
-                        callee: Callee::Case(class.clone(), name.to_string(), ty.clone()),
-                    };
+                if !self.variants.get(class).is_some_and(|v| v.contains(name)) {
+                    continue;
                 }
+                // A static function may share the case's name: the
+                // arguments say which is meant, where they can.
+                let levels = self.method_levels(ty, name, ctx.file);
+                let functions = match self.pick(&levels, args, Some(true), Some(ty), depth) {
+                    Pick::One(function) => vec![function],
+                    Pick::Many(functions) => functions,
+                    Pick::Unfit(_) | Pick::None => Vec::new(),
+                };
+                let case_fits = self.case_accepts(class, name, ty, args, depth);
+                match (functions.as_slice(), case_fits) {
+                    ([only], false) => {
+                        let callee_ctx = self.member_ctx(*only, Some(ty));
+                        return Outcome {
+                            decision: self.linked(
+                                *only,
+                                ctx,
+                                Via::Qualified,
+                                format!("static method of `{described}` `{name}`; the case of that name does not take these arguments"),
+                            ),
+                            value: self.declared_type(*only, Some(ty), depth),
+                            callee: Callee::Function(*only, callee_ctx),
+                        };
+                    }
+                    ([], _) => {}
+                    (several, _) => {
+                        return Outcome {
+                            decision: Decision::ambiguous(
+                                several.to_vec(),
+                                format!("`{name}` of `{described}` is a case and a static method"),
+                            ),
+                            value: ty.clone(),
+                            callee: Callee::None,
+                        };
+                    }
+                }
+                return Outcome {
+                    decision: Decision::unlinked(
+                        Label::Constructor,
+                        format!("`{name}` is a case of the enum `{described}`"),
+                    ),
+                    value: ty.clone(),
+                    callee: Callee::Case(class.clone(), name.to_string(), ty.clone()),
+                };
             }
         }
         let levels = self.method_levels(ty, name, ctx.file);
@@ -2385,6 +2493,44 @@ impl<'m> SwiftResolver<'m> {
             value: Ty::Unknown,
             callee: Callee::None,
         }
+    }
+
+    /// Can a call with these arguments construct the enum case? Its
+    /// payload must take the labels, and no argument may be readably of
+    /// another type.
+    fn case_accepts(
+        &self,
+        key: &TypeKey,
+        case: &str,
+        enum_ty: &Ty,
+        args: &CallArgs,
+        depth: u32,
+    ) -> bool {
+        let empty = Vec::new();
+        let payload = self
+            .payloads
+            .get(&(key.clone(), case.to_string()))
+            .unwrap_or(&empty);
+        if args.labels.len() > payload.len() {
+            return false;
+        }
+        for (index, label) in args.labels.iter().enumerate() {
+            let (name, field) = &payload[index];
+            let positional = name.chars().all(|c| c.is_ascii_digit());
+            let expected = if positional { "_" } else { name.as_str() };
+            if label != expected {
+                return false;
+            }
+            let Some(arg) = args.types.get(index).filter(|t| **t != Ty::Unknown) else {
+                continue;
+            };
+            let field_ctx = self.field_ctx(field, Some(enum_ty));
+            let param = self.eval(&field.ty, &field_ctx, depth + 1);
+            if self.conflicts(&param, arg) {
+                return false;
+            }
+        }
+        true
     }
 
     /// `Type(…)`: an initializer. Links to the initializer the labels
@@ -2530,15 +2676,35 @@ impl<'m> SwiftResolver<'m> {
                 // `.init(…)` where an optional is expected: the wrapped
                 // type's initializer, unless it may be `Optional(value)`.
                 if args.labels.len() == 1 && args.labels[0] == "_" {
-                    let mut outcome = Outcome::unlinked(
-                        Label::Unknown,
-                        format!(
-                            "`init` with one unlabelled argument may be `Optional`'s or `{}`'s",
-                            self.describe_ty(&wrapped[0])
-                        ),
-                    );
-                    outcome.value = ty.clone();
-                    return outcome;
+                    // `Optional(value)` takes a value of the wrapped type.
+                    let argument = args.types.first().unwrap_or(&Ty::Unknown);
+                    let wraps = match (argument.key(), wrapped[0].key()) {
+                        (Some(a), Some(w)) => a == w,
+                        _ => false,
+                    };
+                    if wraps {
+                        let mut outcome = Outcome::unlinked(
+                            Label::External,
+                            format!(
+                                "`Optional`'s initializer wraps a `{}`",
+                                self.describe_ty(&wrapped[0])
+                            ),
+                        );
+                        outcome.value = ty.clone();
+                        return outcome;
+                    }
+                    let known = !matches!(argument, Ty::Unknown | Ty::Literal(_));
+                    if !(known && self.conflicts(&wrapped[0], argument)) {
+                        let mut outcome = Outcome::unlinked(
+                            Label::Unknown,
+                            format!(
+                                "`init` with one unlabelled argument may be `Optional`'s or `{}`'s",
+                                self.describe_ty(&wrapped[0])
+                            ),
+                        );
+                        outcome.value = ty.clone();
+                        return outcome;
+                    }
                 }
                 self.init_call(&wrapped[0], args, ctx, depth)
             }
@@ -2579,10 +2745,12 @@ impl<'m> SwiftResolver<'m> {
                     callee: Callee::None,
                 }
             }
-            Ty::Meta(_) | Ty::Tuple(_) | Ty::Function(..) | Ty::Unknown => Outcome::unlinked(
-                Label::Unknown,
-                format!("an initializer of {described} cannot be followed"),
-            ),
+            Ty::Meta(_) | Ty::Tuple(_) | Ty::Function(..) | Ty::Literal(_) | Ty::Unknown => {
+                Outcome::unlinked(
+                    Label::Unknown,
+                    format!("an initializer of {described} cannot be followed"),
+                )
+            }
         }
     }
 

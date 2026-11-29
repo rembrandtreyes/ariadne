@@ -52,8 +52,10 @@
 //!   type `F`.
 //! - `Named { path: ["#call"], args: [R, A0, A1, …] }`, as the
 //!   `receiver_type` of a call, adds the types of the arguments that are
-//!   readable to the receiver's type `R`. Literals and closures are not:
-//!   their type comes from the parameter.
+//!   readable to the receiver's type `R`. A closure's is not: it comes
+//!   from the parameter. A literal is `Named { path: ["#literal", kind] }`
+//!   with kind `int`, `float`, `string` or `bool`: its type comes from the
+//!   parameter too, but not every type can be written as that literal.
 //! - `Deref(T)` is an optional unwrapped; `Inner(T)` an element of a
 //!   sequence.
 //! - `Call` carries the argument labels in `qualifier`; a subscript is a
@@ -2396,7 +2398,12 @@ impl<'a> Walker<'a> {
             let context = call.map(|c| arg_type(c, &args.labels[index], index));
             let ty = self.expr(*value, context.as_ref());
             // A literal takes the type of the parameter it is passed to.
-            values.push(if self.literal_like(*value) || mentions_argument(&ty) {
+            values.push(if let Some(kind) = self.literal_kind(*value) {
+                TypeExpr::Named {
+                    path: vec!["#literal".to_string(), kind.to_string()],
+                    args: Vec::new(),
+                }
+            } else if self.literal_like(*value) || mentions_argument(&ty) {
                 TypeExpr::Unknown
             } else {
                 ty
@@ -2459,6 +2466,39 @@ impl<'a> Walker<'a> {
         let mut parts = vec![call.receiver_type.take().unwrap_or(TypeExpr::Unknown)];
         parts.extend(values.iter().cloned().map(capped));
         call.receiver_type = Some(generic("#call", parts));
+    }
+
+    /// The kind of a number, text or truth literal, through a sign and
+    /// parentheses.
+    fn literal_kind(&self, node: Node) -> Option<&'static str> {
+        match node.kind() {
+            "integer_literal" | "hex_literal" | "oct_literal" | "bin_literal" => Some("int"),
+            "real_literal" => Some("float"),
+            "line_string_literal" | "multi_line_string_literal" | "raw_string_literal" => {
+                Some("string")
+            }
+            "boolean_literal" => Some("bool"),
+            "prefix_expression" if !self.is_implicit_member(node) => {
+                let signed = kids(node)
+                    .iter()
+                    .any(|(c, _)| matches!(c.kind(), "-" | "+"));
+                let kind = node
+                    .child_by_field_name("target")
+                    .and_then(|t| self.literal_kind(t))?;
+                (signed && matches!(kind, "int" | "float")).then_some(kind)
+            }
+            "tuple_expression" => {
+                let parts: Vec<(Node, Option<&str>)> = kids(node)
+                    .into_iter()
+                    .filter(|(c, _)| c.is_named())
+                    .collect();
+                match parts.as_slice() {
+                    [(only, Some("value"))] => self.literal_kind(*only),
+                    _ => None,
+                }
+            }
+            _ => None,
+        }
     }
 
     /// Is the expression a literal, or made of literals only? Its type is

@@ -55,6 +55,17 @@ fn call<'a>(result: &'a ParseResult, line: u32, name: &str) -> &'a ParsedCall {
     found[0]
 }
 
+/// The receiver's type of a call, without the argument types the parser
+/// keeps with it (`#call(receiver, arguments…)`).
+fn receiver(call: &ParsedCall) -> Option<TypeExpr> {
+    match &call.receiver_type {
+        Some(TypeExpr::Named { path, args }) if path == &["#call"] => {
+            args.first().filter(|r| !r.is_unknown()).cloned()
+        }
+        other => other.clone(),
+    }
+}
+
 fn caller<'a>(result: &'a ParseResult, call: &ParsedCall) -> &'a str {
     match call.caller_index {
         Some(index) => &result.symbols[index].qualified_name,
@@ -457,30 +468,27 @@ fn every_call_form_is_recorded_at_its_name() {
     assert_eq!(method.form, CallForm::Method);
     assert_eq!(method.col, Some(4));
     assert_eq!(method.receiver.as_deref(), Some("a"));
-    assert_eq!(method.receiver_type, Some(named(&["Box"])));
+    assert_eq!(receiver(method), Some(named(&["Box"])));
     assert_eq!(method.qualifier.as_deref(), Some("x:"));
 
     // Optional chaining unwraps the receiver.
     let chained = call(&result, 4, "method");
     assert_eq!(
-        chained.receiver_type,
+        receiver(chained),
         Some(TypeExpr::Deref(Box::new(generic(
             "Optional",
             vec![named(&["Box"])]
         ))))
     );
 
+    assert_eq!(receiver(call(&result, 5, "own")), Some(named(&["Self"])));
     assert_eq!(
-        call(&result, 5, "own").receiver_type,
-        Some(named(&["Self"]))
-    );
-    assert_eq!(
-        call(&result, 6, "inherited").receiver_type,
+        receiver(call(&result, 6, "inherited")),
         Some(named(&["#super"]))
     );
     // A name that is not a local is looked up by the resolver.
     assert_eq!(
-        call(&result, 7, "make").receiver_type,
+        receiver(call(&result, 7, "make")),
         Some(TypeExpr::Item {
             path: vec!["Box".to_string()]
         })
@@ -496,18 +504,15 @@ fn every_call_form_is_recorded_at_its_name() {
     assert_eq!(implicit.form, CallForm::Path);
     assert_eq!(implicit.col, Some(20));
     assert_eq!(
-        implicit.receiver_type,
+        receiver(implicit),
         Some(generic("#meta", vec![named(&["Box"])]))
     );
     let wrapped = call(&result, 11, "Wrapper");
     assert_eq!(wrapped.col, Some(16));
     assert_eq!(wrapped.qualifier.as_deref(), Some("value:"));
+    assert_eq!(receiver(call(&result, 12, "init")), Some(named(&["Self"])));
     assert_eq!(
-        call(&result, 12, "init").receiver_type,
-        Some(named(&["Self"]))
-    );
-    assert_eq!(
-        call(&result, 13, "init").receiver_type,
+        receiver(call(&result, 13, "init")),
         Some(named(&["#super"]))
     );
 }
@@ -554,7 +559,7 @@ fn subscripts_patterns_and_defer_are_not_calls() {
     // Indexing gives an element: recorded as a call of `subscript` in the
     // receiver's description only.
     assert!(matches!(
-        &call(&result, 2, "touch").receiver_type,
+        &receiver(call(&result, 2, "touch")),
         Some(TypeExpr::Call { name, receiver: Some(_), .. }) if name == "subscript"
     ));
 }
@@ -573,13 +578,13 @@ fn chains_describe_the_receiver_step_by_step() {
     // `db` is not a local: the resolver finds the property.
     let query = call(&result, 4, "query");
     assert_eq!(
-        query.receiver_type,
+        receiver(query),
         Some(TypeExpr::Item {
             path: vec!["db".to_string()]
         })
     );
     let first = call(&result, 4, "first");
-    match &first.receiver_type {
+    match &receiver(first) {
         Some(TypeExpr::Call {
             form: CallForm::Method,
             name,
@@ -593,7 +598,7 @@ fn chains_describe_the_receiver_step_by_step() {
     }
     let count = call(&result, 5, "count");
     assert_eq!(
-        count.receiver_type,
+        receiver(count),
         Some(TypeExpr::Field {
             base: Box::new(TypeExpr::Field {
                 base: Box::new(named(&["Self"])),
@@ -623,26 +628,26 @@ fn locals_take_their_declared_type_or_their_initializer() {
     );
     let item = named(&["Item"]);
     let optional_item = generic("Optional", vec![item.clone()]);
-    assert_eq!(call(&result, 3, "one").receiver_type, Some(item.clone()));
+    assert_eq!(receiver(call(&result, 3, "one")), Some(item.clone()));
     assert!(matches!(
-        &call(&result, 5, "two").receiver_type,
+        &receiver(call(&result, 5, "two")),
         Some(TypeExpr::Call { form: CallForm::Free, name, .. }) if name == "Item"
     ));
     let unwrapped = Some(TypeExpr::Deref(Box::new(optional_item.clone())));
-    assert_eq!(call(&result, 6, "three").receiver_type, unwrapped);
-    assert_eq!(call(&result, 8, "four").receiver_type, unwrapped);
+    assert_eq!(receiver(call(&result, 6, "three")), unwrapped);
+    assert_eq!(receiver(call(&result, 8, "four")), unwrapped);
     assert_eq!(
-        call(&result, 9, "five").receiver_type,
+        receiver(call(&result, 9, "five")),
         Some(TypeExpr::Inner(Box::new(generic(
             "Array",
             vec![item.clone()]
         ))))
     );
     assert_eq!(
-        call(&result, 11, "six").receiver_type,
+        receiver(call(&result, 11, "six")),
         Some(TypeExpr::Deref(Box::new(optional_item.clone())))
     );
-    assert_eq!(call(&result, 12, "seven").receiver_type, unwrapped);
+    assert_eq!(receiver(call(&result, 12, "seven")), unwrapped);
 }
 
 #[test]
@@ -656,9 +661,9 @@ fn a_call_through_a_local_value_says_so() {
     );
     // The parameter's type travels with the call: it is a value, not a name
     // the resolver should look up.
-    assert!(call(&result, 2, "handler").receiver_type.is_some());
-    assert!(call(&result, 4, "work").receiver_type.is_some());
-    assert_eq!(call(&result, 3, "helper").receiver_type, None);
+    assert!(receiver(call(&result, 2, "handler")).is_some());
+    assert!(receiver(call(&result, 4, "work")).is_some());
+    assert_eq!(receiver(call(&result, 3, "helper")), None);
 }
 
 #[test]
@@ -671,7 +676,7 @@ fn closure_parameters_are_typed_from_the_call_they_are_passed_to() {
          }\n",
     );
     // `$0` is parameter 0 of the function the trailing closure is passed as.
-    match &call(&result, 2, "one").receiver_type {
+    match &receiver(call(&result, 2, "one")) {
         Some(TypeExpr::Named { path, args }) => {
             assert_eq!(path, &["#param", "0"]);
             match &args[0] {
@@ -685,14 +690,11 @@ fn closure_parameters_are_typed_from_the_call_they_are_passed_to() {
         other => panic!("unexpected receiver of `one`: {other:?}"),
     }
     assert!(matches!(
-        &call(&result, 3, "two").receiver_type,
+        &receiver(call(&result, 3, "two")),
         Some(TypeExpr::Named { path, .. }) if path == &["#param", "0"]
     ));
     // A written type wins.
-    assert_eq!(
-        call(&result, 4, "three").receiver_type,
-        Some(named(&["Item"]))
-    );
+    assert_eq!(receiver(call(&result, 4, "three")), Some(named(&["Item"])));
 }
 
 #[test]
@@ -713,17 +715,17 @@ fn an_implicit_member_takes_the_type_its_context_states() {
     );
     let meta_kind = Some(generic("#meta", vec![named(&["Kind"])]));
     assert_eq!(call(&result, 4, "build").form, CallForm::Path);
-    assert_eq!(call(&result, 4, "build").receiver_type, meta_kind);
-    assert_eq!(call(&result, 6, "build").receiver_type, meta_kind);
+    assert_eq!(receiver(call(&result, 4, "build")), meta_kind);
+    assert_eq!(receiver(call(&result, 6, "build")), meta_kind);
     assert_eq!(
-        call(&result, 8, "build").receiver_type,
+        receiver(call(&result, 8, "build")),
         Some(generic(
             "#meta",
             vec![generic("Optional", vec![named(&["Kind"])])]
         ))
     );
     // An argument: the type of the parameter it is passed to.
-    match &call(&result, 9, "build").receiver_type {
+    match &receiver(call(&result, 9, "build")) {
         Some(TypeExpr::Named { path, args }) => {
             assert_eq!(path, &["#meta"]);
             assert!(
@@ -733,7 +735,7 @@ fn an_implicit_member_takes_the_type_its_context_states() {
         other => panic!("unexpected receiver of `build`: {other:?}"),
     }
     // Nothing states the type: the call is recorded without one.
-    assert_eq!(call(&result, 10, "build").receiver_type, None);
+    assert_eq!(receiver(call(&result, 10, "build")), None);
 }
 
 #[test]
@@ -787,24 +789,24 @@ fn a_postfix_after_an_operator_belongs_to_the_last_operand() {
          }\n",
     );
     let item = Some(named(&["Item"]));
-    assert_eq!(call(&result, 2, "one").receiver_type, item);
+    assert_eq!(receiver(call(&result, 2, "one")), item);
     let two = call(&result, 2, "two");
     assert_eq!(two.receiver.as_deref(), Some("b"));
-    assert_eq!(two.receiver_type, item);
+    assert_eq!(receiver(two), item);
     assert_eq!(call(&result, 3, "make").form, CallForm::Free);
-    assert_eq!(call(&result, 4, "three").receiver_type, item);
+    assert_eq!(receiver(call(&result, 4, "three")), item);
     assert_eq!(
-        call(&result, 5, "four").receiver_type,
+        receiver(call(&result, 5, "four")),
         Some(TypeExpr::Field {
             base: Box::new(named(&["Item"])),
             name: "inner".to_string(),
         })
     );
     assert!(matches!(
-        &call(&result, 5, "five").receiver_type,
+        &receiver(call(&result, 5, "five")),
         Some(TypeExpr::Call { name, .. }) if name == "four"
     ));
-    assert_eq!(call(&result, 6, "six").receiver_type, item);
+    assert_eq!(receiver(call(&result, 6, "six")), item);
 }
 
 #[test]
@@ -922,16 +924,27 @@ fn readable_argument_types_travel_with_the_call() {
         call(&result, 2, "remove").receiver_type,
         Some(generic("#call", vec![TypeExpr::Unknown, named(&["Int"])]))
     );
-    // The receiver first; a literal's type is the parameter's, so unknown.
+    // The receiver first. A literal's type is the parameter's: only its
+    // kind is known.
     assert_eq!(
         call(&result, 3, "move").receiver_type,
         Some(generic(
             "#call",
-            vec![named(&["Item"]), named(&["Int"]), TypeExpr::Unknown]
+            vec![
+                named(&["Item"]),
+                named(&["Int"]),
+                named(&["#literal", "string"])
+            ]
         ))
     );
-    // Literals, implicit members and closures say nothing.
-    assert_eq!(call(&result, 4, "remove").receiver_type, None);
+    assert_eq!(
+        call(&result, 4, "remove").receiver_type,
+        Some(generic(
+            "#call",
+            vec![TypeExpr::Unknown, named(&["#literal", "int"])]
+        ))
+    );
+    // Implicit members, collection literals and closures say nothing.
     assert_eq!(call(&result, 5, "store").receiver_type, None);
 }
 
