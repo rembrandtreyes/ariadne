@@ -1291,6 +1291,22 @@
   {
    "run": "run-3",
    "what": "ariadne__axum-callers__sonnet"
+  },
+  {
+   "run": "pilot-4",
+   "what": "ariadne__axum-tests-typed__sonnet"
+  },
+  {
+   "run": "pilot-4",
+   "what": "ariadne__axum-tests-typed__haiku"
+  },
+  {
+   "run": "pilot-4",
+   "what": "ariadne__django-tests__sonnet"
+  },
+  {
+   "run": "pilot-4",
+   "what": "ariadne__django-tests__haiku"
   }
  ]
 }

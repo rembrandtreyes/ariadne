@@ -212,6 +212,13 @@ fn answer(db: &Database, graph: &CallGraph, target: &Def, depth: u32) -> anyhow:
             "possible_callers": possible_total,
         },
     });
+    if depth > 1 {
+        reply["reading"] = json!(
+            "`distance` counts the calls between a function and the target: 1 calls it, 2 calls \
+             a function that calls it, 3 and above are further back. Keep the distances the \
+             question is about and leave out the rest."
+        );
+    }
     if reached.len() > MAX_CALLERS {
         reply["truncated"] = json!(format!(
             "{} of {} callers listed, nearest first. `tests` is complete.",

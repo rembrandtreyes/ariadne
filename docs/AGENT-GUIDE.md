@@ -55,6 +55,9 @@ The answer has:
   they almost certainly call it, or several times, in which case judge
   each by its `call` and read the line when that does not settle it. They
   are listed for the target only: callers of callers follow linked calls.
+- `reading`: present when the answer reaches past direct callers. It says
+  what `distance` counts, so that a question about one or two calls is not
+  answered with everything a no-limit query returned.
 - `counts`: totals, including what `truncated` left out.
 
 ### `trace`

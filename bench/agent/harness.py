@@ -819,7 +819,7 @@ def gate(args):
         ))  # fmt: skip
     arm = next(a for a in arms() if a["name"] == args.arm)
     count, size = tool_surface(arm, common.checkout_path(common.load_repos(["small"])[0]))
-    checks.append(("at most 5 tools in at most 4 KB", count <= 5 and size <= 4096, f"{count} tools, {size:,} bytes"))
+    checks.append(("at most 5 tools in at most 4 KB", count <= 5 and size <= 4000, f"{count} tools, {size:,} bytes"))
 
     print(f"Surface gate: `{args.arm}` in {args.run} against grep-only in {', '.join(args.baseline)}\n")
     print("| Check | Result | Measured |\n|---|---|---|")

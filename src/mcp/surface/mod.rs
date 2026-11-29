@@ -111,11 +111,19 @@ pub(crate) fn tools() -> Vec<Tool> {
                     "symbol": text("Function or method name, e.g. `parse` or `Parser::parse`"),
                     "file": text("File that defines it, when the name is defined more than once"),
                     "line": number("Line of that definition"),
-                    "depth": number("How far to follow callers: 1 direct callers only (default), 2 also the callers of those, 0 no limit"),
+                    "depth": number("Calls to follow back: 1 its callers (default), 2 also their callers, 0 no limit. Use the smallest the question needs"),
                 },
                 "required": ["symbol"],
             }),
-            &["target", "callers", "tests", "counts", "possible_callers", "candidates"],
+            &[
+                "target",
+                "callers",
+                "tests",
+                "counts",
+                "reading",
+                "possible_callers",
+                "candidates",
+            ],
         ),
         tool(
             "trace",
@@ -167,7 +175,7 @@ pub(crate) fn tools() -> Vec<Tool> {
             "audit",
             "Repository health from the call graph, one check per call: `health` (grade and \
              summary), `dead_code` (functions nothing calls), `cycles` (call cycles), `hotspots` \
-             (most complex and most depended-on functions), `rules` (architecture rule violations).",
+             (complex, widely used functions), `rules` (architecture rule violations).",
             json!({
                 "type": "object",
                 "properties": {

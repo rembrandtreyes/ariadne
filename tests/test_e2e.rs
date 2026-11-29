@@ -342,8 +342,8 @@ fn default_surface_is_at_most_five_tools_in_four_kilobytes_on_the_wire() {
     assert!(tools.len() <= 5);
     let bytes = serde_json::to_string(&listed["tools"]).expect("json").len();
     assert!(
-        bytes <= 4096,
-        "tool definitions are {bytes} bytes on the wire; the budget is 4096"
+        bytes <= 4000,
+        "tool definitions are {bytes} bytes on the wire; the budget is 4000 (4 KB under either reading)"
     );
     for tool in tools {
         assert_eq!(tool["annotations"]["readOnlyHint"], true, "{tool}");

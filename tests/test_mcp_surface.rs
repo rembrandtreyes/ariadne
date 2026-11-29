@@ -136,8 +136,8 @@ fn default_surface_is_at_most_five_tools_in_four_kilobytes() {
 
     let wire = serde_json::to_string(&tools).unwrap();
     assert!(
-        wire.len() <= 4096,
-        "tool definitions are {} bytes on the wire; the budget is 4096",
+        wire.len() <= 4000,
+        "tool definitions are {} bytes on the wire; the budget is 4000 (4 KB under either reading)",
         wire.len()
     );
     for tool in &tools {
@@ -293,6 +293,14 @@ fn impact_depth_adds_callers_of_callers_and_names_the_tests() {
         ]
     );
     assert_eq!(all["counts"]["tests"], 3);
+    // An answer that reaches past direct callers says how to read distance;
+    // one that lists direct callers only has nothing to explain.
+    let reading = all["reading"]
+        .as_str()
+        .expect("a note on reading distances");
+    assert!(reading.contains("`distance`"), "{reading}");
+    assert!(two["reading"].as_str().is_some(), "{two}");
+    assert!(one.get("reading").is_none(), "{one}");
     assert_eq!(all["counts"]["callers"], 6);
 }
 
