@@ -346,3 +346,20 @@ fn baseline_script_reports_edge_counts_for_the_built_binary() {
         .as_u64()
         .is_some_and(|n| n > 0));
 }
+
+#[cfg(unix)]
+#[test]
+fn benchmark_scoring_checks_pass() {
+    // The agent benchmark's report rests on its scoring, its statistics and
+    // the readers that derive answer keys; they have their own checks.
+    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+    let out = Command::new("python3")
+        .arg(root.join("bench/agent/test_harness.py"))
+        .output()
+        .expect("python3 is needed for bench/agent/test_harness.py");
+    assert!(
+        out.status.success(),
+        "bench/agent/test_harness.py failed: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+}
