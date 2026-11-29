@@ -810,7 +810,7 @@ def tool_surface(arm, checkout):
 
 
 def gate(args):
-    """The M3 exit check: is the arm better than grep-only, at no more cost?
+    """Judge an arm against grep-only: is it better, at no more cost?
 
     A pair is a task and a tier. Each side's score for a pair is its mean
     over the runs named for it that hold the pair. See README.md, "The
