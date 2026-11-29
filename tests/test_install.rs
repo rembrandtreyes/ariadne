@@ -157,6 +157,19 @@ fn install_adds_the_pre_edit_hook_for_claude_code_and_keeps_other_settings() {
 }
 
 #[test]
+fn install_without_the_hook_leaves_claude_code_settings_alone() {
+    let dirs = Dirs::new();
+    let changes = install::plan_install_with(&dirs.env(), &[Agent::Claude], false).expect("plan");
+    assert!(
+        changes.iter().all(|c| !c.path.ends_with("settings.json")),
+        "no hook was asked for"
+    );
+    // The server entry and the instructions are still set up.
+    assert!(changes.iter().any(|c| c.path.ends_with(".mcp.json")));
+    assert!(changes.iter().any(|c| c.path.ends_with("CLAUDE.md")));
+}
+
+#[test]
 fn installing_twice_changes_nothing_the_second_time() {
     let dirs = Dirs::new();
     install(&dirs, &ALL);

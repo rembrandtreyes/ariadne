@@ -158,6 +158,11 @@ committed command reproduces:
 
 ### Added
 
+**`ariadne install --no-hook`** — sets up the MCP server and the
+instructions and leaves the Claude Code pre-edit hook out. Measured on
+renames (`bench/agent/README.md`, "The edit track"), the hook changed
+nothing but the cost for an agent that has the MCP tools.
+
 **`ariadne check`: one verdict for a change** — `ariadne check --diff
 origin/main` compares the working tree with a base revision and prints
 PASS, WARN or BLOCK. It indexes the base from a copy of its files, never
@@ -240,6 +245,15 @@ README section "With a coding agent" summarises them; `bench/agent/README.md`
 has the method, the limits, and the check that was not met.
 
 ### Fixed
+
+**`ariadne check` blocked a complete rename when the caller also called a
+namesake** — a function that called both the renamed method and another
+method of the same name on a value of unknown type was reported as still
+calling the one that is gone. A call by the old name now counts only when
+it is not one that reached nothing before the change as well, compared by
+what is written before the name. Found by renaming
+`Router::into_make_service_with_connect_info` in axum in full and asking
+for the verdict.
 
 **A repository with no commit yet, or a worktree of a shallow clone, could
 not be indexed** — the co-change phase walked history from `HEAD` and

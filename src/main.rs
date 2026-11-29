@@ -127,6 +127,10 @@ enum Commands {
         #[arg(long)]
         no_index: bool,
 
+        /// Leave out the Claude Code hook that lists callers before an edit
+        #[arg(long)]
+        no_hook: bool,
+
         /// Repository to set up
         #[arg(long)]
         path: Option<PathBuf>,
@@ -340,8 +344,9 @@ async fn main() -> anyhow::Result<()> {
             agent,
             dry_run,
             no_index,
+            no_hook,
             path,
-        } => commands::install::cmd_install(path.as_deref(), &agent, dry_run, no_index),
+        } => commands::install::cmd_install(path.as_deref(), &agent, dry_run, no_index, no_hook),
         Commands::Uninstall {
             agent,
             dry_run,

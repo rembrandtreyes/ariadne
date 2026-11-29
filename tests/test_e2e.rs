@@ -594,6 +594,25 @@ fn stdout_of(out: &Output) -> String {
 
 /// `ariadne install --dry-run` says what it would write and writes nothing.
 #[test]
+fn install_no_hook_plans_everything_but_the_hook() {
+    let repo = repo(STORE_REPO);
+    let home = tempfile::tempdir().expect("home");
+    let with = stdout_of(&run_at_home(
+        repo.path(),
+        home.path(),
+        &["install", "--dry-run", "--agent", "claude"],
+    ));
+    assert!(with.contains("settings.json"), "{with}");
+    let without = stdout_of(&run_at_home(
+        repo.path(),
+        home.path(),
+        &["install", "--dry-run", "--agent", "claude", "--no-hook"],
+    ));
+    assert!(!without.contains("settings.json"), "{without}");
+    assert!(without.contains(".mcp.json"), "{without}");
+}
+
+#[test]
 fn install_dry_run_lists_the_files_and_writes_none() {
     let repo = repo(STORE_REPO);
     let home = tempfile::tempdir().expect("home");

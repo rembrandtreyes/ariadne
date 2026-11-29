@@ -175,6 +175,52 @@ fn renaming_a_function_and_missing_a_caller_blocks() {
     assert_eq!(callers, ["nightly"], "only the caller that was missed");
 }
 
+const BOX: &str = "class Alpha:\n    def send(self):\n        return 1\n\n\nclass Beta:\n    def send(self):\n        return 2\n";
+const BOX_RENAMED: &str = "class Alpha:\n    def send_now(self):\n        return 1\n\n\nclass Beta:\n    def send(self):\n        return 2\n";
+/// `a.send()` is Alpha's; whose `other.send()` is cannot be read from the source.
+const USES_BOTH: &str =
+    "from box import Alpha\n\n\ndef run(other):\n    a = Alpha()\n    return a.send() + other.send()\n";
+
+#[test]
+fn a_caller_that_also_calls_a_namesake_is_not_broken_by_a_complete_rename() {
+    let dir = repo(&[("box.py", BOX), ("app.py", USES_BOTH)]);
+    // Alpha's method is renamed and its one call with it. The call that
+    // remains by the old name was never known to be Alpha's.
+    write(
+        dir.path(),
+        &[
+            ("box.py", BOX_RENAMED),
+            (
+                "app.py",
+                "from box import Alpha\n\n\ndef run(other):\n    a = Alpha()\n    return a.send_now() + other.send()\n",
+            ),
+        ],
+    );
+    let report = verdict_of(&dir);
+    assert!(
+        !rules_of(&report).contains(&"broken-callers"),
+        "the rename is complete: {:?}",
+        report.findings
+    );
+    assert_ne!(report.verdict, Verdict::Block);
+}
+
+#[test]
+fn a_call_left_behind_beside_a_namesake_still_blocks() {
+    let dir = repo(&[("box.py", BOX), ("app.py", USES_BOTH)]);
+    // The method is renamed; its caller is not touched.
+    write(dir.path(), &[("box.py", BOX_RENAMED)]);
+    let report = verdict_of(&dir);
+    assert_eq!(report.verdict, Verdict::Block, "{:?}", report.findings);
+    let broken = report
+        .findings
+        .iter()
+        .find(|f| f.rule == "broken-callers")
+        .expect("a broken-callers finding");
+    let callers: Vec<&str> = broken.related.iter().map(|p| p.name.as_str()).collect();
+    assert_eq!(callers, ["run"]);
+}
+
 #[test]
 fn a_changed_signature_with_callers_left_as_they_were_warns() {
     let dir = repo(BASE);

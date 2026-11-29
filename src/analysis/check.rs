@@ -235,8 +235,9 @@ struct Snapshot {
     callers: HashMap<i64, Vec<(i64, u32)>>,
     /// Caller to callees.
     callees: HashMap<i64, Vec<i64>>,
-    /// Caller to the calls it makes that reach no definition: (name, line).
-    unlinked: HashMap<i64, Vec<(String, u32)>>,
+    /// Caller to the calls it makes that reach no definition: the name
+    /// called, and what is written before it (`other` in `other.send()`).
+    unlinked: HashMap<i64, Vec<(String, String)>>,
 }
 
 /// The last segment of a call as written: `a.b.c` and `a::b::c` call `c`.
@@ -283,9 +284,10 @@ impl Snapshot {
 
         let mut callers: HashMap<i64, Vec<(i64, u32)>> = HashMap::new();
         let mut callees: HashMap<i64, Vec<i64>> = HashMap::new();
-        let mut unlinked: HashMap<i64, Vec<(String, u32)>> = HashMap::new();
+        let mut unlinked: HashMap<i64, Vec<(String, String)>> = HashMap::new();
         let mut stmt = conn.prepare(
-            "SELECT caller_symbol_id, callee_symbol_id, callee_name, line, resolution
+            "SELECT caller_symbol_id, callee_symbol_id, callee_name, line, resolution,
+                    COALESCE(receiver, qualifier, '')
              FROM calls ORDER BY file_id, line, id",
         )?;
         let mut rows = stmt.query([])?;
@@ -315,10 +317,11 @@ impl Snapshot {
                         continue;
                     }
                     let written: String = row.get(2)?;
+                    let before: String = row.get(5)?;
                     unlinked
                         .entry(caller)
                         .or_default()
-                        .push((called_name(&written).to_string(), row.get(3)?));
+                        .push((called_name(&written).to_string(), spaceless(&before)));
                 }
             }
         }
@@ -333,6 +336,21 @@ impl Snapshot {
 
     fn func(&self, id: i64) -> &Func {
         &self.funcs[&id]
+    }
+
+    /// What is written before each call of `name` in `caller` that reaches
+    /// no definition.
+    fn unlinked_calls(&self, caller: i64, name: &str) -> Vec<&str> {
+        self.unlinked
+            .get(&caller)
+            .map(|calls| {
+                calls
+                    .iter()
+                    .filter(|(called, _)| called == name)
+                    .map(|(_, before)| before.as_str())
+                    .collect()
+            })
+            .unwrap_or_default()
     }
 
     /// Every function that reaches one of `from`, with its distance.
@@ -488,10 +506,23 @@ pub fn check(
             let Some(&now) = new.by_key.get(&key) else {
                 continue;
             };
+            // A call by this name that reaches nothing now. One that reached
+            // nothing before the change either was never known to be a call
+            // of the function that is gone: the caller may hold calls to a
+            // namesake, on a value whose type the source does not give.
+            let mut never_linked = old.unlinked_calls(caller, &gone.name);
             let dangling = new
-                .unlinked
-                .get(&now)
-                .is_some_and(|calls| calls.iter().any(|(name, _)| *name == gone.name));
+                .unlinked_calls(now, &gone.name)
+                .into_iter()
+                .any(
+                    |written| match never_linked.iter().position(|was| *was == written) {
+                        Some(found) => {
+                            never_linked.swap_remove(found);
+                            false
+                        }
+                        None => true,
+                    },
+                );
             if dangling {
                 still_calling.push(new.func(now).place());
             }

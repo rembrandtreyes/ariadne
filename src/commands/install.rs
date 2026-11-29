@@ -447,6 +447,12 @@ fn instruction_files(env: &Env, agents: &[Agent]) -> Vec<PathBuf> {
 
 /// What `ariadne install` would write for these agents.
 pub fn plan_install(env: &Env, agents: &[Agent]) -> anyhow::Result<Vec<Change>> {
+    plan_install_with(env, agents, true)
+}
+
+/// What `ariadne install` would write for these agents, with or without
+/// the pre-edit hook.
+pub fn plan_install_with(env: &Env, agents: &[Agent], hook: bool) -> anyhow::Result<Vec<Change>> {
     let mut changes = Vec::new();
     for &agent in agents {
         if let Some(path) = json_config(env, agent) {
@@ -470,7 +476,7 @@ pub fn plan_install(env: &Env, agents: &[Agent]) -> anyhow::Result<Vec<Change>> 
             }
         }
     }
-    if agents.contains(&Agent::Claude) {
+    if hook && agents.contains(&Agent::Claude) {
         // Before an edit, the callers of what it touches.
         let path = claude_settings(env);
         let before = read(&path)?;
@@ -618,6 +624,7 @@ pub fn cmd_install(
     named: &[Agent],
     dry_run: bool,
     no_index: bool,
+    no_hook: bool,
 ) -> anyhow::Result<()> {
     let root = project_root(path)?;
     let env = Env::of_this_process(&root)?;
@@ -625,7 +632,7 @@ pub fn cmd_install(
     if let Some(note) = note {
         println!("{note}");
     }
-    let changes = plan_install(&env, &agents)?;
+    let changes = plan_install_with(&env, &agents, !no_hook)?;
     if dry_run {
         println!("Dry run for {}: nothing is written.\n", names(&agents));
         print!("{}", describe(&changes));
