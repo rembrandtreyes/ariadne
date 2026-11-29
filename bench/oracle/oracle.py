@@ -103,9 +103,14 @@ def ensure_node_tool(package):
 def ensure_scip(repo, checkout):
     """Build the SCIP index once per pinned commit and indexer version."""
     setup = json.dumps(
-        {key: repo.get(key) for key in ("indexer", "project", "prepare", "pip", "write")},
+        {key: repo.get(key) for key in ("indexer", "project", "prepare", "pip", "write", "config")},
         sort_keys=True,
     )
+    producer = PRODUCERS.get(repo["indexer"].split("@")[0])
+    if producer:
+        # An index written by a script of this directory is as old as the script.
+        with open(os.path.join(HERE, producer + ".py"), "rb") as handle:
+            setup += hashlib.sha256(handle.read()).hexdigest()
     digest = hashlib.sha256(setup.encode()).hexdigest()[:8]
     out = os.path.join(CACHE, "scip", f"{repo['name']}-{repo['commit'][:12]}-{digest}.scip")
     if os.path.exists(out):
@@ -140,6 +145,29 @@ def ensure_scip(repo, checkout):
             cwd=checkout,
             env=env,
         )
+    elif indexer.startswith("libclang@"):
+        # clang's own semantic analysis, read through libclang.
+        venv = os.path.join(CACHE, "venvs", "clang")
+        if not os.path.isdir(venv):
+            run([sys.executable, "-m", "venv", venv])
+            run([os.path.join(venv, "bin", "pip"), "install", "-q", indexer.replace("@", "==")])
+        import clang_index
+
+        commands = clang_index.prepare(repo["name"], checkout)
+        # A call through an abstract base is a call of the method declared
+        # there, as it is for a Rust trait or a TypeScript interface.
+        clang_index.build(checkout, out, commands, pure_virtual=True)
+    elif indexer.startswith("scip-kotlinc@"):
+        # The Kotlin compiler with the SCIP plugin; jars come from Maven Central.
+        import kotlin_index
+
+        kotlin_index.build(checkout, out, dict(repo["config"], plugin="scip-kotlinc"))
+    elif indexer.startswith("swiftc@"):
+        # The Swift compiler's index store.
+        run(["bash", os.path.join(HERE, "setup_swift.sh")])
+        import swift_index
+
+        swift_index.build(checkout, out, repo["config"])
     else:
         sys.exit(f"unknown indexer: {indexer}")
     return out
@@ -167,7 +195,13 @@ EXAMPLE_LIMIT = 40
 # Verdicts on linked sites that are no judgement of the link.
 NOT_JUDGED = ("unverifiable", "oracle_contradicts_source")
 
+# Indexers that are scripts of this directory rather than installed tools.
+PRODUCERS = {"libclang": "clang_index", "scip-kotlinc": "kotlin_index", "swiftc": "swift_index"}
+
 DEFINITION_KEYWORD = re.compile(r"(?:\bdef|\bclass|\bfn|\bfunction\*?)\s+$")
+
+# `Type#property.get().`, `pkg/property.set().`: an accessor hangs off a term.
+_KOTLIN_ACCESSOR = re.compile(r"\.(?:get|set)\(\)\.$")
 
 _TS_FUNCTION_INIT = re.compile(
     r"""^\s*(?::[^=]*?)?=\s*          # optional type annotation, then `=`
@@ -191,6 +225,32 @@ def _balanced(text, pos, open_ch, close_ch):
             depth -= 1
             if depth == 0:
                 return i + 1
+    return -1
+
+
+def _balanced_angles(text, pos):
+    """Index just past the `>` closing the `<` at `pos`, or -1.
+
+    For type arguments, where `->` is an arrow and not a closing bracket,
+    and where anything that cannot be part of a type ends the attempt: a
+    `<` that is a comparison has no partner.
+    """
+    depth = 0
+    i = pos
+    while i < len(text):
+        ch = text[i]
+        if ch == "<":
+            depth += 1
+        elif ch == ">":
+            if i > 0 and text[i - 1] == "-":
+                i += 1
+                continue
+            depth -= 1
+            if depth == 0:
+                return i + 1
+        elif ch in ";{}=\n" or text.startswith(("&&", "||"), i):
+            return -1
+        i += 1
     return -1
 
 
@@ -349,7 +409,11 @@ class Oracle:
         symbol = key[1]
         result = False
         if key in self.definitions and not scip.is_local(symbol):
-            if scip.is_callable(symbol):
+            if self.language == "kotlin" and _KOTLIN_ACCESSOR.search(symbol):
+                # `x.name` reads a property; the compiler records its getter
+                # there, which is not a call anyone wrote.
+                result = False
+            elif scip.is_callable(symbol):
                 result = True
             elif self.language == "typescript" and symbol.endswith("."):
                 # `const f = () => …` and `f = function …` define functions,
@@ -365,6 +429,22 @@ class Oracle:
                             break
         self._function_like[key] = result
         return result
+
+    def written_as_itself(self, path, occ, key):
+        """Is the name written here the name of the symbol?
+
+        The Kotlin plugin records what an expression calls wherever the
+        call happens: `plus()` at a `+`, `invoke()` at a variable, a getter
+        at a property. Those are not calls of a function by its name. A
+        constructor is written as its class.
+        """
+        if self.language != "kotlin":
+            return True
+        text = self.text(path, occ.line, occ.col, occ.end_col).strip("`")
+        name = scip.descriptor_name(key[1])
+        if name == "<init>":
+            return bool(re.fullmatch(r"\w+", text)) and text not in ("this", "super")
+        return text == name
 
     def call_position(self, path, occ):
         """Is the occurrence followed by an argument list?"""
@@ -388,6 +468,17 @@ class Oracle:
             if match:
                 end = _balanced(tail, match.end() - 1, "<", ">")
                 return end > 0 and tail[end:].lstrip().startswith("(")
+        elif self.language in ("cpp", "kotlin", "swift"):
+            # `name<T>(…)`; in Kotlin and Swift a trailing closure is a call
+            # too: `name { … }`, `name<T> { … }`.
+            closure = self.language in ("kotlin", "swift")
+            if stripped.startswith("<"):
+                offset = len(tail) - len(stripped)
+                end = _balanced_angles(tail, offset)
+                stripped = tail[end:].lstrip(" \t") if end > 0 else ""
+                if stripped.startswith("("):
+                    return True
+            return closure and stripped.startswith("{")
         elif self.language == "typescript":
             if stripped.startswith("?.(") or stripped.startswith("!("):
                 return True
@@ -600,6 +691,14 @@ def constructor_equivalent(oracle_key, ariadne_key):
             rest = ctor[len(cls) :]
             if rest in ("__init__().", "`<constructor>`().", "<constructor>()."):
                 return True
+            # Kotlin: `<init>`, numbered when overloaded.
+            if re.fullmatch(r"`<init>`\((?:\+\d+)?\)\.", rest):
+                return True
+            # Swift `init` and the C++ constructor, named as its class; the
+            # eight hex digits tell overloads apart.
+            name = re.escape(scip.descriptor_name(cls))
+            if re.fullmatch(r"(?:init|%s)\([0-9a-f]{8}\)\." % name, rest):
+                return True
     return False
 
 
@@ -723,6 +822,8 @@ def compare(oracle, ariadne):
             key = oracle.key(path, occ.symbol)
             if not oracle.function_like(key) or not oracle.call_position(path, occ):
                 continue
+            if not oracle.written_as_itself(path, occ, key):
+                continue
             if oracle.contradicts_source(path, occ, key):
                 contradictions += 1
                 continue
@@ -842,7 +943,9 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--binary", required=True, help="path to the ariadne binary under test")
     parser.add_argument("--lang", help="comma-separated languages (default: all in the set)")
-    parser.add_argument("--set", default="gate", help="repository set: gate, holdout, blind or bench")
+    parser.add_argument(
+        "--set", default="gate", help="repository set: gate, holdout, blind, bench, breadth or breadth-holdout"
+    )
     parser.add_argument("--gate", action="store_true", help="exit 1 unless every target is met")
     parser.add_argument("--json", help="write the full report, with examples, to this file")
     parser.add_argument("--examples", type=int, default=EXAMPLE_LIMIT, help="example sites kept per category")

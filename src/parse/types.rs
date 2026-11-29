@@ -434,6 +434,10 @@ pub enum Language {
     CSharp,
     Ruby,
     Php,
+    C,
+    Cpp,
+    Kotlin,
+    Swift,
 }
 
 impl Language {
@@ -448,6 +452,12 @@ impl Language {
             "cs" => Some(Self::CSharp),
             "rb" => Some(Self::Ruby),
             "php" => Some(Self::Php),
+            // A `.h` is C by its extension alone; where a repository also
+            // holds C++ sources its headers are read as C++ (`header`).
+            "c" | "h" => Some(Self::C),
+            "cc" | "cpp" | "cxx" | "hpp" | "hh" | "hxx" => Some(Self::Cpp),
+            "kt" | "kts" => Some(Self::Kotlin),
+            "swift" => Some(Self::Swift),
             _ => None,
         }
     }
@@ -463,6 +473,20 @@ impl Language {
             Self::CSharp => &["cs"],
             Self::Ruby => &["rb"],
             Self::Php => &["php"],
+            Self::C => &["c", "h"],
+            Self::Cpp => &["cc", "cpp", "cxx", "hpp", "hh", "hxx"],
+            Self::Kotlin => &["kt", "kts"],
+            Self::Swift => &["swift"],
+        }
+    }
+
+    /// The language of a `.h` file: C++ in a repository that has C++
+    /// sources, C otherwise. Any other file keeps the language it has.
+    pub fn header(self, extension: &str, repository_has_cpp: bool) -> Self {
+        if self == Self::C && extension == "h" && repository_has_cpp {
+            Self::Cpp
+        } else {
+            self
         }
     }
 
@@ -477,6 +501,10 @@ impl Language {
             Self::CSharp => "csharp",
             Self::Ruby => "ruby",
             Self::Php => "php",
+            Self::C => "c",
+            Self::Cpp => "cpp",
+            Self::Kotlin => "kotlin",
+            Self::Swift => "swift",
         }
     }
 }

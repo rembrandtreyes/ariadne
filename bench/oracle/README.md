@@ -7,6 +7,7 @@ bench/oracle/run.sh            # report
 bench/oracle/run.sh --gate     # exit 1 unless every target is met
 bench/oracle/run.sh --lang rust --json report.json
 bench/oracle/run.sh --set holdout   # or: --set blind
+bench/oracle/run.sh --set breadth   # C, C++, Kotlin, Swift; or: --set breadth-holdout
 bench/oracle/index_time.sh --gate   # index time against the pre-resolver commit
 ```
 
@@ -41,6 +42,38 @@ unlabelled misses, per repository.
 
 Site-level precision and recall are printed as well; the targets apply to
 edges, because edges are what blast radius and the other analyses consume.
+
+## C, C++, Kotlin and Swift
+
+No SCIP indexer for these could be installed where this harness was
+written, so three scripts of this directory ask each language's own
+compiler and write its answers in the form the harness already reads
+(`scip_write.py`):
+
+| Language | Compiler's answer | Script | Needs |
+|---|---|---|---|
+| C, C++ | clang's semantic analysis of every translation unit, through libclang 18 | `clang_index.py` | `clang`, `cmake`; libclang from PyPI |
+| Kotlin | the Kotlin 2.4 compiler with the `scip-kotlinc` plugin, then `scip-java` | `kotlin_index.py` | `java`, `mvn`; jars from Maven Central |
+| Swift | the index store `swiftc` writes, read through `libIndexStore` | `swift_index.py` | a Swift 5.10 toolchain; `setup_swift.sh` unpacks one |
+
+Everything they fetch is pinned by version, and the Swift packages by
+checksum. What each leaves out is listed at the top of the script. The
+rules that differ by language:
+
+- **A reference is counted where its name is written.** A call a macro
+  body makes, an operator, an implicit conversion or a property read is
+  not a call someone wrote by that name, and is not an oracle call site.
+- **A call through an abstract base** (`iter->Next()` on an `Iterator*`)
+  is a call of the method declared there, as it is for a Rust trait or a
+  TypeScript interface.
+- **A constructor call** may be linked to the class or to the constructor
+  the compiler chose; both count as the same definition.
+- **Kotlin and Swift** count `name { … }`, a call with a trailing closure,
+  as a call; `name<T>(…)` counts in all four.
+
+The repositories of the two sets were pinned before any of them was
+measured: `breadth` is lua, leveldb, moshi and swift-argument-parser;
+`breadth-holdout` is zlib, ninja, kotlinpoet and Ink.
 
 ## Repository sets
 

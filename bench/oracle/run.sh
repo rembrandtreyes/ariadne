@@ -2,7 +2,8 @@
 # Score Ariadne's call edges against compiler-grade SCIP indexes.
 #
 # Usage: bench/oracle/run.sh [--gate] [--lang rust,typescript,python]
-#                            [--set gate|holdout|blind|bench] [--json FILE] [--debug]
+#                            [--set gate|holdout|blind|bench|breadth|breadth-holdout]
+#                            [--json FILE] [--debug]
 #
 #   --gate    exit 1 unless every repository meets every target
 #   --lang    limit the run to some languages
@@ -21,7 +22,7 @@ ARGS=()
 while [ $# -gt 0 ]; do
     case "$1" in
         --debug) PROFILE="debug" ;;
-        -h|--help) sed -n '2,14p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit 0 ;;
+        -h|--help) sed -n '2,16p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit 0 ;;
         *) ARGS+=("$1") ;;
     esac
     shift

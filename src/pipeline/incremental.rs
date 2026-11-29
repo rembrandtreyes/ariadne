@@ -136,6 +136,17 @@ fn reindex_single_file(db: &Database, root: &Path, path: &Path) -> anyhow::Resul
     let Some(lang) = crate::parse::types::Language::from_extension(ext) else {
         return Ok(());
     };
+    // A header is C++ where the index already holds C++ sources.
+    let lang = if ext == "h" {
+        let has_cpp: bool = db.conn().query_row(
+            "SELECT EXISTS(SELECT 1 FROM files WHERE language = 'cpp')",
+            [],
+            |row| row.get(0),
+        )?;
+        lang.header(ext, has_cpp)
+    } else {
+        lang
+    };
 
     let abs_path = path.to_string_lossy().to_string();
 

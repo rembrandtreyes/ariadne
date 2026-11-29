@@ -237,6 +237,17 @@ pub fn discover(root: &Path, config: &RepoConfig) -> anyhow::Result<DiscoveryRes
         }
     }
 
+    // A `.h` says C or C++ only together with the sources around it.
+    if languages.contains(&Language::Cpp) {
+        for file in &mut files {
+            let extension = file.path.extension().and_then(|e| e.to_str()).unwrap_or("");
+            file.language = file.language.header(extension, true);
+        }
+        if !files.iter().any(|f| f.language == Language::C) {
+            languages.remove(&Language::C);
+        }
+    }
+
     // Order languages (file count desc, name asc): .first() is persisted as
     // the service's primary_language, so set iteration order must never
     // decide it — the dominant language should, deterministically.

@@ -1,12 +1,15 @@
+pub mod c_family;
 pub mod csharp;
 pub mod ecma;
 pub mod go;
 pub mod java;
 pub mod javascript;
+pub mod kotlin;
 pub mod php;
 pub mod python;
 pub mod ruby;
 pub mod rust_lang;
+pub mod swift;
 pub mod types;
 pub mod typescript;
 
@@ -102,5 +105,9 @@ pub fn get_parser(lang: Language) -> Box<dyn LanguageParser> {
         Language::CSharp => Box::new(csharp::CSharpParser::new()),
         Language::Ruby => Box::new(ruby::RubyParser::new()),
         Language::Php => Box::new(php::PhpParser::new()),
+        Language::C => Box::new(c_family::CFamilyParser::c()),
+        Language::Cpp => Box::new(c_family::CFamilyParser::cpp()),
+        Language::Kotlin => Box::new(kotlin::KotlinParser::new()),
+        Language::Swift => Box::new(swift::SwiftParser::new()),
     }
 }

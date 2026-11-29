@@ -47,6 +47,10 @@ fn extension_to_language(ext: &str) -> Option<&'static str> {
         "cs" => Some("csharp"),
         "rb" => Some("ruby"),
         "php" => Some("php"),
+        "c" | "h" => Some("c"),
+        "cc" | "cpp" | "cxx" | "hpp" | "hh" | "hxx" => Some("cpp"),
+        "kt" | "kts" => Some("kotlin"),
+        "swift" => Some("swift"),
         _ => None,
     }
 }

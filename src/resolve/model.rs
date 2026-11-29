@@ -137,6 +137,10 @@ fn language_from_name(name: &str) -> Option<Language> {
         "csharp" => Language::CSharp,
         "ruby" => Language::Ruby,
         "php" => Language::Php,
+        "c" => Language::C,
+        "cpp" => Language::Cpp,
+        "kotlin" => Language::Kotlin,
+        "swift" => Language::Swift,
         _ => return None,
     })
 }
