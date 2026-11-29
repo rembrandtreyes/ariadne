@@ -229,7 +229,7 @@ fn without_attribute_macros<'s>(
     }
 
     for _ in 0..4 {
-        if errors == 0 || crate::parse::ensure_walkable(tree.root_node(), file_path).is_err() {
+        if crate::parse::ensure_walkable(tree.root_node(), file_path).is_err() {
             break;
         }
         let mut found = Vec::new();
@@ -241,7 +241,10 @@ fn without_attribute_macros<'s>(
         let candidate = blank(&text, &ranges);
         let reparsed = parse_text(parser, &candidate, file_path)?;
         let remaining = crate::parse::count_syntax_errors(reparsed.root_node());
-        if remaining >= errors {
+        // A shape the language does not have is no syntax error to the
+        // grammar: removing it need not lower the count.
+        let impossible = found.iter().any(|m| m.impossible);
+        if remaining > errors || (remaining == errors && !impossible) {
             break;
         }
         for misplaced in found.into_iter().filter(|m| m.specifier) {
@@ -265,6 +268,9 @@ struct Misplaced {
     /// It stands among the specifiers of a declaration (`EXPORT int f()`),
     /// not after its declarator (`int n GUARDED_BY(mu)`).
     specifier: bool,
+    /// With it the declaration reads as something the language does not
+    /// have, such as a function that returns a function.
+    impossible: bool,
 }
 
 /// `text` with the given byte ranges replaced by spaces; line breaks stay.
@@ -470,6 +476,49 @@ fn declarator_after_error(node: Node) -> Option<(Node, Node)> {
     None
 }
 
+/// `A B (name) (params)` read as a function `B` that takes `name` and
+/// returns a function: the declarator of a function declarator is a
+/// function declarator. Returns the inner one.
+fn function_returning_function(declarator: Node) -> Option<Node> {
+    let mut current = declarator;
+    for _ in 0..16 {
+        match current.kind() {
+            "function_declarator" => {
+                return current
+                    .child_by_field_name("declarator")
+                    .filter(|inner| inner.kind() == "function_declarator");
+            }
+            "pointer_declarator" | "init_declarator" => {
+                current = current.child_by_field_name("declarator")?;
+            }
+            "reference_declarator" => current = last_named_child(current)?,
+            _ => return None,
+        }
+    }
+    None
+}
+
+fn returns_function(node: Node) -> bool {
+    let mut cursor = node.walk();
+    let found = node
+        .children_by_field_name("declarator", &mut cursor)
+        .any(|d| function_returning_function(d).is_some());
+    found
+}
+
+/// `MACRO type *name(params)`: the type stands alone in an error after
+/// what was read as the type.
+fn type_in_error(node: Node) -> bool {
+    let Some(type_node) = node.child_by_field_name("type") else {
+        return false;
+    };
+    let mut cursor = node.walk();
+    let found = node.children(&mut cursor).any(|c| {
+        c.is_error() && c.start_byte() >= type_node.end_byte() && c.named_child_count() == 1
+    });
+    found
+}
+
 /// The name of a function declarator and the range of `name(params)`, when
 /// the name is a plain one.
 fn plainly_named(declarator: Node) -> Option<(Node, Range<usize>)> {
@@ -578,16 +627,25 @@ fn misplaced_macros(
                 let specifier = |node: Node| Misplaced {
                     range: node.byte_range(),
                     specifier: true,
+                    impossible: false,
                 };
                 let annotation = |range: Range<usize>| Misplaced {
                     range,
                     specifier: false,
+                    impossible: false,
                 };
                 // A type written as macros are: `MACRO type name(params)`.
                 let leading = child
                     .child_by_field_name("type")
                     .filter(|t| t.kind() == "type_identifier" && macro_like(node_text(*t)));
-                if let Some((declarator, stranded)) = declarator_after_error(child) {
+                if let Some(macro_type) = leading.filter(|_| returns_function(child)) {
+                    // `MACRO type (name) (params)`, read as a function
+                    // `type` that returns a function.
+                    out.push(Misplaced {
+                        impossible: true,
+                        ..specifier(macro_type)
+                    });
+                } else if let Some((declarator, stranded)) = declarator_after_error(child) {
                     // Three names where the language allows two; the grammar
                     // strands the second in an error. `T name MACRO(args)`,
                     // `MACRO T name(params)` and `T MACRO name(params)` have
@@ -616,7 +674,9 @@ fn misplaced_macros(
                     } else if plain(misread) && macro_like(node_text(misread)) {
                         out.push(specifier(misread));
                     }
-                } else if let Some(macro_type) = leading.filter(|_| ends_without_semicolon(child)) {
+                } else if let Some(macro_type) =
+                    leading.filter(|_| ends_without_semicolon(child) || type_in_error(child))
+                {
                     // `MACRO A B name(params)` read as two declarations,
                     // `MACRO A` and `B name(params)`.
                     out.push(specifier(macro_type));
@@ -1513,6 +1573,27 @@ impl<'a> Walker<'a> {
             });
         }
 
+        // `A B (name) (params)` read as a function `B` returning a function:
+        // `name` is the one "parameter" of the inner declarator.
+        if inner.kind() == "function_declarator" {
+            let list = inner.child_by_field_name("parameters")?;
+            let mut cursor = list.walk();
+            let mut items = list.named_children(&mut cursor);
+            let (only, none) = (items.next()?, items.next());
+            let name = only
+                .child_by_field_name("type")
+                .filter(|t| t.kind() == "type_identifier")
+                .filter(|_| none.is_none() && only.child_by_field_name("declarator").is_none())?;
+            return Some(Head {
+                name: self.text(name).to_string(),
+                qualifier: Vec::new(),
+                parameters,
+                pointers,
+                misread_type: inner.child_by_field_name("declarator"),
+                conversion: None,
+                returns_callable: false,
+            });
+        }
         let named = match inner.kind() {
             "parenthesized_declarator" => {
                 let mut cursor = inner.walk();
@@ -2592,6 +2673,15 @@ impl<'a> Walker<'a> {
         let arguments = node.child_by_field_name("arguments");
         let slot = self.out.calls.len();
         let passed = self.arguments(arguments);
+        // `new T*[n]` makes pointers, not a `T`. The grammar ends the
+        // expression before the `*`.
+        let pointers = self
+            .src
+            .get(node.end_byte()..)
+            .is_some_and(|rest| rest.trim_start().starts_with('*'));
+        if pointers {
+            return pointer(pointer(ty));
+        }
         if array.is_none() {
             if let Some((name, qualifier, at)) = self.declared_name(type_node) {
                 if !self.is_type_param(&name)

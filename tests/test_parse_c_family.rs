@@ -343,6 +343,36 @@ fn c_macros_among_the_specifiers_are_kept_as_specifiers() {
     assert!(symbols(&r, "ZEXPORT").is_empty());
 }
 
+#[test]
+fn c_parenthesised_name_after_a_macro_is_a_function() {
+    // `MACRO type (name) (params);`: with the macro in front, the grammar
+    // reads a function called `type` that returns a function, which the
+    // language does not have.
+    let r = c(
+        "LUALIB_API void (luaL_checkversion_) (lua_State *L, lua_Number ver, size_t sz);\n\
+         LUALIB_API lua_Number (luaL_checknumber) (lua_State *L, int arg);\n\
+         LUALIB_API const char *(luaL_tolstring) (lua_State *L, int idx, size_t *len);\n\
+         l_inline int (compare) (lua_State *L, int a) { return less(L, a); }\n",
+    );
+    for (name, params, returns) in [
+        ("luaL_checkversion_", 3, named(&["void"])),
+        ("luaL_checknumber", 2, named(&["lua_Number"])),
+        ("luaL_tolstring", 3, pointer(named(&["char"]))),
+    ] {
+        let s = symbol(&r, name);
+        assert!(has(s, DECLARATION), "{name}");
+        assert!(has(s, "specifier:LUALIB_API"), "{name}: {:?}", s.decorators);
+        assert_eq!(s.facts.params.len(), params, "{name}");
+        assert_eq!(s.facts.declared_type, Some(returns), "{name}");
+    }
+    let compare = symbol(&r, "compare");
+    assert!(!has(compare, DECLARATION) && has(compare, "specifier:l_inline"));
+    assert_eq!(compare.facts.declared_type, Some(named(&["int"])));
+    assert_eq!(compare.facts.params.len(), 2);
+    assert_eq!(caller(&r, call(&r, "less")), "compare");
+    assert!(r.fields.is_empty(), "{:#?}", r.fields);
+}
+
 // ---------------------------------------------------------------------------
 // C++: definitions
 // ---------------------------------------------------------------------------
@@ -803,6 +833,8 @@ fn cpp_constructor_calls() {
                  \x20 int* raw = new int[8];\n\
                  \x20 q->Go();\n\
                  \x20 key.size();\n\
+                 \x20 Handle** table = new Handle*[n];\n\
+                 \x20 Handle* row = new Handle[n];\n\
                  }\n",
     );
     // A base or member initialiser is written like a constructor call; the
@@ -841,6 +873,9 @@ fn cpp_constructor_calls() {
         (CallForm::Free, 5, Some(1))
     );
     assert_eq!(receiver(call(&r, "size")), Some(named(&["Slice"])));
+    // An array of pointers, or of objects, is not written as a call of
+    // the class either.
+    assert!(r.calls.iter().all(|c| c.callee_name != "Handle"));
     // A declaration with arguments is not written as a call of the class.
     assert!(r.calls.iter().all(|c| !matches!(
         c.callee_name.as_str(),
