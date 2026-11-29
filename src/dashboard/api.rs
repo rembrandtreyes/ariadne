@@ -352,7 +352,7 @@ fn build_neighborhood(
             .query_map(params![current_id_num], |row| row.get(0))?
             .collect::<Result<Vec<_>, _>>()?;
 
-        for neighbor_id in outgoing.into_iter().chain(incoming.into_iter()) {
+        for neighbor_id in outgoing.into_iter().chain(incoming) {
             if visited.insert(neighbor_id.clone()) {
                 queue.push_back((neighbor_id, current_depth + 1));
             }

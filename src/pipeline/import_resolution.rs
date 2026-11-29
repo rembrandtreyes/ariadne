@@ -144,7 +144,7 @@ fn load_path_aliases(db: &Database) -> Vec<(String, String)> {
 
     // Sort by pattern length descending so more specific aliases match first
     // e.g., "@components/*" should be tried before "@/*"
-    aliases.sort_by(|a, b| b.0.len().cmp(&a.0.len()));
+    aliases.sort_by_key(|alias| std::cmp::Reverse(alias.0.len()));
 
     aliases
 }

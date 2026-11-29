@@ -1487,7 +1487,7 @@ pub fn get_module_summaries(db: &Database) -> anyhow::Result<Vec<ModuleSummary>>
         });
     }
 
-    modules.sort_by(|a, b| b.symbol_count.cmp(&a.symbol_count));
+    modules.sort_by_key(|module| std::cmp::Reverse(module.symbol_count));
 
     Ok(modules)
 }

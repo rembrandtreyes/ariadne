@@ -172,7 +172,7 @@ impl AriadneService {
 
             // Build review focus: files ranked by how many affected symbols they contain
             let mut review_focus: Vec<_> = all_affected_files.into_iter().collect();
-            review_focus.sort_by(|a, b| b.1.cmp(&a.1));
+            review_focus.sort_by_key(|entry| std::cmp::Reverse(entry.1));
             let review_focus: Vec<_> = review_focus
                 .into_iter()
                 .take(20)
