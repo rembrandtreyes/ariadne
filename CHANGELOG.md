@@ -19,7 +19,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `explore`: a definition with its source, callers and calls; a file's
   symbols; or name matches
 - `audit`: one of `health`, `dead_code`, `cycles`, `hotspots`, `rules`
-- Their definitions are 3,534 bytes as sent, against 9,796 for the earlier
+- Their definitions are 3,840 bytes as sent, against 9,796 for the earlier
   tools. All four are annotated read-only, declare an output schema and
   return structured content. A name that fits several definitions returns
   them as `candidates`; a list that was cut says so

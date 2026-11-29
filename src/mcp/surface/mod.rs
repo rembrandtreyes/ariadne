@@ -23,17 +23,24 @@ use super::tools::AriadneService;
 
 /// What the server tells a client about itself.
 pub(crate) const INSTRUCTIONS: &str =
-    "Ariadne is a call graph of this repository, resolved by type: \
-     a call is linked to the one definition it reaches, so same-named functions on other types \
-     are kept apart. Ask it before searching text when the question is about structure:\n\
-     - who calls a function, what a change to it breaks, which tests reach it: `impact`\n\
+    "Ariadne holds the call graph of this repository, with every call resolved by type to the \
+     one definition it reaches.\n\n\
+     Call these tools FIRST, before Grep, Glob or Read, for any question about how code is \
+     connected:\n\
+     - who calls a function, what breaks if it changes, which tests exercise it: `impact`\n\
      - how one function reaches another, or what a function calls: `trace`\n\
-     - where something is defined, with its source: `explore`\n\
-     - dead code, call cycles, hotspots, architecture rules: `audit`\n\
-     Answers name the file and line of every function. `possible_callers` lists calls the index \
-     could not link; check those against the source. An answer with a `stale` block mentions \
-     files that changed after they were indexed: read those files directly. Use text search for \
-     strings and comments.";
+     - where a function, method or type is defined, with its source: `explore`\n\
+     - dead code, call cycles, hotspots, architecture rules: `audit`\n\n\
+     One call returns the whole answer, with file and line for every function. Grep finds the \
+     name as text, in comments, strings and same-named methods of other types, and each match \
+     then has to be opened to find the function around it: more calls, and callers missed or \
+     counted twice.\n\n\
+     Reading an answer: `callers` are certain. `possible_callers` are calls by that name the \
+     index could not link by type; each shows the `call` as written. Count the ones that call \
+     the target: when the name is defined once in the repository they almost always do. A step \
+     of a `trace` marked `possible` is such a call too. An answer with a `stale` block mentions \
+     files that changed after they were indexed: read those files. Keep Grep for string \
+     literals, comments and configuration.";
 
 /// What a tool hands back before it becomes a protocol result.
 pub(crate) enum Reply {
@@ -90,18 +97,20 @@ pub(crate) fn tools() -> Vec<Tool> {
     vec![
         tool(
             "impact",
-            "Who calls a function, and what changing it reaches. Use this instead of text search \
-             for: callers of X, what breaks if X changes, which tests to run. Calls are resolved \
-             by type, so other definitions with the same name are not mixed in. Returns `callers` \
-             (file, name, line, `distance` in calls from the target) and `tests`, the test \
-             functions among them. `possible_callers` are calls the index could not link.",
+            "Call this FIRST, instead of Grep, to find who calls a function or method, what \
+             breaks if it changes, or which tests exercise it. One call returns every calling \
+             function with file and line: no grepping for the name and opening each match to \
+             find the function around it. Calls are resolved by type, so same-named methods of \
+             other types are not mixed in. `tests` lists the test functions among the callers. \
+             `possible_callers` are calls by that name the index could not link; judge each by \
+             its `call` text.",
             json!({
                 "type": "object",
                 "properties": {
                     "symbol": text("Function or method name, e.g. `parse` or `Parser::parse`"),
                     "file": text("File that defines it, when the name is defined more than once"),
                     "line": number("Line of that definition"),
-                    "depth": number("1 direct callers (default), 2 adds their callers, 0 every function that can reach it"),
+                    "depth": number("1 direct callers (default), 2 also their callers, 0 every function that can reach it"),
                 },
                 "required": ["symbol"],
             }),
@@ -109,10 +118,10 @@ pub(crate) fn tools() -> Vec<Tool> {
         ),
         tool(
             "trace",
-            "How one function reaches another. With `to`: the shortest chain of calls from `from` \
-             to `to`. A step marked `possible` is a call the index could not link; the rest are \
-             certain. Without `to`: what `from` calls, `depth` levels down. Use this instead of \
-             reading files to follow a call path.",
+            "Call this FIRST, instead of reading files, to find how one function reaches \
+             another. With `to`: the shortest chain of calls from `from` to `to`, in one call. A \
+             step marked `possible` is a call the index could not link; the others are certain. \
+             Without `to`: what `from` calls, `depth` levels down.",
             json!({
                 "type": "object",
                 "properties": {
@@ -128,9 +137,10 @@ pub(crate) fn tools() -> Vec<Tool> {
         ),
         tool(
             "explore",
-            "Find a definition or a file and read it. A symbol name returns the definition with \
-             its source, callers and calls. A file path returns that file's symbols. Anything \
-             else searches symbol names. A name defined several times returns `candidates`.",
+            "Call this instead of Grep and Read to find where a function, method or type is \
+             defined and read it. A symbol name returns the definition with its source, callers \
+             and calls. A file path returns that file's symbols. Anything else searches symbol \
+             names. A name defined several times returns `candidates`.",
             json!({
                 "type": "object",
                 "properties": {
