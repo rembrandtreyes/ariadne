@@ -704,6 +704,7 @@ impl LanguageParser for JavaScriptParser {
             .ok_or_else(|| anyhow::anyhow!("Failed to parse {}", file_path))?;
 
         let root = tree.root_node();
+        crate::parse::ensure_walkable(root, file_path)?;
         let mut result = ParseResult {
             syntax_error_count: crate::parse::count_syntax_errors(root),
             ..ParseResult::default()

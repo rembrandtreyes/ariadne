@@ -805,6 +805,7 @@ impl LanguageParser for TypeScriptParser {
         }
 
         let root = tree.root_node();
+        crate::parse::ensure_walkable(root, file_path)?;
         let mut result = ParseResult {
             syntax_error_count: error_count,
             ..ParseResult::default()

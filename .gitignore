@@ -67,3 +67,5 @@ bench/oracle/.cache/
 
 # Python bytecode
 __pycache__/
+bench/agent/.cache/
+bench/scale/.cache/

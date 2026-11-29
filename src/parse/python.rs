@@ -42,6 +42,7 @@ impl LanguageParser for PythonParser {
             .parse(source, None)
             .ok_or_else(|| anyhow::anyhow!("Failed to parse {}", file_path))?;
         let root = tree.root_node();
+        crate::parse::ensure_walkable(root, file_path)?;
         let mut walker = Walker {
             src: source,
             out: ParseResult {

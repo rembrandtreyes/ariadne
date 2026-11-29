@@ -44,6 +44,7 @@ impl LanguageParser for RustParser {
             .parse(source, None)
             .ok_or_else(|| anyhow::anyhow!("Failed to parse {}", file_path))?;
         let root = tree.root_node();
+        crate::parse::ensure_walkable(root, file_path)?;
 
         let mut walker = Walker {
             out: ParseResult {
@@ -1400,6 +1401,9 @@ impl Walker {
             col_off: col - prefix.len() as i64,
         };
         let root = tree.root_node();
+        if crate::parse::ensure_walkable(root, "macro arguments").is_err() {
+            return TypeExpr::Unknown;
+        }
         let Some(function) = root.named_child(0) else {
             return TypeExpr::Unknown;
         };

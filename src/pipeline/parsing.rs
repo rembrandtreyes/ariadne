@@ -201,8 +201,14 @@ fn insert_calls(
 /// Reads each file, runs the appropriate language parser, and stores
 /// the extracted symbols, imports, and calls in the database.
 pub fn parse_all(db: &Database, discovery: &DiscoveryResult) -> anyhow::Result<()> {
-    // Collect parse results in parallel
-    let results: Vec<_> = discovery
+    // Collect parse results in parallel, on threads whose stack fits the
+    // deepest tree the parsers accept.
+    let pool = rayon::ThreadPoolBuilder::new()
+        .stack_size(parse::WALK_STACK_BYTES)
+        .thread_name(|i| format!("ariadne-parse-{i}"))
+        .build()?;
+    let results: Vec<_> = pool.install(|| {
+        discovery
         .files
         .par_iter()
         .filter_map(|file| {
@@ -229,7 +235,8 @@ pub fn parse_all(db: &Database, discovery: &DiscoveryResult) -> anyhow::Result<(
                 }
             }
         })
-        .collect();
+        .collect()
+    });
 
     // Insert results sequentially (SQLite is single-writer)
     let mut errors = Vec::<String>::new();

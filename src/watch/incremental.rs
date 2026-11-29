@@ -150,7 +150,7 @@ fn reindex_single_file(db: &Database, root: &Path, path: &Path) -> anyhow::Resul
     // watch-mode files get identical treatment (test marking, caller
     // mapping, FTS upkeep via insert_symbol).
     let parser = crate::parse::get_parser(lang);
-    let mut result = parser.parse_file(&source, &abs_path)?;
+    let mut result = crate::parse::on_walk_stack(|| parser.parse_file(&source, &abs_path))??;
     for err in crate::pipeline::parsing::ingest_parse_result(db, new_file_id, path, &mut result)? {
         tracing::warn!(error = %err, "Incremental ingest error");
     }

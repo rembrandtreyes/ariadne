@@ -21,15 +21,67 @@ use types::{Language, ParseResult};
 /// trustworthy. Clean trees exit in O(1) via `has_error()`; only error-bearing
 /// subtrees are walked (`has_error()` is true for every ancestor of an error).
 pub fn count_syntax_errors(node: tree_sitter::Node) -> usize {
-    if !(node.has_error() || node.is_missing()) {
-        return 0;
-    }
-    let mut count = usize::from(node.is_error() || node.is_missing());
-    let mut cursor = node.walk();
-    for child in node.children(&mut cursor) {
-        count += count_syntax_errors(child);
+    // An explicit stack: error subtrees can be arbitrarily deep.
+    let mut count = 0;
+    let mut pending = vec![node];
+    while let Some(node) = pending.pop() {
+        if !(node.has_error() || node.is_missing()) {
+            continue;
+        }
+        count += usize::from(node.is_error() || node.is_missing());
+        let mut cursor = node.walk();
+        pending.extend(node.children(&mut cursor));
     }
     count
+}
+
+/// Deepest syntax tree the parsers walk. Hand-written code stays under a
+/// hundred levels; past this a file is a generated blob or a parser stress
+/// test, and a recursive walk would overflow the stack.
+pub const MAX_TREE_DEPTH: usize = 1_000;
+
+/// Stack size for threads that walk syntax trees, sized so that
+/// `MAX_TREE_DEPTH` levels fit in an unoptimised build with room to spare.
+pub const WALK_STACK_BYTES: usize = 64 * 1024 * 1024;
+
+/// Refuse a tree deeper than [`MAX_TREE_DEPTH`]. Checked without recursion.
+pub fn ensure_walkable(root: tree_sitter::Node, file_path: &str) -> anyhow::Result<()> {
+    let mut cursor = root.walk();
+    let mut depth = 0usize;
+    loop {
+        if cursor.goto_first_child() {
+            depth += 1;
+            if depth > MAX_TREE_DEPTH {
+                anyhow::bail!(
+                    "{file_path}: syntax nests deeper than {MAX_TREE_DEPTH} levels; not indexed"
+                );
+            }
+            continue;
+        }
+        loop {
+            if cursor.goto_next_sibling() {
+                break;
+            }
+            if !cursor.goto_parent() {
+                return Ok(());
+            }
+            depth -= 1;
+        }
+    }
+}
+
+/// Run `work` on a thread whose stack fits the deepest tree the parsers
+/// accept. For callers outside the indexing thread pool.
+pub fn on_walk_stack<T: Send>(work: impl FnOnce() -> T + Send) -> anyhow::Result<T> {
+    std::thread::scope(|scope| {
+        let handle = std::thread::Builder::new()
+            .name("ariadne-parse".to_string())
+            .stack_size(WALK_STACK_BYTES)
+            .spawn_scoped(scope, work)?;
+        handle
+            .join()
+            .map_err(|_| anyhow::anyhow!("parser thread panicked"))
+    })
 }
 
 /// Trait that all language parsers must implement.
