@@ -259,6 +259,10 @@ pub enum FieldKind {
     /// A field whose type is inferred from an assignment rather than
     /// declared. A declaration anywhere in the class hierarchy outranks it.
     Inferred,
+    /// Not a field: a macro invoked among the items of an `impl` or trait
+    /// body, which may define members the parser cannot see. `name` is the
+    /// macro and `ty` the type the block is for.
+    MacroMembers,
 }
 
 /// A name made visible in a module scope by an import or a re-export.

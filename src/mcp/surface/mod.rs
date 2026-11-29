@@ -9,6 +9,7 @@ mod explore;
 mod impact;
 mod target;
 mod trace;
+mod unlinked;
 
 use std::sync::Arc;
 
@@ -109,8 +110,9 @@ pub(crate) fn tools() -> Vec<Tool> {
         tool(
             "trace",
             "How one function reaches another. With `to`: the shortest chain of calls from `from` \
-             to `to`, each step a real call. Without `to`: what `from` calls, `depth` levels down. \
-             Use this instead of reading files to follow a call path.",
+             to `to`. A step marked `possible` is a call the index could not link; the rest are \
+             certain. Without `to`: what `from` calls, `depth` levels down. Use this instead of \
+             reading files to follow a call path.",
             json!({
                 "type": "object",
                 "properties": {
@@ -122,7 +124,7 @@ pub(crate) fn tools() -> Vec<Tool> {
                 },
                 "required": ["from"],
             }),
-            &["from", "to", "path", "calls", "candidates"],
+            &["from", "to", "path", "calls", "unverified", "candidates"],
         ),
         tool(
             "explore",

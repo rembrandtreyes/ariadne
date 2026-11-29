@@ -289,6 +289,11 @@ fn impact_lists_calls_it_could_not_link_apart_from_callers() {
     assert_eq!(reply["counts"]["possible_callers"], 1);
     let note = reply["possible_callers_note"].as_str().unwrap();
     assert!(note.contains("defined once"), "{note}");
+    // The call as written, so the agent can judge it without opening the file.
+    assert_eq!(
+        reply["possible_callers"][0]["call"], "thing.ignite(…)",
+        "{reply}"
+    );
 }
 
 #[test]
@@ -333,6 +338,51 @@ fn trace_gives_the_chain_of_calls_or_says_there_is_none() {
     let reply = ok(&server, "trace", json!({"from": "start", "to": "go"}));
     assert_eq!(reply["ambiguous"], "go");
     assert!(reply["next"].as_str().unwrap().contains("to_file"));
+}
+
+#[test]
+fn trace_follows_a_call_it_could_not_link_and_marks_it() {
+    // `thing.ignite()` is on a value of unknown type: no linked chain leads
+    // from `untyped` to `spark`. The only `ignite` in the repository does
+    // reach it, so the chain is offered with that step marked.
+    let (server, _dir) = server(
+        &[(
+            "app.py",
+            "def spark():\n    pass\n\n\n\
+             class Engine:\n\
+             \x20   def ignite(self):\n        spark()\n\n\n\
+             def typed(engine: Engine):\n    engine.ignite()\n\n\n\
+             def untyped(thing):\n    thing.ignite()\n\n\n\
+             def unrelated():\n    pass\n",
+        )],
+        ToolProfile::Default,
+    );
+
+    // Linked all the way: nothing is marked.
+    let reply = ok(&server, "trace", json!({"from": "typed", "to": "spark"}));
+    assert!(reply.get("unverified").is_none(), "{reply}");
+    assert!(reply["path"][1].get("possible").is_none(), "{reply}");
+
+    let reply = ok(&server, "trace", json!({"from": "untyped", "to": "spark"}));
+    let steps = reply["path"]
+        .as_array()
+        .expect("a chain through the unlinked call");
+    let path: Vec<&str> = steps.iter().map(|s| s["name"].as_str().unwrap()).collect();
+    assert_eq!(path, ["untyped", "ignite", "spark"]);
+    assert_eq!(reply["unverified"], 1, "{reply}");
+    assert_eq!(steps[1]["possible"], true, "{reply}");
+    assert_eq!(steps[1]["call"], "thing.ignite(…)", "{reply}");
+    assert_eq!(steps[1]["call_line"], 15, "{reply}");
+    assert!(steps[2].get("possible").is_none(), "{reply}");
+    assert!(reply["note"].as_str().unwrap().contains("could not link"));
+
+    // Still nothing when there is no chain of any kind.
+    let reply = ok(
+        &server,
+        "trace",
+        json!({"from": "unrelated", "to": "spark"}),
+    );
+    assert!(reply["path"].is_null(), "{reply}");
 }
 
 #[test]

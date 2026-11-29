@@ -211,6 +211,7 @@ impl Walker {
             "type_item" => self.type_alias(node, src),
             "macro_definition" => self.macro_definition(node, src),
             "macro_invocation" if self.fn_stack.is_empty() && self.macro_depth == 0 => {
+                self.macro_among_members(node, src);
                 self.item_macro_call(node, src);
                 return self.expr(node, src);
             }
@@ -298,6 +299,27 @@ impl Walker {
 
     /// Record an item-level macro invocation and which of its arguments are
     /// bare identifiers, so a function it generates can be recognised.
+    /// A macro invoked among the items of an `impl` or trait body may
+    /// define methods there: record that the type has members the index
+    /// cannot see.
+    fn macro_among_members(&mut self, node: Node, src: &Src) {
+        let Some(owner) = &self.owner else {
+            return;
+        };
+        let name = node
+            .child_by_field_name("macro")
+            .map(|m| src.text(m).to_string())
+            .unwrap_or_default();
+        self.out.fields.push(ParsedField {
+            module: self.module.clone(),
+            owner: vec![owner.name.clone()],
+            owner_index: None,
+            name,
+            ty: owner.ty.clone(),
+            kind: FieldKind::MacroMembers,
+        });
+    }
+
     fn item_macro_call(&mut self, node: Node, src: &Src) {
         let Some(macro_node) = node.child_by_field_name("macro") else {
             return;

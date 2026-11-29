@@ -150,6 +150,15 @@
         "pytest",
         "sniffio"
       ]
+    },
+    {
+      "name": "axum",
+      "set": "bench",
+      "language": "rust",
+      "url": "https://github.com/tokio-rs/axum",
+      "ref": "axum-v0.8.9",
+      "commit": "31872e2e543b9cbb0e671ca7d678448b38cfb4c7",
+      "indexer": "rust-analyzer"
     }
   ]
 }

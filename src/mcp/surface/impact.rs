@@ -6,7 +6,7 @@ use rusqlite::params;
 use serde_json::{json, Value};
 
 use super::target::{self, Def, Target};
-use super::{arg_str, arg_u32, Reply};
+use super::{arg_str, arg_u32, unlinked, Reply};
 use crate::db::Database;
 use crate::graph::CallGraph;
 use crate::mcp::tools::AriadneService;
@@ -67,7 +67,7 @@ fn possible_callers(
     linked: &HashSet<i64>,
 ) -> anyhow::Result<Vec<Value>> {
     let mut stmt = db.conn().prepare_cached(
-        "SELECT c.caller_symbol_id, c.line, c.resolution
+        "SELECT c.caller_symbol_id, c.line, c.resolution, c.callee_name, c.receiver
          FROM calls c
          WHERE c.callee_symbol_id IS NULL
            AND c.resolution IN ('ambiguous', 'unknown')
@@ -75,14 +75,21 @@ fn possible_callers(
            AND EXISTS (SELECT 1 FROM json_each(c.candidates) WHERE value = ?1)
          ORDER BY c.file_id, c.line, c.id",
     )?;
-    let rows: Vec<(i64, u32, String)> = stmt
+    type Row = (i64, u32, String, String, Option<String>);
+    let rows: Vec<Row> = stmt
         .query_map(params![target.id], |row| {
-            Ok((row.get(0)?, row.get(1)?, row.get(2)?))
+            Ok((
+                row.get(0)?,
+                row.get(1)?,
+                row.get(2)?,
+                row.get(3)?,
+                row.get(4)?,
+            ))
         })?
         .collect::<Result<_, _>>()?;
     let mut seen = HashSet::new();
     let mut out = Vec::new();
-    for (caller, line, resolution) in rows {
+    for (caller, line, resolution, name, receiver) in rows {
         if caller == target.id || linked.contains(&caller) || !seen.insert(caller) {
             continue;
         }
@@ -91,6 +98,7 @@ fn possible_callers(
         };
         let mut entry = def.brief();
         entry["call_line"] = json!(line);
+        entry["call"] = json!(unlinked::written(&name, receiver.as_deref()));
         entry["why"] = json!(match resolution.as_str() {
             "ambiguous" => "several definitions fit this call",
             _ => "the receiver's type is not known",
@@ -202,7 +210,8 @@ fn answer(db: &Database, graph: &CallGraph, target: &Def, depth: u32) -> anyhow:
             format!(
                 "Not counted above. These functions call something named `{}` on a value whose type \
                  the index could not determine; {} definitions carry that name, so each may call \
-                 another one. Read the call line to decide.",
+                 another one. `call` shows the call as written; read `call_line` when that does \
+                 not settle it.",
                 target.name, definitions
             )
         });

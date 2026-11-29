@@ -45,9 +45,12 @@ The answer has:
   "Which tests reach X within two calls" is `depth: 2`, then this list.
 - `possible_callers` and `possible_callers_note`: calls by this name that
   the index could not link, because the receiver's type is unknown or
-  several definitions fit. They are not in `callers`. The note says whether
-  the name is defined once in the repository, in which case they almost
-  certainly call it, or several times, in which case read the call line.
+  several definitions fit. They are not in `callers`. Each has `call`, the
+  call as written (`user.set_password(…)`), and its `call_line`. The note
+  says whether the name is defined once in the repository, in which case
+  they almost certainly call it, or several times, in which case judge
+  each by its `call` and read the line when that does not settle it. They
+  are listed for the target only: callers of callers follow linked calls.
 - `counts`: totals, including what `truncated` left out.
 
 ### `trace`
@@ -57,9 +60,13 @@ trace(from, to?, from_file?, to_file?, depth?)
 ```
 
 With `to`, the answer's `path` is the shortest chain of calls from `from`
-to `to`, each step a linked call; `path` is `null` when there is none.
-Without `to`, `calls` lists what `from` calls, `depth` levels down
-(default 2).
+to `to`, each step a linked call. When no linked chain exists, `trace`
+looks for one through calls the index could not link (at most two of
+them). Such a step is marked `possible`, with the `call` as written and
+its `call_line` in the function before it, and `unverified` counts them:
+confirm those steps before relying on the chain. `path` is `null` when
+there is no chain of either kind. Without `to`, `calls` lists what `from`
+calls, `depth` levels down (default 2).
 
 ### `explore`
 

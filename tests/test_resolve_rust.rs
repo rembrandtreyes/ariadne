@@ -601,3 +601,118 @@ fn keyed_macro_arguments_are_walked_and_owned_by_the_generated_function() {
         "color_default"
     );
 }
+
+// ---------------------------------------------------------------------------
+// Members a macro generates
+// ---------------------------------------------------------------------------
+
+#[test]
+fn a_method_missing_from_a_type_with_macro_generated_members_is_unknown_not_external() {
+    // `chained!(get)` inside the `impl` defines `Router::get`, which the
+    // index cannot see. Calling it is not a call out of the repository, and
+    // what it returns is not known: the `fallback` after it must stay a
+    // possible caller of `Router::fallback`, not be written off as external.
+    let calls = index(&[(
+        "src/lib.rs",
+        "macro_rules! chained {\n\
+         \x20   ($name:ident) => {\n\
+         \x20       pub fn $name(self) -> Self { self }\n\
+         \x20   };\n\
+         }\n\
+         pub struct Router;\n\
+         impl Router {\n\
+         \x20   pub fn new() -> Self { Router }\n\
+         \x20   chained!(get);\n\
+         \x20   pub fn fallback(self) -> Self { self }\n\
+         }\n\
+         pub struct Plain;\n\
+         impl Plain {\n\
+         \x20   pub fn new() -> Self { Plain }\n\
+         }\n\
+         pub fn build() {\n\
+         \x20   let _a = Router::new().get().fallback();\n\
+         \x20   let _b = Router::new().fallback();\n\
+         \x20   let _c = Plain::new().clone();\n\
+         }\n",
+    )]);
+    assert_unlinked(&calls, "src/lib.rs", 17, "get", "unknown");
+    assert_unlinked(&calls, "src/lib.rs", 17, "fallback", "unknown");
+    // Nothing in between: the type is known and the call is linked.
+    assert_target(
+        &calls,
+        "src/lib.rs",
+        18,
+        "fallback",
+        "src/lib.rs:Router::fallback",
+    );
+    // A type with no macro in its `impl` keeps the old reading: a method it
+    // does not define comes from a trait outside the repository.
+    assert_unlinked(&calls, "src/lib.rs", 19, "clone", "external");
+}
+
+// ---------------------------------------------------------------------------
+// A receiver typed by a field name
+// ---------------------------------------------------------------------------
+
+#[test]
+fn a_field_only_one_type_declares_types_a_value_of_unknown_type() {
+    // `this` is bound by a macro, so its type is not known. `engine` is a
+    // field of `Car` and of nothing else in the repository: `this.engine`
+    // is an `Engine`. `label` is declared by two types and decides nothing.
+    let calls = index(&[(
+        "src/lib.rs",
+        "pub struct Engine;\n\
+         impl Engine {\n\
+         \x20   pub fn start(&self) {}\n\
+         }\n\
+         pub struct Label;\n\
+         impl Label {\n\
+         \x20   pub fn start(&self) {}\n\
+         }\n\
+         pub struct Car { engine: Engine, label: Label }\n\
+         pub struct Bike { label: Label }\n\
+         macro_rules! with_inner {\n\
+         \x20   ($outer:expr, $this:ident => $body:block) => {{ let $this = $outer; $body }};\n\
+         }\n\
+         pub fn go(car: Car, bike: Bike) {\n\
+         \x20   with_inner!(car, this => {\n\
+         \x20       this.engine.start();\n\
+         \x20       this.label.start();\n\
+         \x20   });\n\
+         \x20   let _ = bike;\n\
+         }\n",
+    )]);
+    assert_target(
+        &calls,
+        "src/lib.rs",
+        16,
+        "start",
+        "src/lib.rs:Engine::start",
+    );
+    assert_unlinked(&calls, "src/lib.rs", 17, "start", "unknown");
+}
+
+#[test]
+fn a_field_name_shared_with_an_enum_variant_types_nothing() {
+    // `first` is a field of `Pair` and of the variant `Event::Twice`. A
+    // value of unknown type with a `first` may be either: nothing is
+    // inferred, and the call keeps its honest label.
+    let calls = index(&[(
+        "src/lib.rs",
+        "pub struct Mark;\n\
+         impl Mark {\n\
+         \x20   pub fn show(&self) {}\n\
+         }\n\
+         pub struct Pair { first: Mark }\n\
+         pub enum Event { Twice { first: usize } }\n\
+         macro_rules! with_inner {\n\
+         \x20   ($outer:expr, $this:ident => $body:block) => {{ let $this = $outer; $body }};\n\
+         }\n\
+         pub fn go(pair: Pair) {\n\
+         \x20   with_inner!(pair, this => {\n\
+         \x20       this.first.show();\n\
+         \x20   });\n\
+         }\n",
+    )]);
+    assert_unlinked(&calls, "src/lib.rs", 12, "show", "unknown");
+}

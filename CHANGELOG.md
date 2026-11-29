@@ -34,6 +34,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   changed after it was indexed, or that was computed while files wait,
   carries a `stale` block naming them. `ariadne watch --serve` does the
   same catch-up before it starts following changes
+- `trace` looks for a chain through calls the index could not link when
+  no linked chain exists. Each such step is marked `possible`, with the
+  call as written and its line; `unverified` counts them
+- Each entry of `possible_callers` shows the call as written (`call`)
 - `explore` on a file path returns `parse_error_count`, the number of
   syntax errors the parser hit in that file
 - `impact` lists callers nearest first, then by file and line, so the order
@@ -148,6 +152,22 @@ committed command reproduces:
   or agent guide must sit in a section that names a `bench/` command
 
 ### Fixed
+
+**Rust: methods a macro generates are no longer written off as external** —
+a call to a method that an `impl` gets from a macro invoked among its items
+(`chained_handler_fn!(get, GET);`) was labelled `external`, and so was every
+call chained after it. The type is now known to have members the index
+cannot see: such a call is `unknown`, and the calls after it stay possible
+callers of the repository's own methods.
+
+**Rust: a field only one type declares gives its owner away** — in
+`this.path_router.route_service(…)`, where `this` is bound by a macro and has
+no known type, `path_router` is a field of one struct in the repository and
+of nothing else, so the receiver is typed from that field. The edge's
+evidence says so. A name declared by two types, or by a type and an enum
+variant, decides nothing. Measured with `bench/oracle/run.sh --set bench`
+(axum 0.8.9 against rust-analyzer): recall 77.7% to 78.3% at unchanged
+precision, and 7 more links on the blind repository, all correct.
 
 **`ariadne serve` no longer logs to stdout** — the startup log line was
 written to the MCP protocol stream, ahead of the first JSON-RPC message.

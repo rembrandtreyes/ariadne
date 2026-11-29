@@ -842,7 +842,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--binary", required=True, help="path to the ariadne binary under test")
     parser.add_argument("--lang", help="comma-separated languages (default: all in the set)")
-    parser.add_argument("--set", default="gate", help="repository set: gate, holdout or blind")
+    parser.add_argument("--set", default="gate", help="repository set: gate, holdout, blind or bench")
     parser.add_argument("--gate", action="store_true", help="exit 1 unless every target is met")
     parser.add_argument("--json", help="write the full report, with examples, to this file")
     parser.add_argument("--examples", type=int, default=EXAMPLE_LIMIT, help="example sites kept per category")

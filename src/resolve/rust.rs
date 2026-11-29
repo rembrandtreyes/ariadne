@@ -124,7 +124,13 @@ pub struct RustResolver<'m> {
     ext_members: HashMap<String, HashMap<String, Vec<SymId>>>,
     /// Fields by owner; the string is the variant name, empty for structs.
     fields: HashMap<(SymId, String), HashMap<String, (TypeExpr, ModId)>>,
+    /// Named struct fields declared by one type only: the type, or `None`
+    /// once a second type declares the name.
+    sole_fields: HashMap<String, Option<SymId>>,
     variants: HashMap<SymId, HashSet<String>>,
+    /// Types with a macro invoked among the items of an `impl`: they may
+    /// have methods the index cannot see.
+    macro_members: HashSet<SymId>,
     /// Bounds of the associated types a trait declares.
     assoc_bounds: HashMap<(SymId, String), (TypeExpr, ModId)>,
     supers: HashMap<SymId, Vec<Super>>,
@@ -143,7 +149,9 @@ impl<'m> RustResolver<'m> {
             members: HashMap::new(),
             ext_members: HashMap::new(),
             fields: HashMap::new(),
+            sole_fields: HashMap::new(),
             variants: HashMap::new(),
+            macro_members: HashSet::new(),
             assoc_bounds: HashMap::new(),
             supers: HashMap::new(),
             binding_cache: RefCell::new(HashMap::new()),
@@ -445,6 +453,16 @@ impl<'m> RustResolver<'m> {
             let info = &self.m.files[file];
             for field in &info.fields {
                 let module = self.module_of(file, &field.module);
+                if field.kind == FieldKind::MacroMembers {
+                    // The block's type, resolved as a method's owner is.
+                    if let TypeExpr::Named { path, .. } = &field.ty {
+                        let names = self.resolve_path(module, None, path);
+                        if let Some(&ty) = self.type_syms(&names).first() {
+                            self.macro_members.insert(ty);
+                        }
+                    }
+                    continue;
+                }
                 let Some(owner_name) = field.owner.first() else {
                     continue;
                 };
@@ -466,8 +484,19 @@ impl<'m> RustResolver<'m> {
                         self.assoc_bounds
                             .insert((owner, field.name.clone()), (field.ty.clone(), module));
                     }
+                    FieldKind::MacroMembers => {}
                     FieldKind::Field | FieldKind::Inferred => {
                         let variant = field.owner.get(1).cloned().unwrap_or_default();
+                        let positional = field.name.starts_with(|c: char| c.is_ascii_digit());
+                        if !positional {
+                            // A second declaration anywhere, an enum
+                            // variant's included, ends the name's claim.
+                            let sole = variant.is_empty().then_some(owner);
+                            self.sole_fields
+                                .entry(field.name.clone())
+                                .and_modify(|seen| *seen = None)
+                                .or_insert(sole);
+                        }
                         self.fields
                             .entry((owner, variant))
                             .or_default()
@@ -1172,7 +1201,54 @@ impl<'m> RustResolver<'m> {
                 .first()
                 .map(|inner| self.field_type(inner, name, depth + 1))
                 .unwrap_or(Ty::Unknown),
+            // A value of unknown type: when one type in the repository
+            // declares a field of this name, the value is taken to be one.
+            Ty::Unknown => match self.sole_field(name) {
+                Some((owner, field, module)) => {
+                    let ctx = self.type_ctx(owner, &[], module);
+                    self.eval(field, &ctx, depth + 1)
+                }
+                None => Ty::Unknown,
+            },
             _ => Ty::Unknown,
+        }
+    }
+
+    /// The one repository type declaring a field called `name`.
+    fn sole_field(&self, name: &str) -> Option<(SymId, &TypeExpr, ModId)> {
+        let owner = (*self.sole_fields.get(name)?)?;
+        let (field, module) = self.fields.get(&(owner, String::new()))?.get(name)?;
+        Some((owner, field, *module))
+    }
+
+    /// The field, if any, by whose name alone the type of `expr` was found:
+    /// a field read on a value of unknown type, somewhere down the chain.
+    fn typed_by_field_name(
+        &self,
+        expr: &TypeExpr,
+        ctx: &Ctx,
+        depth: u32,
+    ) -> Option<(String, SymId)> {
+        if depth > MAX_DEPTH {
+            return None;
+        }
+        match expr {
+            TypeExpr::Field { base, name } => {
+                if self.eval(base, ctx, depth + 1) == Ty::Unknown {
+                    return self
+                        .sole_field(name)
+                        .map(|(owner, ..)| (name.clone(), owner));
+                }
+                self.typed_by_field_name(base, ctx, depth + 1)
+            }
+            TypeExpr::Call {
+                receiver: Some(receiver),
+                ..
+            } => self.typed_by_field_name(receiver, ctx, depth + 1),
+            TypeExpr::Inner(inner) | TypeExpr::Deref(inner) => {
+                self.typed_by_field_name(inner, ctx, depth + 1)
+            }
+            _ => None,
         }
     }
 
@@ -1518,7 +1594,10 @@ impl<'m> RustResolver<'m> {
         let names = self.member_of(&qualifier_names, name);
         match self.callable_from_names(&names, name, &format!("path `{written}`")) {
             Callee::Unknown(_) => {
-                if !self.type_syms(&qualifier_names).is_empty() {
+                let types = self.type_syms(&qualifier_names);
+                if let Some(ty) = types.iter().find(|ty| self.macro_members.contains(ty)) {
+                    Callee::Unknown(self.maybe_macro_member(&self.m.symbols[*ty].name, name))
+                } else if !types.is_empty() {
                     // A repository type without that function: it comes
                     // from a derived or external trait.
                     Callee::External(format!(
@@ -1534,6 +1613,14 @@ impl<'m> RustResolver<'m> {
         }
     }
 
+    /// Why a member the index does not hold may still be the type's own.
+    fn maybe_macro_member(&self, type_name: &str, name: &str) -> String {
+        format!(
+            "`{type_name}` has members a macro generates; `{name}` may be one of them, \
+             or come from a trait defined elsewhere"
+        )
+    }
+
     /// An associated function reached through a type rather than a path.
     fn assoc_lookup(&self, ty: &Ty, name: &str, depth: u32) -> Callee {
         match ty {
@@ -1542,7 +1629,9 @@ impl<'m> RustResolver<'m> {
                     return Callee::Constructor(ty.clone());
                 }
                 let candidates = self.assoc_candidates(*sym, name);
-                if candidates.is_empty() {
+                if candidates.is_empty() && self.macro_members.contains(sym) {
+                    Callee::Unknown(self.maybe_macro_member(&self.m.symbols[*sym].name, name))
+                } else if candidates.is_empty() {
                     Callee::External(format!(
                         "`{}` has no function `{name}` in the repository",
                         self.m.symbols[*sym].name
@@ -1572,6 +1661,9 @@ impl<'m> RustResolver<'m> {
                 }
                 if let Some(target) = self.assoc_type(*sym, "Target", depth) {
                     return self.method_lookup(&target, name, depth + 1);
+                }
+                if self.macro_members.contains(sym) {
+                    return Callee::Unknown(self.maybe_macro_member(type_name, name));
                 }
                 Callee::External(format!(
                     "`{type_name}` has no method `{name}` in the repository; it comes from a trait defined elsewhere"
@@ -1678,6 +1770,19 @@ impl<'m> RustResolver<'m> {
                             Label::Import
                         }
                     }
+                };
+                // Say so when the receiver's type rests on a field name.
+                let guessed = call
+                    .receiver_type
+                    .as_ref()
+                    .filter(|_| call.form == CallForm::Method)
+                    .and_then(|r| self.typed_by_field_name(r, &ctx, 0));
+                let why = match guessed {
+                    Some((field, owner)) => format!(
+                        "{why}; the receiver is typed by its field `{field}`, which only `{}` declares",
+                        self.m.symbols[owner].name
+                    ),
+                    None => why,
                 };
                 Decision::linked(sym, label, why)
             }
