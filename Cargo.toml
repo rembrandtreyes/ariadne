@@ -10,6 +10,27 @@ license = "MIT OR Apache-2.0"
 repository = "https://github.com/rembrandtreyes/ariadne"
 categories = ["development-tools", "command-line-utilities"]
 keywords = ["dependency-graph", "mcp", "static-analysis", "code-intelligence"]
+readme = "README.md"
+# What a build of the crate needs, and no more: benchmarks, their results,
+# packaging for other ecosystems and design material stay in the repository.
+exclude = [
+    "/bench/",
+    "/mockups/",
+    "/specs/",
+    "/npm/",
+    "/plugin/",
+    "/homebrew/",
+    "/scripts/",
+    "/.github/",
+    "/.claude/",
+    "/.claude-plugin/",
+    "/install.sh",
+    "/install.ps1",
+    "/tests/",
+    "/docs/assets/",
+    "/docs/planforge/",
+    "/.playwright-mcp/",
+]
 
 [lib]
 name = "ariadne"
@@ -76,7 +97,10 @@ wasmtime = { version = "42", optional = true, features = ["component-model"] }
 rayon = "1.10"
 walkdir = "2"
 globset = "0.4"
-git2 = "0.20"
+# Local history only: no fetching. Without the default features there is
+# no OpenSSL or libssh2 to find, which the cross-compiled release targets
+# cannot.
+git2 = { version = "0.20", default-features = false }
 strsim = "0.11"
 thiserror = "2"
 anyhow = "1"

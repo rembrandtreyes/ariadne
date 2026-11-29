@@ -3,7 +3,9 @@ name: Release
 # A tag `v*` builds the five binaries, writes checksums.txt and publishes a
 # release. A push that changes how releases are built or installed, on any
 # branch, does everything but publish: the binaries are built, and each
-# installer is run against them from a local directory.
+# installer is run against them from a local directory. A change of
+# dependencies counts: one that needs a system library can build natively
+# and still fail for a cross-compiled target.
 on:
   push:
     tags:
@@ -17,6 +19,8 @@ on:
       - 'npm/**'
       - 'homebrew/**'
       - 'scripts/release/**'
+      - 'Cargo.toml'
+      - 'Cargo.lock'
   workflow_dispatch:
 
 permissions:
