@@ -49,6 +49,11 @@ QUESTIONS = {
         "List every function that calls it directly, and every function that calls one of "
         "those callers." + COMPILED_ONLY
     ),
+    "impact-transitive": (
+        "The behaviour of the function `{target}` (defined in `{file}`) is about to change. "
+        "List every function that can reach it: each function that calls it, directly or "
+        "through any chain of calls." + COMPILED_ONLY
+    ),
     "tests": (
         "Which test functions exercise the function `{target}` (defined in `{file}`), either "
         "by calling it directly or by calling a function that calls it? List the test "
@@ -64,6 +69,14 @@ QUESTIONS = {
 TEST_RULE = {
     "rust": "functions marked `#[test]`",
     "python": "functions whose name starts with `test`, in test modules",
+}
+# The typed track names the attribute forms; the first wording was read
+# literally by one model on a repository whose tests use `#[tokio::test]`.
+TEST_RULE_TYPED = {
+    "rust": (
+        "functions carrying a test attribute, such as `#[test]`, `#[tokio::test]` or the "
+        "crate's own `#[crate::test]`"
+    ),
 }
 PROMPT = (
     "You are answering a question about the code in the current directory, a checkout of "
@@ -206,8 +219,14 @@ def spend(run_id, label, budget):
 def prompt_for(task, repo):
     kind = task["type"]
     fields = dict(task)
-    fields["test_rule"] = TEST_RULE.get(repo["language"], "")
-    question = QUESTIONS[kind].format(**fields)
+    typed = task.get("track") == "typed"
+    rules = TEST_RULE_TYPED if typed else TEST_RULE
+    fields["test_rule"] = rules.get(repo["language"], "")
+    if "line" in task:
+        # Several definitions share the name: say which one.
+        fields["file"] = f"{task['file']}` at line `{task['line']}"
+    form = "impact-transitive" if kind == "impact" and typed else kind
+    question = QUESTIONS[form].format(**fields)
     return PROMPT.format(
         repo=repo["name"],
         ref=repo["ref"],
@@ -495,6 +514,7 @@ def collect(run_id):
                         "arm": arm["name"],
                         "task": task["id"],
                         "type": task["type"],
+                        "track": task.get("track", "unique"),
                         "repo": repo["name"],
                         "size": repo["size"],
                         "tier": tier,
@@ -575,9 +595,13 @@ def analyse(rows):
     by_arm = collections.defaultdict(list)
     for row in rows:
         by_arm[row["arm"]].append(row)
-    report = {"arms": {}, "by_size": {}, "versus_grep": {}}
+    report = {"arms": {}, "by_size": {}, "by_track": {}, "versus_grep": {}}
     for arm, arm_rows in by_arm.items():
         report["arms"][arm] = summarise_arm(arm_rows)
+        for track in ("unique", "typed"):
+            tracked = [r for r in arm_rows if r["track"] == track]
+            if tracked:
+                report["by_track"].setdefault(track, {})[arm] = summarise_arm(tracked)
         for size in ("small", "medium", "large"):
             sized = [r for r in arm_rows if r["size"] == size]
             if sized:
@@ -640,6 +664,14 @@ def render(run_id, rows, analysis):
         lines.append(row(arm, summary))
     for size, per_arm in analysis["by_size"].items():
         lines += ["", f"## {size.capitalize()} repository", "", lines[4], lines[5]]
+        for arm, summary in per_arm.items():
+            lines.append(row(arm, summary))
+    titles = {
+        "unique": "Tasks on uniquely named functions (keys from text)",
+        "typed": "Tasks on colliding names (keys from the compiler)",
+    }
+    for track, per_arm in analysis["by_track"].items():
+        lines += ["", f"## {titles[track]}", "", lines[4], lines[5]]
         for arm, summary in per_arm.items():
             lines.append(row(arm, summary))
     lines += [

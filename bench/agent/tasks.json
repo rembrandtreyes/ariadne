@@ -36,7 +36,9 @@
      "name": "ws_handler"
     }
    ],
-   "review": "First in the fixed order. Eight sites read: every receiver is axum's own WebSocketUpgrade. A rust-analyzer index of the checkout reports the same set (crosscheck.py)."
+   "review": "First in the fixed order. Eight sites read: every receiver is axum's own WebSocketUpgrade. A rust-analyzer index of the checkout reports the same set (crosscheck.py).",
+   "track": "unique",
+   "keyed_by": "text"
   },
   {
    "id": "axum-impact",
@@ -66,7 +68,9 @@
      "name": "self_receiver"
     }
    ],
-   "review": "First in the fixed order. Both hops read: two direct callers and three callers of those, all in one file. A rust-analyzer index of the checkout reports the same set (crosscheck.py)."
+   "review": "First in the fixed order. Both hops read: two direct callers and three callers of those, all in one file. A rust-analyzer index of the checkout reports the same set (crosscheck.py).",
+   "track": "unique",
+   "keyed_by": "text"
   },
   {
    "id": "axum-tests",
@@ -96,7 +100,9 @@
      "name": "tsr_at_root"
     }
    ],
-   "review": "First in the fixed order. No test calls the target directly; five reach it through route_with_tsr. A rust-analyzer index of the checkout reports the same set (crosscheck.py)."
+   "review": "First in the fixed order. No test calls the target directly; five reach it through route_with_tsr. A rust-analyzer index of the checkout reports the same set (crosscheck.py).",
+   "track": "unique",
+   "keyed_by": "text"
   },
   {
    "id": "axum-path",
@@ -124,7 +130,9 @@
      "name": "replace_endpoint"
     }
    ],
-   "review": "First in the fixed order. Shortest chain has three calls; each hop read. A rust-analyzer index of the checkout reports the same set (crosscheck.py)."
+   "review": "First in the fixed order. Shortest chain has three calls; each hop read. A rust-analyzer index of the checkout reports the same set (crosscheck.py).",
+   "track": "unique",
+   "keyed_by": "text"
   },
   {
    "id": "axum-string",
@@ -136,7 +144,9 @@
      "file": "axum/src/extract/ws.rs"
     }
    ],
-   "review": "First literal in the fixed order that occurs exactly once."
+   "review": "First literal in the fixed order that occurs exactly once.",
+   "track": "unique",
+   "keyed_by": "text"
   },
   {
    "id": "django-callers",
@@ -170,7 +180,9 @@
      "name": "test_o2o_cross_database_protection"
     }
    ],
-   "review": "First in the fixed order. Six sites read: every receiver is a user model instance."
+   "review": "First in the fixed order. Six sites read: every receiver is a user model instance.",
+   "track": "unique",
+   "keyed_by": "text"
   },
   {
    "id": "django-impact",
@@ -220,7 +232,9 @@
      "name": "test_select_related_memory_leak"
     }
    ],
-   "review": "First in the fixed order. Nine direct callers, one more through two helper methods."
+   "review": "First in the fixed order. Nine direct callers, one more through two helper methods.",
+   "track": "unique",
+   "keyed_by": "text"
   },
   {
    "id": "django-tests",
@@ -254,7 +268,9 @@
      "name": "test_many_relations_to_same_model"
     }
    ],
-   "review": "First in the fixed order. No test calls the target directly; six reach it through rename_model or rename_field."
+   "review": "First in the fixed order. No test calls the target directly; six reach it through rename_model or rename_field.",
+   "track": "unique",
+   "keyed_by": "text"
   },
   {
    "id": "django-path",
@@ -282,7 +298,9 @@
      "name": "django_file_prefixes"
     }
    ],
-   "review": "First in the fixed order. Shortest chain has three calls; each hop read."
+   "review": "First in the fixed order. Shortest chain has three calls; each hop read.",
+   "track": "unique",
+   "keyed_by": "text"
   },
   {
    "id": "django-string",
@@ -294,7 +312,9 @@
      "file": "django/core/exceptions.py"
     }
    ],
-   "review": "First literal in the fixed order that occurs exactly once."
+   "review": "First literal in the fixed order that occurs exactly once.",
+   "track": "unique",
+   "keyed_by": "text"
   },
   {
    "id": "rust-callers",
@@ -352,7 +372,9 @@
      "name": "render_struct"
     }
    ],
-   "review": "First in the fixed order. Twelve callers in librustdoc, every site a bare call."
+   "review": "First in the fixed order. Twelve callers in librustdoc, every site a bare call.",
+   "track": "unique",
+   "keyed_by": "text"
   },
   {
    "id": "rust-impact",
@@ -390,7 +412,9 @@
      "name": "test_mm256_fmsubadd_ps"
     }
    ],
-   "review": "First in the fixed order. Four direct callers, three more through the masked variants."
+   "review": "First in the fixed order. Four direct callers, three more through the masked variants.",
+   "track": "unique",
+   "keyed_by": "text"
   },
   {
    "id": "rust-tests",
@@ -472,7 +496,9 @@
      "name": "symbol_for_static_in_function"
     }
    ],
-   "review": "First in the fixed order. No test calls the target directly; eighteen reach it through check_symbol."
+   "review": "First in the fixed order. No test calls the target directly; eighteen reach it through check_symbol.",
+   "track": "unique",
+   "keyed_by": "text"
   },
   {
    "id": "rust-path",
@@ -500,7 +526,9 @@
      "name": "is_variant_list_non_exhaustive"
     }
    ],
-   "review": "First in the fixed order. Shortest chain has three calls across two crates; each hop read."
+   "review": "First in the fixed order. Shortest chain has three calls across two crates; each hop read.",
+   "track": "unique",
+   "keyed_by": "text"
   },
   {
    "id": "rust-string",
@@ -512,7 +540,321 @@
      "file": "src/tools/rust-analyzer/crates/base-db/src/input.rs"
     }
    ],
-   "review": "First literal in the fixed order that occurs exactly once."
+   "review": "First literal in the fixed order that occurs exactly once.",
+   "track": "unique",
+   "keyed_by": "text"
+  },
+  {
+   "id": "axum-callers-typed-1",
+   "repo": "axum",
+   "type": "callers",
+   "track": "typed",
+   "keyed_by": "compiler",
+   "target": "into_make_service_with_connect_info",
+   "file": "axum/src/routing/mod.rs",
+   "line": 537,
+   "key": [
+    {
+     "file": "axum/src/extract/connect_info.rs",
+     "name": "both_mock_and_real_connect_info"
+    },
+    {
+     "file": "axum/src/extract/connect_info.rs",
+     "name": "custom"
+    },
+    {
+     "file": "axum/src/extract/connect_info.rs",
+     "name": "socket_addr"
+    },
+    {
+     "file": "axum/src/serve/mod.rs",
+     "name": "if_it_compiles_it_works"
+    },
+    {
+     "file": "examples/serve-with-hyper/src/main.rs",
+     "name": "serve_with_connect_info"
+    },
+    {
+     "file": "examples/unix-domain-socket/src/main.rs",
+     "name": "server"
+    },
+    {
+     "file": "examples/websockets/src/main.rs",
+     "name": "main"
+    }
+   ],
+   "review": "First in the fixed order. `into_make_service_with_connect_info` is defined five times; the compiler names seven functions that call this one. Each site read."
+  },
+  {
+   "id": "axum-callers-typed-2",
+   "repo": "axum",
+   "type": "callers",
+   "track": "typed",
+   "keyed_by": "compiler",
+   "target": "nest_service",
+   "file": "axum/src/routing/mod.rs",
+   "line": 235,
+   "key": [
+    {
+     "file": "axum/src/extract/matched_path.rs",
+     "name": "cannot_extract_nested_matched_path_in_middleware"
+    },
+    {
+     "file": "axum/src/extract/matched_path.rs",
+     "name": "cannot_extract_nested_matched_path_in_middleware_via_extension"
+    },
+    {
+     "file": "axum/src/extract/matched_path.rs",
+     "name": "extracting_on_nested_handler"
+    },
+    {
+     "file": "axum/src/routing/tests/fallback.rs",
+     "name": "doesnt_panic_if_used_with_nested_router"
+    },
+    {
+     "file": "axum/src/routing/tests/nest.rs",
+     "name": "nest_service_at_empty_path"
+    },
+    {
+     "file": "axum/src/routing/tests/nest.rs",
+     "name": "nest_service_at_root"
+    },
+    {
+     "file": "axum/src/routing/tests/nest.rs",
+     "name": "nest_static_file_server"
+    },
+    {
+     "file": "axum/src/routing/tests/nest.rs",
+     "name": "nest_with_and_without_trailing"
+    },
+    {
+     "file": "axum/src/routing/tests/nest.rs",
+     "name": "nesting_with_root_inner_router"
+    },
+    {
+     "file": "examples/static-file-server/src/main.rs",
+     "name": "calling_serve_dir_from_a_handler"
+    },
+    {
+     "file": "examples/static-file-server/src/main.rs",
+     "name": "two_serve_dirs"
+    },
+    {
+     "file": "examples/static-file-server/src/main.rs",
+     "name": "using_serve_dir"
+    },
+    {
+     "file": "examples/static-file-server/src/main.rs",
+     "name": "using_serve_dir_with_assets_fallback"
+    }
+   ],
+   "review": "Second in the fixed order. `nest_service` is defined on Router and on PathRouter; the compiler names thirteen callers of the Router method."
+  },
+  {
+   "id": "axum-impact-typed",
+   "repo": "axum",
+   "type": "impact",
+   "track": "typed",
+   "keyed_by": "compiler",
+   "target": "route_service",
+   "file": "axum/src/routing/path_router.rs",
+   "line": 128,
+   "key": [
+    {
+     "file": "axum-extra/src/routing/mod.rs",
+     "name": "route_service_with_tsr"
+    },
+    {
+     "file": "axum-extra/src/routing/resource.rs",
+     "name": "works"
+    },
+    {
+     "file": "axum/benches/benches.rs",
+     "name": "main"
+    },
+    {
+     "file": "axum/src/routing/mod.rs",
+     "name": "merge"
+    },
+    {
+     "file": "axum/src/routing/mod.rs",
+     "name": "route_service"
+    },
+    {
+     "file": "axum/src/routing/path_router.rs",
+     "name": "merge"
+    },
+    {
+     "file": "axum/src/routing/tests/fallback.rs",
+     "name": "issue_2072"
+    },
+    {
+     "file": "axum/src/routing/tests/fallback.rs",
+     "name": "issue_2072_outer_fallback_after_merge"
+    },
+    {
+     "file": "axum/src/routing/tests/fallback.rs",
+     "name": "issue_2072_outer_fallback_before_merge"
+    },
+    {
+     "file": "axum/src/routing/tests/fallback.rs",
+     "name": "merge_empty_into_router_with_fallback"
+    },
+    {
+     "file": "axum/src/routing/tests/fallback.rs",
+     "name": "merge_router_with_fallback_into_empty"
+    },
+    {
+     "file": "axum/src/routing/tests/fallback.rs",
+     "name": "merge_router_with_fallback_into_nested_router_with_fallback"
+    },
+    {
+     "file": "axum/src/routing/tests/fallback.rs",
+     "name": "merging_nested_router_with_fallback_into_router_with_fallback"
+    },
+    {
+     "file": "axum/src/routing/tests/fallback.rs",
+     "name": "or"
+    },
+    {
+     "file": "axum/src/routing/tests/merge.rs",
+     "name": "basic"
+    },
+    {
+     "file": "axum/src/routing/tests/merge.rs",
+     "name": "boxed"
+    },
+    {
+     "file": "axum/src/routing/tests/merge.rs",
+     "name": "layer"
+    },
+    {
+     "file": "axum/src/routing/tests/merge.rs",
+     "name": "layer_and_handle_error"
+    },
+    {
+     "file": "axum/src/routing/tests/merge.rs",
+     "name": "many_ors"
+    },
+    {
+     "file": "axum/src/routing/tests/merge.rs",
+     "name": "middleware_that_return_early"
+    },
+    {
+     "file": "axum/src/routing/tests/merge.rs",
+     "name": "multiple_ors_balanced_differently"
+    },
+    {
+     "file": "axum/src/routing/tests/merge.rs",
+     "name": "nested_or"
+    },
+    {
+     "file": "axum/src/routing/tests/merge.rs",
+     "name": "nesting"
+    },
+    {
+     "file": "axum/src/routing/tests/merge.rs",
+     "name": "nesting_and_seeing_the_right_uri"
+    },
+    {
+     "file": "axum/src/routing/tests/merge.rs",
+     "name": "nesting_and_seeing_the_right_uri_at_more_levels_of_nesting"
+    },
+    {
+     "file": "axum/src/routing/tests/merge.rs",
+     "name": "nesting_and_seeing_the_right_uri_ors_with_multi_segment_uris"
+    },
+    {
+     "file": "axum/src/routing/tests/merge.rs",
+     "name": "nesting_and_seeing_the_right_uri_ors_with_nesting"
+    },
+    {
+     "file": "axum/src/routing/tests/merge.rs",
+     "name": "or_with_route_following"
+    },
+    {
+     "file": "axum/src/routing/tests/merge.rs",
+     "name": "services"
+    },
+    {
+     "file": "axum/src/routing/tests/mod.rs",
+     "name": "explicitly_set_state"
+    },
+    {
+     "file": "axum/src/routing/tests/mod.rs",
+     "name": "merging_routers_with_fallbacks_panics"
+    },
+    {
+     "file": "axum/src/routing/tests/mod.rs",
+     "name": "merging_routers_with_same_paths_but_different_methods"
+    },
+    {
+     "file": "axum/src/routing/tests/mod.rs",
+     "name": "merging_with_overlapping_method_routes"
+    },
+    {
+     "file": "axum/src/routing/tests/mod.rs",
+     "name": "routing_to_router_panics"
+    },
+    {
+     "file": "axum/src/routing/tests/nest.rs",
+     "name": "nested_service_sees_stripped_uri"
+    },
+    {
+     "file": "examples/routes-and-handlers-close-together/src/main.rs",
+     "name": "main"
+    },
+    {
+     "file": "examples/static-file-server/src/main.rs",
+     "name": "main"
+    },
+    {
+     "file": "examples/static-file-server/src/main.rs",
+     "name": "using_serve_file_from_a_route"
+    }
+   ],
+   "review": "First in the fixed order. Every function that reaches PathRouter::route_service through any number of calls: 38, by the compiler's call edges."
+  },
+  {
+   "id": "axum-tests-typed",
+   "repo": "axum",
+   "type": "tests",
+   "track": "typed",
+   "keyed_by": "compiler",
+   "target": "fallback",
+   "file": "axum/src/routing/method_routing.rs",
+   "line": 654,
+   "key": [
+    {
+     "file": "axum/src/extract/matched_path.rs",
+     "name": "doesnt_panic_if_router_called_from_wildcard_route"
+    },
+    {
+     "file": "axum/src/extract/ws.rs",
+     "name": "rejects_http_1_0_requests"
+    },
+    {
+     "file": "axum/src/routing/method_routing.rs",
+     "name": "allow_header_any"
+    },
+    {
+     "file": "axum/src/routing/method_routing.rs",
+     "name": "allow_header_with_fallback"
+    },
+    {
+     "file": "axum/src/routing/method_routing.rs",
+     "name": "allow_header_with_fallback_that_sets_allow"
+    },
+    {
+     "file": "axum/src/routing/method_routing.rs",
+     "name": "fallback_accessing_state"
+    },
+    {
+     "file": "axum/src/routing/tests/fallback.rs",
+     "name": "mna_fallback_with_existing_fallback"
+    }
+   ],
+   "review": "Second in the fixed order; the first, route_service, is already the impact target. `fallback` is defined five times; seven tests reach this one within two calls."
   }
  ]
 }

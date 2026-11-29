@@ -6,11 +6,12 @@ accuracy on structural questions, and what the answers cost.
 ```bash
 bench/agent/run.sh --run-id my-run      # prepare, run every agent, report
 bench/agent/run.sh --compare run-1 run-2
-python3 bench/agent/keys.py check       # recompute every answer key
+python3 bench/agent/keys.py check       # recompute the text-derived keys
+python3 bench/agent/resolved.py check   # recompute the compiler-derived keys
 ```
 
 Needs `cargo`, `git`, `python3`, `node`/`npm` and a logged-in `claude` CLI.
-A full run is 120 headless agent runs. Checkouts, tools and indexes are
+A full run is 152 headless agent runs. Checkouts, tools and indexes are
 cached under `bench/agent/.cache/`.
 
 Everything on this page was fixed before the first measured run. Five
@@ -70,7 +71,9 @@ the model that served it.
 
 ### Tasks
 
-Fifteen, in `tasks.json`: five per repository.
+Nineteen, in `tasks.json`, in two tracks. The `unique` track has five tasks
+per repository. The `typed` track has four more on the small repository; it
+was added after the first run and is described under *Amendment* below.
 
 | Type | Question | Scored by |
 |---|---|---|
@@ -108,6 +111,44 @@ text search, and questions where names collide are left out because their
 keys would need a compiler. The benchmark therefore understates what a
 graph adds on ambiguous names, and says nothing about it.
 
+## Amendment after run 1: the typed track
+
+The first run, on the fifteen `unique` tasks, came out as the paragraph
+above feared. The grep-only agent scored 0.93 on structural tasks, and 1.00
+on every task of the large repository. No arm could be told from another,
+and no tool could have been: with grep-only missing only three of 24
+task-and-tier pairs, even a perfect arm cannot reach p < 0.05. Agents with
+a graph server almost never called it.
+
+So before the second run, four tasks were added where text is not enough:
+the target's name is defined more than once in the repository, and which
+definition a call reaches depends on types.
+
+- **Keys** come from a compiler index of the pinned checkout
+  (`rust-analyzer scip`), read by `resolved.py`. The index is the one that
+  confirmed the `unique` keys on this repository.
+- **Targets** are taken the same way as before: `resolved.py propose`
+  filters inherent methods and free functions whose name collides, by fixed
+  size criteria, and orders them by hash. A target called from a
+  `macro_rules!` body is left out, because the compiler index does not
+  attribute such a call to the functions the macro generates. One target
+  serves one task. Each key was then read against the source.
+- **Only the small repository** has a compiler index: rust-analyzer does
+  not fit rust-lang/rust on the benchmark machine, and scip-python
+  mis-resolves star re-exports (`bench/oracle/README.md`).
+- **Nothing was run on a candidate before it was fixed**: no arm, Ariadne
+  included, was queried about these targets until `tasks.json` held them.
+- The `tests` task names the attribute forms that mark a test. The
+  `unique` track's wording, "functions marked `#[test]`", was read
+  literally by one model on a repository whose tests use `#[tokio::test]`;
+  it stays as it was for comparability.
+- To stay inside the run budget, the second run repeats structural tasks
+  only. The control tasks scored 1.00 in every arm in run 1.
+
+Reports give the two tracks separately and together. Structural accuracy,
+wherever a single figure is quoted, is over all structural tasks of both
+tracks.
+
 ## What is recorded
 
 Per run (`results/<run>/runs.json`): the score and how it was judged, the
@@ -122,7 +163,7 @@ cost in USD is recorded as well.
 ## Statistics
 
 - **Structural accuracy** of an arm: the mean score over its structural
-  runs (12 tasks x 2 tiers = 24), with a 95% percentile bootstrap interval
+  runs (16 tasks x 2 tiers = 32), with a 95% percentile bootstrap interval
   (10,000 resamples, fixed seed).
 - **Against grep-only**: runs are paired by task and tier. The test is a
   two-sided sign-flip permutation test on the paired score differences
@@ -139,8 +180,9 @@ sample; the interval says how small.
 
 - One agent, one CLI version, two model tiers. Other agents may use the
   same tools differently.
-- Twelve structural tasks. An effect has to be large to show.
-- Keys cover uniquely named functions only (see above).
+- Sixteen structural tasks. An effect has to be large to show.
+- Twelve of them are on uniquely named functions, grep's easy case; the
+  four on colliding names are all in one small Rust repository.
 - The comparison tools run with default settings and no vendor prompt
   additions; their own benchmarks configure them differently.
 - A tool that fails to index a repository still runs: its agent has the

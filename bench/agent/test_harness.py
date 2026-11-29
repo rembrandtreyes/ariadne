@@ -171,6 +171,25 @@ class Keys(unittest.TestCase):
         self.assertEqual([index.functions[i].name for i in index.callers_of("helper_one")], ["method_two"])
         self.assertEqual([index.functions[i].name for i in index.callers_of("method_two")], ["caller"])
 
+    def test_rust_test_attributes_may_span_lines_and_sit_above_qualifiers(self):
+        source = (
+            "#[crate::test]\n#[should_panic(\n    expected = \"no\"\n)]\n"
+            "async fn spans_lines() {}\n\n"
+            "#[allow(dead_code)]\nasync fn not_a_test() {}\n\n"
+            "#[tokio::test]\npub(crate) async fn with_visibility() {}\n\n"
+            "fn plain_after_a_test() {}\n"
+        )
+        functions, _ = keys.read_rust("x.rs", source)
+        self.assertEqual(
+            [(f.name, f.is_test) for f in functions],
+            [
+                ("spans_lines", True),
+                ("not_a_test", False),
+                ("with_visibility", True),
+                ("plain_after_a_test", False),
+            ],
+        )
+
     def test_python_reader_finds_the_innermost_function_and_test_functions(self):
         source = (
             "def helper_one():\n    pass\n\n"

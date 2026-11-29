@@ -1,0 +1,405 @@
+{
+  "arms": {
+    "grep": {
+      "runs": 38,
+      "unfinished": 0,
+      "structural_accuracy": 0.9027,
+      "structural_interval": [
+        0.8085,
+        0.9765
+      ],
+      "control_accuracy": 1.0,
+      "median_billed_tokens": 38368,
+      "median_tool_calls": 5.5,
+      "median_turns": 6.5,
+      "median_wall_seconds": 12.71,
+      "total_cost_usd": 1.26
+    },
+    "ariadne-32": {
+      "runs": 38,
+      "unfinished": 0,
+      "structural_accuracy": 0.9057,
+      "structural_interval": [
+        0.8181,
+        0.9753
+      ],
+      "control_accuracy": 1.0,
+      "median_billed_tokens": 40178,
+      "median_tool_calls": 5.0,
+      "median_turns": 6.0,
+      "median_wall_seconds": 15.15,
+      "total_cost_usd": 1.2
+    },
+    "codegraph": {
+      "runs": 28,
+      "unfinished": 0,
+      "structural_accuracy": 0.8569,
+      "structural_interval": [
+        0.7361,
+        0.9631
+      ],
+      "control_accuracy": 1.0,
+      "median_billed_tokens": 50088,
+      "median_tool_calls": 5.0,
+      "median_turns": 6.0,
+      "median_wall_seconds": 14.16,
+      "total_cost_usd": 1.11
+    },
+    "codebase-memory-mcp": {
+      "runs": 28,
+      "unfinished": 0,
+      "structural_accuracy": 0.8404,
+      "structural_interval": [
+        0.717,
+        0.9444
+      ],
+      "control_accuracy": 1.0,
+      "median_billed_tokens": 48616,
+      "median_tool_calls": 5.5,
+      "median_turns": 6.5,
+      "median_wall_seconds": 16.735,
+      "total_cost_usd": 1.06
+    }
+  },
+  "by_size": {
+    "small": {
+      "grep": {
+        "runs": 18,
+        "unfinished": 0,
+        "structural_accuracy": 0.8594,
+        "structural_interval": [
+          0.7216,
+          0.9853
+        ],
+        "control_accuracy": 1.0,
+        "median_billed_tokens": 36560,
+        "median_tool_calls": 6.0,
+        "median_turns": 7.0,
+        "median_wall_seconds": 14.705,
+        "total_cost_usd": 0.62
+      },
+      "ariadne-32": {
+        "runs": 18,
+        "unfinished": 0,
+        "structural_accuracy": 0.9011,
+        "structural_interval": [
+          0.774,
+          0.9931
+        ],
+        "control_accuracy": 1.0,
+        "median_billed_tokens": 42641,
+        "median_tool_calls": 6.0,
+        "median_turns": 7.0,
+        "median_wall_seconds": 15.77,
+        "total_cost_usd": 0.68
+      },
+      "codegraph": {
+        "runs": 18,
+        "unfinished": 0,
+        "structural_accuracy": 0.8837,
+        "structural_interval": [
+          0.7521,
+          0.9904
+        ],
+        "control_accuracy": 1.0,
+        "median_billed_tokens": 55686,
+        "median_tool_calls": 5.5,
+        "median_turns": 6.5,
+        "median_wall_seconds": 15.315000000000001,
+        "total_cost_usd": 0.73
+      },
+      "codebase-memory-mcp": {
+        "runs": 18,
+        "unfinished": 0,
+        "structural_accuracy": 0.8564,
+        "structural_interval": [
+          0.7176,
+          0.9783
+        ],
+        "control_accuracy": 1.0,
+        "median_billed_tokens": 48616,
+        "median_tool_calls": 5.5,
+        "median_turns": 6.5,
+        "median_wall_seconds": 17.045,
+        "total_cost_usd": 0.69
+      }
+    },
+    "medium": {
+      "grep": {
+        "runs": 10,
+        "unfinished": 0,
+        "structural_accuracy": 0.8921,
+        "structural_interval": [
+          0.6762,
+          1.0
+        ],
+        "control_accuracy": 1.0,
+        "median_billed_tokens": 45571,
+        "median_tool_calls": 7.0,
+        "median_turns": 8.0,
+        "median_wall_seconds": 13.205,
+        "total_cost_usd": 0.45
+      },
+      "ariadne-32": {
+        "runs": 10,
+        "unfinished": 0,
+        "structural_accuracy": 0.8206,
+        "structural_interval": [
+          0.5527,
+          1.0
+        ],
+        "control_accuracy": 1.0,
+        "median_billed_tokens": 45878,
+        "median_tool_calls": 6.0,
+        "median_turns": 7.0,
+        "median_wall_seconds": 14.545,
+        "total_cost_usd": 0.31
+      },
+      "codegraph": {
+        "runs": 10,
+        "unfinished": 0,
+        "structural_accuracy": 0.8034,
+        "structural_interval": [
+          0.5355,
+          1.0
+        ],
+        "control_accuracy": 1.0,
+        "median_billed_tokens": 46822,
+        "median_tool_calls": 3.5,
+        "median_turns": 4.5,
+        "median_wall_seconds": 11.485,
+        "total_cost_usd": 0.38
+      },
+      "codebase-memory-mcp": {
+        "runs": 10,
+        "unfinished": 0,
+        "structural_accuracy": 0.8084,
+        "structural_interval": [
+          0.5406,
+          1.0
+        ],
+        "control_accuracy": 1.0,
+        "median_billed_tokens": 47958,
+        "median_tool_calls": 5.5,
+        "median_turns": 6.5,
+        "median_wall_seconds": 13.505,
+        "total_cost_usd": 0.37
+      }
+    },
+    "large": {
+      "grep": {
+        "runs": 10,
+        "unfinished": 0,
+        "structural_accuracy": 1.0,
+        "structural_interval": [
+          1.0,
+          1.0
+        ],
+        "control_accuracy": 1.0,
+        "median_billed_tokens": 31744,
+        "median_tool_calls": 4.0,
+        "median_turns": 5.0,
+        "median_wall_seconds": 11.11,
+        "total_cost_usd": 0.2
+      },
+      "ariadne-32": {
+        "runs": 10,
+        "unfinished": 0,
+        "structural_accuracy": 1.0,
+        "structural_interval": [
+          1.0,
+          1.0
+        ],
+        "control_accuracy": 1.0,
+        "median_billed_tokens": 35615,
+        "median_tool_calls": 4.0,
+        "median_turns": 5.0,
+        "median_wall_seconds": 14.475000000000001,
+        "total_cost_usd": 0.21
+      }
+    }
+  },
+  "by_track": {
+    "unique": {
+      "grep": {
+        "runs": 30,
+        "unfinished": 0,
+        "structural_accuracy": 0.9316,
+        "structural_interval": [
+          0.8354,
+          1.0
+        ],
+        "control_accuracy": 1.0,
+        "median_billed_tokens": 34523,
+        "median_tool_calls": 4.5,
+        "median_turns": 5.5,
+        "median_wall_seconds": 11.315,
+        "total_cost_usd": 0.83
+      },
+      "ariadne-32": {
+        "runs": 30,
+        "unfinished": 0,
+        "structural_accuracy": 0.9078,
+        "structural_interval": [
+          0.8116,
+          0.9954
+        ],
+        "control_accuracy": 1.0,
+        "median_billed_tokens": 36077,
+        "median_tool_calls": 4.0,
+        "median_turns": 5.0,
+        "median_wall_seconds": 13.865,
+        "total_cost_usd": 0.67
+      },
+      "codegraph": {
+        "runs": 20,
+        "unfinished": 0,
+        "structural_accuracy": 0.9017,
+        "structural_interval": [
+          0.7587,
+          1.0
+        ],
+        "control_accuracy": 1.0,
+        "median_billed_tokens": 43216,
+        "median_tool_calls": 3.5,
+        "median_turns": 4.5,
+        "median_wall_seconds": 10.48,
+        "total_cost_usd": 0.61
+      },
+      "codebase-memory-mcp": {
+        "runs": 20,
+        "unfinished": 0,
+        "structural_accuracy": 0.8521,
+        "structural_interval": [
+          0.7013,
+          0.9792
+        ],
+        "control_accuracy": 1.0,
+        "median_billed_tokens": 31835,
+        "median_tool_calls": 4.5,
+        "median_turns": 5.5,
+        "median_wall_seconds": 12.765,
+        "total_cost_usd": 0.54
+      }
+    },
+    "typed": {
+      "grep": {
+        "runs": 8,
+        "unfinished": 0,
+        "structural_accuracy": 0.816,
+        "structural_interval": [
+          0.5486,
+          0.9967
+        ],
+        "control_accuracy": null,
+        "median_billed_tokens": 73991,
+        "median_tool_calls": 9.5,
+        "median_turns": 10.5,
+        "median_wall_seconds": 28.48,
+        "total_cost_usd": 0.44
+      },
+      "ariadne-32": {
+        "runs": 8,
+        "unfinished": 0,
+        "structural_accuracy": 0.8994,
+        "structural_interval": [
+          0.7209,
+          0.9983
+        ],
+        "control_accuracy": null,
+        "median_billed_tokens": 100033,
+        "median_tool_calls": 11.0,
+        "median_turns": 12.0,
+        "median_wall_seconds": 29.384999999999998,
+        "total_cost_usd": 0.54
+      },
+      "codegraph": {
+        "runs": 8,
+        "unfinished": 0,
+        "structural_accuracy": 0.7674,
+        "structural_interval": [
+          0.5444,
+          0.9583
+        ],
+        "control_accuracy": null,
+        "median_billed_tokens": 93508,
+        "median_tool_calls": 13.5,
+        "median_turns": 14.5,
+        "median_wall_seconds": 30.59,
+        "total_cost_usd": 0.5
+      },
+      "codebase-memory-mcp": {
+        "runs": 8,
+        "unfinished": 0,
+        "structural_accuracy": 0.817,
+        "structural_interval": [
+          0.5473,
+          0.9983
+        ],
+        "control_accuracy": null,
+        "median_billed_tokens": 97031,
+        "median_tool_calls": 12.0,
+        "median_turns": 13.0,
+        "median_wall_seconds": 31.36,
+        "total_cost_usd": 0.52
+      }
+    }
+  },
+  "versus_grep": {
+    "ariadne-32": {
+      "pairs": 32,
+      "mean_difference": 0.003,
+      "wins": 4,
+      "losses": 1,
+      "p_value": 0.8121509392453038,
+      "structural_tokens": {
+        "small": {
+          "median_billed_tokens": 47194,
+          "grep_median_billed_tokens": 42738
+        },
+        "medium": {
+          "median_billed_tokens": 57959,
+          "grep_median_billed_tokens": 51287
+        },
+        "large": {
+          "median_billed_tokens": 40718,
+          "grep_median_billed_tokens": 34523
+        }
+      }
+    },
+    "codegraph": {
+      "pairs": 24,
+      "mean_difference": -0.0134,
+      "wins": 5,
+      "losses": 4,
+      "p_value": 0.7665711671441643,
+      "structural_tokens": {
+        "small": {
+          "median_billed_tokens": 59755,
+          "grep_median_billed_tokens": 42738
+        },
+        "medium": {
+          "median_billed_tokens": 51136,
+          "grep_median_billed_tokens": 51287
+        }
+      }
+    },
+    "codebase-memory-mcp": {
+      "pairs": 24,
+      "mean_difference": -0.0299,
+      "wins": 3,
+      "losses": 3,
+      "p_value": 0.5004224978875106,
+      "structural_tokens": {
+        "small": {
+          "median_billed_tokens": 55598,
+          "grep_median_billed_tokens": 42738
+        },
+        "medium": {
+          "median_billed_tokens": 60479,
+          "grep_median_billed_tokens": 51287
+        }
+      }
+    }
+  }
+}

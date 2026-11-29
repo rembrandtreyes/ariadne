@@ -45,6 +45,11 @@ _RUST_FN = re.compile(r"\bfn\s+([A-Za-z_][A-Za-z0-9_]*)")
 _RUST_CALL = re.compile(
     r"(?<![A-Za-z0-9_!])([A-Za-z_][A-Za-z0-9_]*)\s*(?:::\s*<[^;{}()]{0,200}?>\s*)?\("
 )
+# The run of attributes that ends at a function's qualifiers.
+_RUST_ATTRIBUTES = re.compile(
+    r"((?:#\[(?:[^\[\]]|\[[^\[\]]*\])*\]\s*)+)"
+    r"(?:(?:pub(?:\s*\([^)]*\))?|async|const|unsafe|default|extern)\s+)*$"
+)
 _RUST_SELF = re.compile(r"\s*(?:&\s*(?:'\w+\s+)?)?(?:mut\s+)?self\b")
 # A call is recorded with how its name was reached.
 BARE, PATHED, DOTTED = "b:", "p:", "d:"
@@ -73,7 +78,6 @@ def read_rust(path, text):
                 hi = mid - 1
         return lo + 1
 
-    lines = code.split("\n")
     spans = []  # (body_start, body_end, name, is_test, def_offset)
     for match in _RUST_FN.finditer(code):
         pos = match.end()
@@ -104,17 +108,10 @@ def read_rust(path, text):
                 if level == 0:
                     break
             end += 1
-        # Attributes sit on the lines just above the `fn`.
-        row = line_of(match.start()) - 1
-        is_test = False
-        probe = row
-        while probe >= 0 and row - probe <= 8:
-            stripped = lines[probe].strip()
-            if probe != row and stripped and not stripped.startswith("#["):
-                break
-            if _RUST_TEST_ATTR.search(lines[probe]):
-                is_test = True
-            probe -= 1
+        # Attributes sit just above the `fn`, each possibly on several lines.
+        before = code[max(0, match.start() - 1200) : match.start()]
+        attributes = _RUST_ATTRIBUTES.search(before)
+        is_test = bool(attributes and _RUST_TEST_ATTR.search(attributes.group(1)))
         signature = code[match.end() : body]
         is_method = bool(_RUST_SELF.match(signature[signature.find("(") + 1 :]))
         spans.append((body, end, match.group(1), is_test, match.start(), is_method))
@@ -559,7 +556,8 @@ def main():
         return
 
     with open(os.path.join(HERE, "tasks.json")) as handle:
-        tasks = json.load(handle)["tasks"]
+        # Compiler-keyed tasks are recomputed by resolved.py.
+        tasks = [t for t in json.load(handle)["tasks"] if t.get("keyed_by") != "compiler"]
     repos = {repo["name"]: repo for repo in common.load_repos()}
     if args.command == "key":
         (task,) = [t for t in tasks if t["id"] == args.task]
