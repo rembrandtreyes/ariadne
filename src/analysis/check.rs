@@ -552,19 +552,38 @@ pub fn check(
     }
 
     // --- Signatures changed under callers that were not touched ----------
-    let mut kept: Vec<(&Func, &Func)> =
-        new.funcs
-            .values()
-            .filter_map(|now| {
-                let was = old.funcs.values().find(|was| {
-                    diff.now(&was.file) == now.file && was.qualified == now.qualified
-                })?;
-                Some((was, now))
-            })
-            .filter(|(was, now)| spaceless(&was.signature) != spaceless(&now.signature))
-            .collect();
-    kept.sort_by(|a, b| (&a.1.file, a.1.start).cmp(&(&b.1.file, b.1.start)));
-    for (_, now) in kept {
+    // A file can hold several functions of one qualified name: two types of
+    // the same name in different modules, two `impl`s chosen by `cfg`. So a
+    // function is matched with the base by its signature as well, and has
+    // changed only when no function of its name had that signature before
+    // and the name stands for as many functions as it did.
+    let mut signatures_before: HashMap<(String, &str), Vec<String>> = HashMap::new();
+    for was in old.funcs.values() {
+        signatures_before
+            .entry((diff.now(&was.file), was.qualified.as_str()))
+            .or_default()
+            .push(spaceless(&was.signature));
+    }
+    let mut count_now: HashMap<(&str, &str), usize> = HashMap::new();
+    for now in new.funcs.values() {
+        *count_now
+            .entry((now.file.as_str(), now.qualified.as_str()))
+            .or_default() += 1;
+    }
+    let mut kept: Vec<&Func> = new
+        .funcs
+        .values()
+        .filter(|now| {
+            signatures_before
+                .get(&(now.file.clone(), now.qualified.as_str()))
+                .is_some_and(|before| {
+                    before.len() == count_now[&(now.file.as_str(), now.qualified.as_str())]
+                        && !before.contains(&spaceless(&now.signature))
+                })
+        })
+        .collect();
+    kept.sort_by(|a, b| (&a.file, a.start).cmp(&(&b.file, b.start)));
+    for now in kept {
         let untouched: Vec<Place> = new
             .callers
             .get(&now.id)

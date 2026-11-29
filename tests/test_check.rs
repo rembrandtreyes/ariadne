@@ -244,6 +244,85 @@ fn a_changed_signature_with_callers_left_as_they_were_warns() {
     assert_eq!(callers, ["run"]);
 }
 
+/// Two types named `N` in one file, each with a method `text`: the index
+/// knows both as `N::text`.
+const TWINS: &str = "pub mod first {
+    pub struct N;
+    impl N {
+        pub fn text(self, t: &str) -> N {
+            let _ = t;
+            self
+        }
+    }
+    pub fn build() -> N {
+        N.text(\"a\")
+    }
+}
+pub mod second {
+    pub struct N;
+    impl N {
+        pub fn text(&self) -> String {
+            String::new()
+        }
+    }
+    pub fn read(n: &N) -> String {
+        n.text()
+    }
+}
+pub fn other() -> u8 {
+    1
+}
+";
+
+#[test]
+fn functions_that_share_a_name_are_not_mistaken_for_one_that_changed() {
+    let manifest = "[package]\nname = \"twins\"\nversion = \"0.1.0\"\nedition = \"2021\"\n";
+    let dir = repo(&[("Cargo.toml", manifest), ("src/lib.rs", TWINS)]);
+    // Nothing about either `text` changes.
+    write(
+        dir.path(),
+        &[("src/lib.rs", &TWINS.replace("    1\n}", "    2\n}"))],
+    );
+    // Asked several times: the answer must not depend on the order in which
+    // the functions happen to be met.
+    for _ in 0..8 {
+        let report = verdict_of(&dir);
+        assert!(
+            !rules_of(&report).contains(&"signature-changed"),
+            "no signature changed: {:?}",
+            report.findings
+        );
+    }
+}
+
+#[test]
+fn one_of_two_same_named_functions_changing_its_signature_still_warns() {
+    let manifest = "[package]\nname = \"twins\"\nversion = \"0.1.0\"\nedition = \"2021\"\n";
+    let dir = repo(&[("Cargo.toml", manifest), ("src/lib.rs", TWINS)]);
+    // `second::N::text` takes a parameter now; its caller is left alone.
+    write(
+        dir.path(),
+        &[(
+            "src/lib.rs",
+            &TWINS.replace(
+                "pub fn text(&self) -> String {",
+                "pub fn text(&self, pad: usize) -> String {",
+            ),
+        )],
+    );
+    for _ in 0..8 {
+        let report = verdict_of(&dir);
+        let changed: Vec<&check::Finding> = report
+            .findings
+            .iter()
+            .filter(|f| f.rule == "signature-changed")
+            .collect();
+        assert_eq!(changed.len(), 1, "{:?}", report.findings);
+        let callers: Vec<&str> = changed[0].related.iter().map(|p| p.name.as_str()).collect();
+        assert_eq!(callers, ["read"]);
+    }
+}
+
 #[test]
 fn recursion_inside_one_file_is_not_a_finding() {
     let dir = repo(&[(
