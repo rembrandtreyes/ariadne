@@ -2290,11 +2290,26 @@ impl<'a> Walker<'a> {
                     }
                 }
                 "function_declarator" => {
-                    // In C, and in C++ after `extern` or `void`, this is a
-                    // prototype. Otherwise C++ reads `Slice key(GetKey(x));`
-                    // this way: a variable with constructor arguments.
-                    let prototype =
-                        !self.cpp || specifiers.is_extern || base == TypeExpr::named("void");
+                    // In C this is a prototype. In C++ it is one after
+                    // `extern` or `void`, with no parameters, or with a
+                    // parameter of a built-in type, which no expression
+                    // is. Otherwise C++ reads `Slice key(GetKey(x));` this
+                    // way: a variable with constructor arguments.
+                    let parameters = declarator.child_by_field_name("parameters");
+                    let declares = parameters.is_none_or(|list| {
+                        let mut cursor = list.walk();
+                        let items: Vec<Node> = list.named_children(&mut cursor).collect();
+                        items.is_empty()
+                            || items.iter().any(|item| {
+                                item.child_by_field_name("type").is_some_and(|t| {
+                                    matches!(t.kind(), "primitive_type" | "sized_type_specifier")
+                                })
+                            })
+                    });
+                    let prototype = !self.cpp
+                        || specifiers.is_extern
+                        || base == TypeExpr::named("void")
+                        || declares;
                     let name = declarator
                         .child_by_field_name("declarator")
                         .filter(|n| n.kind() == "identifier");

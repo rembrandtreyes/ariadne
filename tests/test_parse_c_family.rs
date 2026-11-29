@@ -1066,3 +1066,21 @@ fn cpp_calls_are_read_wherever_an_expression_stands() {
         Some(pointer(named(&["Widget"])))
     );
 }
+
+#[test]
+fn cpp_local_prototype_is_not_a_variable() {
+    // `int helper(int);` cannot construct an `int`, and `Status later();`
+    // is a declaration by the language's own rule. `Slice key(name);`
+    // constructs a `Slice`.
+    let r = cpp("void Run(const char* name) {\n\
+         \x20 int helper(int);\n\
+         \x20 Status later();\n\
+         \x20 Slice key(name);\n\
+         \x20 helper(1);\n\
+         \x20 later();\n\
+         \x20 key.size();\n\
+         }\n");
+    assert_eq!(receiver(call(&r, "helper")), None);
+    assert_eq!(receiver(call(&r, "later")), None);
+    assert_eq!(receiver(call(&r, "size")), Some(named(&["Slice"])));
+}

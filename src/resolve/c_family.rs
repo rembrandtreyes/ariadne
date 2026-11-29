@@ -187,6 +187,9 @@ pub struct CFamilyResolver<'m> {
     /// Names of the classes, aliases, enums and namespaces of the
     /// repository, wherever they are declared.
     scope_names: HashSet<String>,
+    /// Definitions written with a qualifier that names no class or
+    /// namespace of the repository.
+    unplaced: HashSet<SymId>,
 }
 
 fn is_c_family(language: Option<Language>) -> bool {
@@ -399,6 +402,7 @@ impl<'m> CFamilyResolver<'m> {
             member_functions: HashMap::new(),
             internal: HashSet::new(),
             scope_names: HashSet::new(),
+            unplaced: HashSet::new(),
         };
         let files: Vec<FileIdx> = (0..model.files.len())
             .filter(|&f| is_c_family(model.files[f].language))
@@ -471,6 +475,19 @@ impl<'m> CFamilyResolver<'m> {
             if qualified.len() == before {
                 break;
             }
+        }
+        // What is left names a class or namespace the repository does not
+        // define. A function among them is still a member function.
+        for sym in qualified {
+            let s = &model.symbols[sym];
+            if s.kind.is_callable() {
+                resolver
+                    .member_functions
+                    .entry(s.name.clone())
+                    .or_default()
+                    .push(sym);
+            }
+            resolver.unplaced.insert(sym);
         }
         resolver.read_specifiers(&files);
 
@@ -847,12 +864,17 @@ impl<'m> CFamilyResolver<'m> {
                 self.class_of(caller, call.file)
             }
         });
-        // A lambda or a local class sits inside the definition the macro wrote.
+        // The class of the enclosing definition cannot be read when a macro
+        // wrote its head, when the class it names is not in the repository,
+        // and when several classes of that name are. A lambda or a local
+        // class sits inside such a definition.
         let mut opaque = false;
         let mut current = call.caller;
         for _ in 0..32 {
             let Some(sym) = current else { break };
-            opaque |= has(&self.m.symbols[sym], MACRO_DEFINED);
+            opaque |= has(&self.m.symbols[sym], MACRO_DEFINED)
+                || self.unplaced.contains(&sym)
+                || (class.is_none() && self.owner.contains_key(&sym));
             current = self.m.symbols[sym].parent;
         }
         Ctx {
@@ -2611,9 +2633,16 @@ fn library_method(path: &[String], args: &[Ty], name: &str) -> Ty {
             element => Ty::Iterator(Box::new(element)),
         },
         // Anything else of a library type that holds no type of the
-        // repository returns a library value.
+        // repository returns a library value. A bare name the repository
+        // does not define stays one: that it is a library type is inferred.
         _ if !args.iter().any(mentions_repository) => {
-            Ty::External(vec![path.join("::"), format!("{name}()")], Vec::new())
+            let returned = format!("{name}()");
+            match path {
+                [only] if !is_standard_type(only) => {
+                    Ty::External(vec![format!("{only}::{returned}")], Vec::new())
+                }
+                _ => Ty::External(vec![path.join("::"), returned], Vec::new()),
+            }
         }
         _ => Ty::Unknown,
     }

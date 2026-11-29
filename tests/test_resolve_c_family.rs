@@ -1085,3 +1085,22 @@ fn cpp_overload_that_cannot_take_the_argument_is_ruled_out() {
         "receiver_type",
     );
 }
+
+#[test]
+fn cpp_member_function_of_a_class_that_is_not_in_the_repository() {
+    // `Widget` is defined in a header the repository does not hold. Its
+    // member functions are known only as far as they are defined here: a
+    // name not found may be another member, or come from a library.
+    let sites = index(&[(
+        "widget.cc",
+        "#include \"toolkit/widget.h\"\n\
+         struct Other { void Refresh() {} };\n\
+         void Widget::Paint() { Layout(); Refresh(); beep(); }\n\
+         void Widget::Layout() {}\n",
+    )]);
+    // Defined beside it: the same class, by the qualifier both carry.
+    assert_unlinked(&sites, "widget.cc", 3, "Layout", "unknown");
+    // A member function of that name exists in another class.
+    assert_unlinked(&sites, "widget.cc", 3, "Refresh", "unknown");
+    assert_unlinked(&sites, "widget.cc", 3, "beep", "external");
+}
