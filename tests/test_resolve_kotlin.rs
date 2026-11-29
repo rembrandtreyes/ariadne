@@ -1,0 +1,1217 @@
+//! Kotlin call resolution: every linked edge must rest on evidence.
+//!
+//! Each test indexes a few Kotlin files written to a temp dir and checks
+//! which definition each call site was linked to, or that it was left
+//! unlinked with an honest label.
+
+mod common;
+
+use common::{assert_target, assert_unlinked, call, index};
+
+// ---------------------------------------------------------------------------
+// Names
+// ---------------------------------------------------------------------------
+
+#[test]
+fn a_function_of_the_same_file_or_package_needs_no_import() {
+    let calls = index(&[
+        (
+            "src/app/Main.kt",
+            "package app\n\
+             fun helper() {}\n\
+             fun run() {\n\
+             \x20 helper()\n\
+             \x20 shared()\n\
+             }\n",
+        ),
+        ("src/app/Shared.kt", "package app\nfun shared() {}\n"),
+    ]);
+    assert_target(
+        &calls,
+        "src/app/Main.kt",
+        4,
+        "helper",
+        "src/app/Main.kt:helper",
+    );
+    assert_eq!(
+        call(&calls, "src/app/Main.kt", 4, "helper").resolution,
+        "same_file"
+    );
+    assert_target(
+        &calls,
+        "src/app/Main.kt",
+        5,
+        "shared",
+        "src/app/Shared.kt:shared",
+    );
+    assert_eq!(
+        call(&calls, "src/app/Main.kt", 5, "shared").resolution,
+        "scope"
+    );
+}
+
+#[test]
+fn another_package_is_reached_only_through_an_import() {
+    let lib = (
+        "src/lib/Lib.kt",
+        "package lib\nfun plain() {}\nfun renamed() {}\nfun starred() {}\n",
+    );
+    let other = (
+        "src/other/Other.kt",
+        "package other\nfun starred() {}\nfun hidden() {}\n",
+    );
+    let calls = index(&[
+        lib,
+        other,
+        (
+            "src/app/Main.kt",
+            "package app\n\
+             import lib.plain\n\
+             import lib.renamed as alias\n\
+             import other.*\n\
+             fun run() {\n\
+             \x20 plain()\n\
+             \x20 alias()\n\
+             \x20 starred()\n\
+             \x20 renamed()\n\
+             }\n",
+        ),
+    ]);
+    assert_target(
+        &calls,
+        "src/app/Main.kt",
+        6,
+        "plain",
+        "src/lib/Lib.kt:plain",
+    );
+    assert_eq!(
+        call(&calls, "src/app/Main.kt", 6, "plain").resolution,
+        "import_guided"
+    );
+    assert_target(
+        &calls,
+        "src/app/Main.kt",
+        7,
+        "alias",
+        "src/lib/Lib.kt:renamed",
+    );
+    // The star import names package `other`, not `lib`.
+    assert_target(
+        &calls,
+        "src/app/Main.kt",
+        8,
+        "starred",
+        "src/other/Other.kt:starred",
+    );
+    // `renamed` is imported under another name only.
+    assert_unlinked(&calls, "src/app/Main.kt", 9, "renamed", "unknown");
+}
+
+#[test]
+fn a_private_function_is_visible_in_its_file_only() {
+    let calls = index(&[
+        (
+            "src/app/A.kt",
+            "package app\nprivate fun secret() {}\nfun a() { secret() }\n",
+        ),
+        ("src/app/B.kt", "package app\nfun b() { secret() }\n"),
+    ]);
+    assert_target(&calls, "src/app/A.kt", 3, "secret", "src/app/A.kt:secret");
+    assert_unlinked(&calls, "src/app/B.kt", 2, "secret", "unknown");
+}
+
+#[test]
+fn two_definitions_in_one_package_are_ambiguous_not_guessed() {
+    // The same package and name in two source sets: nothing in the call
+    // says which one is meant.
+    let calls = index(&[
+        ("a/src/app/Util.kt", "package app\nfun helper() {}\n"),
+        ("b/src/app/Util.kt", "package app\nfun helper() {}\n"),
+        ("c/src/app/Main.kt", "package app\nfun run() { helper() }\n"),
+    ]);
+    assert_unlinked(&calls, "c/src/app/Main.kt", 2, "helper", "ambiguous");
+}
+
+#[test]
+fn a_bare_name_inside_a_class_is_a_member_before_it_is_anything_else() {
+    let calls = index(&[(
+        "src/A.kt",
+        "package app\n\
+         fun peek(): Int = 0\n\
+         fun free(): Int = 1\n\
+         open class Base {\n\
+         \x20 fun inherited() {}\n\
+         }\n\
+         class Reader : Base() {\n\
+         \x20 fun peek(): Int = 2\n\
+         \x20 fun run() {\n\
+         \x20   peek()\n\
+         \x20   inherited()\n\
+         \x20   free()\n\
+         \x20 }\n\
+         }\n",
+    )]);
+    assert_target(&calls, "src/A.kt", 10, "peek", "src/A.kt:Reader.peek");
+    assert_target(
+        &calls,
+        "src/A.kt",
+        11,
+        "inherited",
+        "src/A.kt:Base.inherited",
+    );
+    assert_target(&calls, "src/A.kt", 12, "free", "src/A.kt:free");
+}
+
+#[test]
+fn a_member_that_cannot_take_the_arguments_gives_way_to_the_next_scope() {
+    let calls = index(&[(
+        "src/A.kt",
+        "package app\n\
+         fun require(condition: Boolean) {}\n\
+         class Reader {\n\
+         \x20 fun require(kind: String, expected: String) {}\n\
+         \x20 fun run(ok: Boolean) {\n\
+         \x20   require(ok)\n\
+         \x20   require(\"a\", \"b\")\n\
+         \x20 }\n\
+         }\n",
+    )]);
+    assert_target(&calls, "src/A.kt", 6, "require", "src/A.kt:require");
+    assert_target(&calls, "src/A.kt", 7, "require", "src/A.kt:Reader.require");
+}
+
+#[test]
+fn companion_and_object_members() {
+    let calls = index(&[(
+        "src/A.kt",
+        "package app\n\
+         class Reader {\n\
+         \x20 fun run() {\n\
+         \x20   create()\n\
+         \x20   Reader.create()\n\
+         \x20   Registry.lookup()\n\
+         \x20   Reader.Options.of()\n\
+         \x20 }\n\
+         \x20 companion object {\n\
+         \x20   fun create(): Reader = Reader()\n\
+         \x20 }\n\
+         \x20 class Options {\n\
+         \x20   companion object { fun of(): Options = Options() }\n\
+         \x20 }\n\
+         }\n\
+         object Registry {\n\
+         \x20 fun lookup() {}\n\
+         }\n",
+    )]);
+    assert_target(
+        &calls,
+        "src/A.kt",
+        4,
+        "create",
+        "src/A.kt:Reader.Companion.create",
+    );
+    assert_target(
+        &calls,
+        "src/A.kt",
+        5,
+        "Reader.create",
+        "src/A.kt:Reader.Companion.create",
+    );
+    assert_eq!(
+        call(&calls, "src/A.kt", 5, "Reader.create").resolution,
+        "qualified"
+    );
+    assert_target(
+        &calls,
+        "src/A.kt",
+        6,
+        "Registry.lookup",
+        "src/A.kt:Registry.lookup",
+    );
+    assert_target(
+        &calls,
+        "src/A.kt",
+        7,
+        "Reader.Options.of",
+        "src/A.kt:Reader.Options.Companion.of",
+    );
+}
+
+#[test]
+fn a_nested_class_does_not_see_the_instance_of_the_outer_one() {
+    let calls = index(&[(
+        "src/A.kt",
+        "package app\n\
+         class Outer {\n\
+         \x20 fun step() {}\n\
+         \x20 class Nested {\n\
+         \x20   fun run() { step() }\n\
+         \x20 }\n\
+         \x20 inner class Inner {\n\
+         \x20   fun run() { step() }\n\
+         \x20 }\n\
+         \x20 fun make() = object : Runnable {\n\
+         \x20   override fun run() { step() }\n\
+         \x20 }\n\
+         }\n",
+    )]);
+    // `Nested` has no `Outer` to call `step` on.
+    assert_unlinked(&calls, "src/A.kt", 5, "step", "unknown");
+    assert_target(&calls, "src/A.kt", 8, "step", "src/A.kt:Outer.step");
+    assert_target(&calls, "src/A.kt", 11, "step", "src/A.kt:Outer.step");
+}
+
+#[test]
+fn a_constructor_call_is_linked_to_its_class() {
+    let calls = index(&[
+        (
+            "src/app/Main.kt",
+            "package app\n\
+             import lib.Widget\n\
+             import lib.Gadget as Tool\n\
+             class Outer {\n\
+             \x20 class Node\n\
+             \x20 fun run() {\n\
+             \x20   Widget(1)\n\
+             \x20   Tool()\n\
+             \x20   Node()\n\
+             \x20   Outer.Node()\n\
+             \x20   StringBuilder()\n\
+             \x20 }\n\
+             }\n",
+        ),
+        (
+            "src/lib/Lib.kt",
+            "package lib\n\
+             class Widget(val size: Int) {\n\
+             \x20 constructor() : this(0)\n\
+             }\n\
+             class Gadget\n",
+        ),
+    ]);
+    assert_target(
+        &calls,
+        "src/app/Main.kt",
+        7,
+        "Widget",
+        "src/lib/Lib.kt:Widget",
+    );
+    assert_target(
+        &calls,
+        "src/app/Main.kt",
+        8,
+        "Tool",
+        "src/lib/Lib.kt:Gadget",
+    );
+    assert_target(
+        &calls,
+        "src/app/Main.kt",
+        9,
+        "Node",
+        "src/app/Main.kt:Outer.Node",
+    );
+    assert_target(
+        &calls,
+        "src/app/Main.kt",
+        10,
+        "Outer.Node",
+        "src/app/Main.kt:Outer.Node",
+    );
+    assert_unlinked(&calls, "src/app/Main.kt", 11, "StringBuilder", "external");
+}
+
+#[test]
+fn a_function_declared_in_a_body_is_linked_and_owns_its_calls() {
+    let calls = index(&[(
+        "src/A.kt",
+        "package app\n\
+         fun helper() {}\n\
+         fun run() {\n\
+         \x20 fun local(n: Int) { helper() }\n\
+         \x20 local(1)\n\
+         }\n",
+    )]);
+    assert_target(&calls, "src/A.kt", 5, "local", "src/A.kt:run.local");
+    assert_eq!(call(&calls, "src/A.kt", 4, "helper").caller, "run.local");
+}
+
+// ---------------------------------------------------------------------------
+// Receivers
+// ---------------------------------------------------------------------------
+
+#[test]
+fn receiver_type_from_parameters_properties_and_locals() {
+    let calls = index(&[(
+        "src/A.kt",
+        "package app\n\
+         class Db { fun query(): Row = Row() }\n\
+         class Row { fun id(): Int = 1 }\n\
+         class App(private val db: Db, extra: Db) {\n\
+         \x20 val field: Db = Db()\n\
+         \x20 val inferred = Db()\n\
+         \x20 fun run(p: Db) {\n\
+         \x20   val declared: Db = make()\n\
+         \x20   val built = Db()\n\
+         \x20   p.query()\n\
+         \x20   db.query()\n\
+         \x20   field.query()\n\
+         \x20   inferred.query()\n\
+         \x20   declared.query()\n\
+         \x20   built.query()\n\
+         \x20   this.db.query()\n\
+         \x20   opaque.query()\n\
+         \x20 }\n\
+         }\n",
+    )]);
+    for (line, name) in [
+        (10, "p.query"),
+        (11, "db.query"),
+        (12, "field.query"),
+        (13, "inferred.query"),
+        (14, "declared.query"),
+        (15, "built.query"),
+        (16, "this.db.query"),
+    ] {
+        assert_target(&calls, "src/A.kt", line, name, "src/A.kt:Db.query");
+        assert_eq!(
+            call(&calls, "src/A.kt", line, name).resolution,
+            "receiver_type"
+        );
+    }
+    // Nothing says what `opaque` is.
+    assert_unlinked(&calls, "src/A.kt", 17, "opaque.query", "unknown");
+}
+
+#[test]
+fn chained_calls_follow_return_types() {
+    let calls = index(&[(
+        "src/A.kt",
+        "package app\n\
+         class Db { fun query(): Row = Row(); val last: Row get() = Row() }\n\
+         class Row { fun id(): Int = 1; fun next(): Row? = null }\n\
+         fun connect(): Db = Db()\n\
+         fun implied() = Db()\n\
+         fun run() {\n\
+         \x20 connect().query().id()\n\
+         \x20 implied().query()\n\
+         \x20 connect().last.id()\n\
+         \x20 connect().query().next()?.id()\n\
+         \x20 connect().query().next()!!.id()\n\
+         }\n",
+    )]);
+    assert_target(
+        &calls,
+        "src/A.kt",
+        7,
+        "connect().query",
+        "src/A.kt:Db.query",
+    );
+    assert_target(
+        &calls,
+        "src/A.kt",
+        7,
+        "connect().query().id",
+        "src/A.kt:Row.id",
+    );
+    assert_target(
+        &calls,
+        "src/A.kt",
+        8,
+        "implied().query",
+        "src/A.kt:Db.query",
+    );
+    assert_target(
+        &calls,
+        "src/A.kt",
+        9,
+        "connect().last.id",
+        "src/A.kt:Row.id",
+    );
+    assert_target(
+        &calls,
+        "src/A.kt",
+        10,
+        "connect().query().next()?.id",
+        "src/A.kt:Row.id",
+    );
+    assert_target(
+        &calls,
+        "src/A.kt",
+        11,
+        "connect().query().next()!!.id",
+        "src/A.kt:Row.id",
+    );
+}
+
+#[test]
+fn this_and_super_name_the_class_and_its_parent() {
+    let calls = index(&[(
+        "src/A.kt",
+        "package app\n\
+         open class Base { open fun close() {} }\n\
+         class Reader : Base() {\n\
+         \x20 override fun close() {\n\
+         \x20   super.close()\n\
+         \x20   this.flush()\n\
+         \x20 }\n\
+         \x20 fun flush() {}\n\
+         }\n",
+    )]);
+    assert_target(&calls, "src/A.kt", 5, "super.close", "src/A.kt:Base.close");
+    assert_target(&calls, "src/A.kt", 6, "this.flush", "src/A.kt:Reader.flush");
+}
+
+#[test]
+fn an_inherited_method_is_found_on_the_static_type() {
+    let calls = index(&[
+        (
+            "src/app/Base.kt",
+            "package app\n\
+             interface Source { fun read(): Int }\n\
+             abstract class Adapter : Source {\n\
+             \x20 fun lenient(): Adapter = this\n\
+             \x20 abstract fun write(v: Int)\n\
+             }\n",
+        ),
+        (
+            "src/app/Impl.kt",
+            "package app\n\
+             class Plain : Adapter() {\n\
+             \x20 override fun read(): Int = 1\n\
+             \x20 override fun write(v: Int) {}\n\
+             }\n\
+             fun run(a: Adapter, p: Plain) {\n\
+             \x20 a.read()\n\
+             \x20 a.write(1)\n\
+             \x20 p.read()\n\
+             \x20 p.lenient()\n\
+             }\n",
+        ),
+    ]);
+    // On the abstract type the call is of the method declared there.
+    assert_target(
+        &calls,
+        "src/app/Impl.kt",
+        7,
+        "a.read",
+        "src/app/Base.kt:Source.read",
+    );
+    assert_target(
+        &calls,
+        "src/app/Impl.kt",
+        8,
+        "a.write",
+        "src/app/Base.kt:Adapter.write",
+    );
+    // On the subclass it is the override, or what it inherits.
+    assert_target(
+        &calls,
+        "src/app/Impl.kt",
+        9,
+        "p.read",
+        "src/app/Impl.kt:Plain.read",
+    );
+    assert_target(
+        &calls,
+        "src/app/Impl.kt",
+        10,
+        "p.lenient",
+        "src/app/Base.kt:Adapter.lenient",
+    );
+}
+
+#[test]
+fn is_checks_give_the_receiver_its_narrowed_type() {
+    let calls = index(&[(
+        "src/A.kt",
+        "package app\n\
+         open class Shape { fun area(): Int = 0 }\n\
+         class Circle : Shape() { fun radius(): Int = 1 }\n\
+         class Square : Shape() { fun side(): Int = 1 }\n\
+         fun run(s: Shape, t: Shape) {\n\
+         \x20 if (s is Circle) s.radius()\n\
+         \x20 when (s) {\n\
+         \x20   is Square -> s.side()\n\
+         \x20   else -> s.area()\n\
+         \x20 }\n\
+         \x20 if (t !is Circle) return\n\
+         \x20 t.radius()\n\
+         \x20 t.area()\n\
+         }\n",
+    )]);
+    assert_target(&calls, "src/A.kt", 6, "s.radius", "src/A.kt:Circle.radius");
+    assert_target(&calls, "src/A.kt", 8, "s.side", "src/A.kt:Square.side");
+    assert_target(&calls, "src/A.kt", 9, "s.area", "src/A.kt:Shape.area");
+    assert_target(&calls, "src/A.kt", 12, "t.radius", "src/A.kt:Circle.radius");
+    // The declared type's own members stay reachable.
+    assert_target(&calls, "src/A.kt", 13, "t.area", "src/A.kt:Shape.area");
+}
+
+#[test]
+fn elements_of_collections_and_parts_of_data_classes() {
+    let calls = index(&[(
+        "src/A.kt",
+        "package app\n\
+         class Item { fun go() {} }\n\
+         data class Entry(val key: String, val item: Item)\n\
+         fun run(items: List<Item>, array: Array<Item>, byName: Map<String, Item>, e: Entry) {\n\
+         \x20 for (item in items) item.go()\n\
+         \x20 items[0].go()\n\
+         \x20 array[1].go()\n\
+         \x20 for ((name, item) in byName) item.go()\n\
+         \x20 val (key, held) = e\n\
+         \x20 held.go()\n\
+         \x20 items.first().go()\n\
+         \x20 listOf(Item()).first().go()\n\
+         }\n",
+    )]);
+    assert_target(&calls, "src/A.kt", 5, "item.go", "src/A.kt:Item.go");
+    assert_target(&calls, "src/A.kt", 6, "items[0].go", "src/A.kt:Item.go");
+    assert_target(&calls, "src/A.kt", 7, "array[1].go", "src/A.kt:Item.go");
+    assert_target(&calls, "src/A.kt", 8, "item.go", "src/A.kt:Item.go");
+    assert_target(&calls, "src/A.kt", 10, "held.go", "src/A.kt:Item.go");
+    assert_target(
+        &calls,
+        "src/A.kt",
+        11,
+        "items.first().go",
+        "src/A.kt:Item.go",
+    );
+    assert_target(
+        &calls,
+        "src/A.kt",
+        12,
+        "listOf(Item()).first().go",
+        "src/A.kt:Item.go",
+    );
+}
+
+#[test]
+fn enum_entries_and_type_aliases() {
+    let calls = index(&[(
+        "src/A.kt",
+        "package app\n\
+         enum class Token {\n\
+         \x20 A,\n\
+         \x20 B {\n\
+         \x20   override fun label(): String = shared()\n\
+         \x20 };\n\
+         \x20 open fun label(): String = \"t\"\n\
+         \x20 fun shared(): String = \"s\"\n\
+         }\n\
+         class Db { fun query() {} }\n\
+         typealias Store = Db\n\
+         fun run(store: Store, token: Token) {\n\
+         \x20 Token.A.label()\n\
+         \x20 token.shared()\n\
+         \x20 store.query()\n\
+         \x20 Token.valueOf(\"A\")\n\
+         }\n",
+    )]);
+    // An entry's body is a subclass of the enum.
+    assert_target(&calls, "src/A.kt", 5, "shared", "src/A.kt:Token.shared");
+    assert_target(
+        &calls,
+        "src/A.kt",
+        13,
+        "Token.A.label",
+        "src/A.kt:Token.label",
+    );
+    assert_target(
+        &calls,
+        "src/A.kt",
+        14,
+        "token.shared",
+        "src/A.kt:Token.shared",
+    );
+    assert_target(&calls, "src/A.kt", 15, "store.query", "src/A.kt:Db.query");
+    assert_unlinked(&calls, "src/A.kt", 16, "Token.valueOf", "external");
+}
+
+#[test]
+fn a_generic_function_returns_what_its_arguments_fix() {
+    let calls = index(&[(
+        "src/A.kt",
+        "package app\n\
+         class Db { fun query() {} }\n\
+         class Box<T>(val value: T) { fun get(): T = value }\n\
+         fun <T> known(value: T?): T = value!!\n\
+         fun <T> made(): T = TODO()\n\
+         fun run(maybe: Db?, boxed: Box<Db>) {\n\
+         \x20 known(maybe).query()\n\
+         \x20 made<Db>().query()\n\
+         \x20 boxed.get().query()\n\
+         \x20 boxed.value.query()\n\
+         \x20 made().query()\n\
+         }\n",
+    )]);
+    assert_target(
+        &calls,
+        "src/A.kt",
+        7,
+        "known(maybe).query",
+        "src/A.kt:Db.query",
+    );
+    assert_target(
+        &calls,
+        "src/A.kt",
+        8,
+        "made<Db>().query",
+        "src/A.kt:Db.query",
+    );
+    assert_target(
+        &calls,
+        "src/A.kt",
+        9,
+        "boxed.get().query",
+        "src/A.kt:Db.query",
+    );
+    assert_target(
+        &calls,
+        "src/A.kt",
+        10,
+        "boxed.value.query",
+        "src/A.kt:Db.query",
+    );
+    // Nothing fixes `T` here.
+    assert_unlinked(&calls, "src/A.kt", 11, "made().query", "unknown");
+}
+
+// ---------------------------------------------------------------------------
+// Extension functions
+// ---------------------------------------------------------------------------
+
+#[test]
+fn an_extension_is_found_by_the_receiver_type() {
+    let calls = index(&[
+        (
+            "src/app/Ext.kt",
+            "package app\n\
+             import java.lang.reflect.Type\n\
+             open class Shape\n\
+             class Circle : Shape()\n\
+             fun Shape.describe(): String = \"s\"\n\
+             fun Type.canonical(): Type = this\n\
+             fun String.shout(): String = this\n\
+             fun Int.shout(): String = \"\"\n\
+             fun Any?.orNothing() {}\n",
+        ),
+        (
+            "src/app/Main.kt",
+            "package app\n\
+             import java.lang.reflect.Type\n\
+             fun run(c: Circle, t: Type, kind: Class<String>, s: String, n: Int, q: Circle?) {\n\
+             \x20 c.describe()\n\
+             \x20 t.canonical()\n\
+             \x20 kind.canonical()\n\
+             \x20 s.shout()\n\
+             \x20 n.shout()\n\
+             \x20 \"a\".shout()\n\
+             \x20 q.orNothing()\n\
+             \x20 q?.describe()\n\
+             \x20 s.describe()\n\
+             }\n",
+        ),
+    ]);
+    let main = "src/app/Main.kt";
+    // Declared for a supertype of the receiver.
+    assert_target(&calls, main, 4, "c.describe", "src/app/Ext.kt:describe");
+    assert_eq!(
+        call(&calls, main, 4, "c.describe").resolution,
+        "receiver_type"
+    );
+    // Declared for a type from outside the repository.
+    assert_target(&calls, main, 5, "t.canonical", "src/app/Ext.kt:canonical");
+    // A `Class` is a `Type`.
+    assert_target(
+        &calls,
+        main,
+        6,
+        "kind.canonical",
+        "src/app/Ext.kt:canonical",
+    );
+    // Two extensions of one name are told apart by the receiver: see
+    // `extensions_of_one_name_are_told_apart_by_the_receiver`.
+    assert_target(&calls, main, 10, "q.orNothing", "src/app/Ext.kt:orNothing");
+    assert_target(&calls, main, 11, "q?.describe", "src/app/Ext.kt:describe");
+    // A `String` is not a `Shape`.
+    assert!(call(&calls, main, 12, "s.describe").target.is_none());
+}
+
+#[test]
+fn extensions_of_one_name_are_told_apart_by_the_receiver() {
+    let rows = sqlite_lines(&[(
+        "src/A.kt",
+        "package app\n\
+         fun String.shout(): String = this\n\
+         fun Int.shout(): String = \"\"\n\
+         fun CharSequence.size(): Int = 0\n\
+         fun Any.size(): Int = 1\n\
+         fun run(s: String, n: Int, other: Thing) {\n\
+         \x20 s.shout()\n\
+         \x20 n.shout()\n\
+         \x20 \"a\".shout()\n\
+         \x20 1.shout()\n\
+         \x20 s.size()\n\
+         \x20 n.size()\n\
+         }\n",
+    )]);
+    assert_eq!(
+        rows,
+        [
+            (7, Some(2)),
+            (8, Some(3)),
+            (9, Some(2)),
+            (10, Some(3)),
+            // A `String` is a `CharSequence`, the narrower of the two.
+            (11, Some(4)),
+            (12, Some(5)),
+        ]
+    );
+}
+
+#[test]
+fn a_member_wins_over_an_extension_of_the_same_name() {
+    let calls = index(&[(
+        "src/A.kt",
+        "package app\n\
+         class Db { fun close() {} }\n\
+         fun Db.close() {}\n\
+         fun Db.flush() {}\n\
+         fun run(db: Db) {\n\
+         \x20 db.close()\n\
+         \x20 db.flush()\n\
+         }\n",
+    )]);
+    assert_target(&calls, "src/A.kt", 6, "db.close", "src/A.kt:Db.close");
+    assert_target(&calls, "src/A.kt", 7, "db.flush", "src/A.kt:flush");
+}
+
+#[test]
+fn inside_an_extension_its_receiver_is_this() {
+    let calls = index(&[(
+        "src/A.kt",
+        "package app\n\
+         class Db { fun query() {}; fun close() {} }\n\
+         fun Db.reset() {\n\
+         \x20 query()\n\
+         \x20 this.close()\n\
+         \x20 again()\n\
+         }\n\
+         fun Db.again() {}\n\
+         val Db.fresh: Db get() { reset(); return this }\n\
+         class App(val db: Db) {\n\
+         \x20 fun run() { db.again(); db.fresh.query() }\n\
+         }\n",
+    )]);
+    assert_target(&calls, "src/A.kt", 4, "query", "src/A.kt:Db.query");
+    assert_target(&calls, "src/A.kt", 5, "this.close", "src/A.kt:Db.close");
+    assert_target(&calls, "src/A.kt", 6, "again", "src/A.kt:again");
+    assert_target(&calls, "src/A.kt", 9, "reset", "src/A.kt:reset");
+    assert_target(&calls, "src/A.kt", 11, "db.again", "src/A.kt:again");
+    // An extension property gives the receiver of the next call its type.
+    assert_target(
+        &calls,
+        "src/A.kt",
+        11,
+        "db.fresh.query",
+        "src/A.kt:Db.query",
+    );
+}
+
+#[test]
+fn an_extension_whose_receiver_cannot_be_compared_is_not_linked() {
+    // `Buffered` comes from a library; whether it is a `Source` cannot be
+    // read from the repository.
+    let calls = index(&[(
+        "src/A.kt",
+        "package app\n\
+         import okio.Buffered\n\
+         import okio.Source\n\
+         fun Source.drain() {}\n\
+         fun run(b: Buffered, s: Source) {\n\
+         \x20 b.drain()\n\
+         \x20 s.drain()\n\
+         }\n",
+    )]);
+    assert_unlinked(&calls, "src/A.kt", 6, "b.drain", "unknown");
+    assert_target(&calls, "src/A.kt", 7, "s.drain", "src/A.kt:drain");
+}
+
+// ---------------------------------------------------------------------------
+// Lambdas
+// ---------------------------------------------------------------------------
+
+#[test]
+fn lambda_parameters_take_their_type_from_the_call() {
+    let calls = index(&[(
+        "src/A.kt",
+        "package app\n\
+         class Item { fun go() {}; fun child(): Item = this }\n\
+         fun each(item: Item, block: (Item) -> Unit) { block(item) }\n\
+         fun run(item: Item, items: List<Item>) {\n\
+         \x20 item.let { it.go() }\n\
+         \x20 item.also { other -> other.go() }\n\
+         \x20 items.forEach { it.go() }\n\
+         \x20 items.forEachIndexed { index, each -> each.go() }\n\
+         \x20 each(item) { it.go() }\n\
+         \x20 item.let { it.child() }.go()\n\
+         }\n",
+    )]);
+    assert_target(&calls, "src/A.kt", 5, "it.go", "src/A.kt:Item.go");
+    assert_target(&calls, "src/A.kt", 6, "other.go", "src/A.kt:Item.go");
+    assert_target(&calls, "src/A.kt", 7, "it.go", "src/A.kt:Item.go");
+    assert_target(&calls, "src/A.kt", 8, "each.go", "src/A.kt:Item.go");
+    // A function of the repository declares what its lambda takes.
+    assert_target(&calls, "src/A.kt", 9, "it.go", "src/A.kt:Item.go");
+    // `let` gives what its lambda gives.
+    assert_target(
+        &calls,
+        "src/A.kt",
+        10,
+        "item.let{it.child()}.go",
+        "src/A.kt:Item.go",
+    );
+}
+
+#[test]
+fn a_lambda_with_a_receiver_makes_that_receiver_this() {
+    let calls = index(&[(
+        "src/A.kt",
+        "package app\n\
+         class Builder { fun add(n: Int) {}; fun build() {} }\n\
+         fun build(block: Builder.() -> Unit) { Builder().block() }\n\
+         class App {\n\
+         \x20 fun add(n: Int) {}\n\
+         \x20 fun own() {}\n\
+         \x20 fun run(b: Builder) {\n\
+         \x20   b.apply { add(1) }\n\
+         \x20   with(b) { add(2) }\n\
+         \x20   build { add(3) }\n\
+         \x20   b.apply { own() }\n\
+         \x20   b.also { add(4) }\n\
+         \x20 }\n\
+         }\n",
+    )]);
+    let builder_add = "src/A.kt:Builder.add";
+    assert_target(&calls, "src/A.kt", 8, "add", builder_add);
+    assert_target(&calls, "src/A.kt", 9, "add", builder_add);
+    assert_target(&calls, "src/A.kt", 10, "add", builder_add);
+    // What the receiver does not have is looked up further out.
+    assert_target(&calls, "src/A.kt", 11, "own", "src/A.kt:App.own");
+    // `also` has no receiver: `add` is the class's own.
+    assert_target(&calls, "src/A.kt", 12, "add", "src/A.kt:App.add");
+}
+
+#[test]
+fn a_name_the_receiver_of_a_lambda_may_define_is_not_linked_further_out() {
+    let calls = index(&[(
+        "src/A.kt",
+        "package app\n\
+         import lib.Canvas\n\
+         fun describe(n: Int): Int = n\n\
+         class App {\n\
+         \x20 fun add(n: Int) {}\n\
+         \x20 fun draw() {}\n\
+         \x20 fun run(canvas: Canvas) {\n\
+         \x20   val built = buildList { add(describe(1)) }\n\
+         \x20   canvas.apply { draw() }\n\
+         \x20   add(2)\n\
+         \x20 }\n\
+         }\n",
+    )]);
+    // `add` inside `buildList` is the list's.
+    assert_unlinked(&calls, "src/A.kt", 8, "add", "external");
+    // A list has no `describe`: that one is the file's.
+    assert_target(&calls, "src/A.kt", 8, "describe", "src/A.kt:describe");
+    // `Canvas` is a library type: it may have a `draw` of its own.
+    assert_unlinked(&calls, "src/A.kt", 9, "draw", "unknown");
+    assert_target(&calls, "src/A.kt", 10, "add", "src/A.kt:App.add");
+}
+
+// ---------------------------------------------------------------------------
+// Overloads
+// ---------------------------------------------------------------------------
+
+#[test]
+fn overloads_are_told_apart_by_argument_count_and_names() {
+    let rows = sqlite_lines(&[(
+        "src/A.kt",
+        "package app\n\
+         class W {\n\
+         \x20 fun put(a: Int) {}\n\
+         \x20 fun put(a: Int, b: Int) {}\n\
+         \x20 fun put(a: Int, b: Int, c: Int = 0, d: Int = 0) {}\n\
+         \x20 fun opt(a: Int, flag: Boolean = false) {}\n\
+         \x20 fun opt(a: Int, name: String = \"\", extra: Int = 0) {}\n\
+         }\n\
+         fun run(w: W) {\n\
+         \x20 w.put(1)\n\
+         \x20 w.put(1, 2)\n\
+         \x20 w.put(1, 2, 3)\n\
+         \x20 w.opt(1, name = \"n\")\n\
+         \x20 w.put()\n\
+         }\n",
+    )]);
+    assert_eq!(
+        rows,
+        [
+            (10, Some(3)),
+            // Two arguments: the overload that needs no default values.
+            (11, Some(4)),
+            (12, Some(5)),
+            // Only one `opt` has a parameter called `name`.
+            (13, Some(7)),
+            // No overload takes no arguments.
+            (14, None),
+        ]
+    );
+}
+
+/// For each call of a fixture, its line and the line its target starts on.
+fn sqlite_lines(files: &[(&str, &str)]) -> Vec<(u32, Option<u32>)> {
+    use ariadne::config::RepoConfig;
+    use ariadne::db::Database;
+    use ariadne::pipeline::run_full_pipeline;
+    let dir = tempfile::tempdir().expect("temp dir");
+    for (path, content) in files {
+        let full = dir.path().join(path);
+        std::fs::create_dir_all(full.parent().unwrap()).unwrap();
+        std::fs::write(full, content).unwrap();
+    }
+    let db = Database::open_in_memory().expect("in-memory db");
+    run_full_pipeline(&db, dir.path(), &RepoConfig::default()).expect("pipeline");
+    let mut stmt = db
+        .conn()
+        .prepare(
+            "SELECT c.line, t.line_start FROM calls c
+             LEFT JOIN symbols t ON t.id = c.callee_symbol_id
+             ORDER BY c.line, c.col",
+        )
+        .unwrap();
+    let rows = stmt
+        .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))
+        .unwrap();
+    rows.map(Result::unwrap).collect()
+}
+
+#[test]
+fn overloads_are_told_apart_by_argument_types_that_can_be_read() {
+    let rows = sqlite_lines(&[(
+        "src/A.kt",
+        "package app\n\
+         import java.lang.reflect.Type\n\
+         class Shape\n\
+         class W {\n\
+         \x20 fun value(v: String) {}\n\
+         \x20 fun value(v: Boolean) {}\n\
+         \x20 fun value(v: Long) {}\n\
+         \x20 fun value(v: Shape) {}\n\
+         \x20 fun of(t: Type) {}\n\
+         \x20 fun of(t: Class<*>) {}\n\
+         \x20 fun of(t: Set<String>) {}\n\
+         }\n\
+         fun run(w: W, s: String, shape: Shape, t: Type, known: Set<String>) {\n\
+         \x20 w.value(s)\n\
+         \x20 w.value(\"text\")\n\
+         \x20 w.value(true)\n\
+         \x20 w.value(42)\n\
+         \x20 w.value(shape)\n\
+         \x20 w.value(s.length > 1)\n\
+         \x20 w.value(s.toString())\n\
+         \x20 w.of(t)\n\
+         \x20 w.of(String::class.java)\n\
+         \x20 w.of(known)\n\
+         \x20 w.of(setOf(\"a\"))\n\
+         }\n",
+    )]);
+    assert_eq!(
+        rows,
+        [
+            (14, Some(5)),
+            (15, Some(5)),
+            (16, Some(6)),
+            (17, Some(7)),
+            (18, Some(8)),
+            (19, Some(6)),
+            (20, Some(5)),
+            (20, None),
+            // A `Type` is not a `Class`; a `Class` is both, and `Class` is
+            // the narrower parameter.
+            (21, Some(9)),
+            (22, Some(10)),
+            (23, Some(11)),
+            (24, Some(11)),
+            (24, None),
+        ]
+    );
+}
+
+#[test]
+fn overloads_that_the_arguments_cannot_tell_apart_stay_ambiguous() {
+    let calls = index(&[(
+        "src/A.kt",
+        "package app\n\
+         class W {\n\
+         \x20 fun value(v: String) {}\n\
+         \x20 fun value(v: Boolean) {}\n\
+         \x20 fun maybe(v: Boolean) {}\n\
+         \x20 fun maybe(v: Boolean?) {}\n\
+         }\n\
+         fun run(w: W, flag: Boolean, perhaps: Boolean?) {\n\
+         \x20 w.value(mystery())\n\
+         \x20 w.maybe(flag)\n\
+         \x20 w.maybe(perhaps)\n\
+         }\n",
+    )]);
+    assert_unlinked(&calls, "src/A.kt", 9, "w.value", "ambiguous");
+    // A value that cannot be null takes the narrower overload.
+    assert!(call(&calls, "src/A.kt", 10, "w.maybe").target.is_some());
+    // One that may be null may have been checked: either could be meant.
+    assert_unlinked(&calls, "src/A.kt", 11, "w.maybe", "ambiguous");
+}
+
+#[test]
+fn vararg_and_trailing_lambda_overloads() {
+    let rows = sqlite_lines(&[(
+        "src/A.kt",
+        "package app\n\
+         class W {\n\
+         \x20 fun of(a: String, b: String) {}\n\
+         \x20 fun of(a: String, vararg rest: String) {}\n\
+         \x20 fun run(block: () -> Unit) {}\n\
+         \x20 fun run(name: String) {}\n\
+         }\n\
+         fun go(w: W) {\n\
+         \x20 w.of(\"a\", \"b\")\n\
+         \x20 w.of(\"a\", \"b\", \"c\")\n\
+         \x20 w.of(\"a\")\n\
+         \x20 w.run { }\n\
+         \x20 w.run(\"n\")\n\
+         }\n",
+    )]);
+    assert_eq!(
+        rows,
+        [
+            (9, Some(3)),
+            (10, Some(4)),
+            (11, Some(4)),
+            (12, Some(5)),
+            (13, Some(6)),
+        ]
+    );
+}
+
+// ---------------------------------------------------------------------------
+// Labels
+// ---------------------------------------------------------------------------
+
+#[test]
+fn library_calls_are_external() {
+    let calls = index(&[(
+        "src/A.kt",
+        "package app\n\
+         import okio.Buffer\n\
+         class Db { fun size(): Int = 0 }\n\
+         fun run(names: List<String>, text: String, buffer: Buffer, db: Db) {\n\
+         \x20 println(text)\n\
+         \x20 names.size()\n\
+         \x20 text.trim()\n\
+         \x20 buffer.size()\n\
+         \x20 kotlin.math.max(1, 2)\n\
+         \x20 db.toString()\n\
+         \x20 db.let { it }\n\
+         }\n",
+    )]);
+    assert_unlinked(&calls, "src/A.kt", 5, "println", "external");
+    // `size` is the repository's name too, but not on a `List` or a `Buffer`.
+    assert_unlinked(&calls, "src/A.kt", 6, "names.size", "external");
+    assert_unlinked(&calls, "src/A.kt", 7, "text.trim", "external");
+    assert_unlinked(&calls, "src/A.kt", 8, "buffer.size", "external");
+    assert_unlinked(&calls, "src/A.kt", 9, "kotlin.math.max", "external");
+    assert_unlinked(&calls, "src/A.kt", 10, "db.toString", "external");
+    assert_unlinked(&calls, "src/A.kt", 11, "db.let", "external");
+}
+
+#[test]
+fn a_call_of_a_function_value_is_local() {
+    let calls = index(&[(
+        "src/A.kt",
+        "package app\n\
+         class App(val onDone: () -> Unit) {\n\
+         \x20 fun run(block: (Int) -> Unit) {\n\
+         \x20   val twice = { n: Int -> n * 2 }\n\
+         \x20   block(1)\n\
+         \x20   twice(2)\n\
+         \x20   onDone()\n\
+         \x20 }\n\
+         }\n",
+    )]);
+    assert_unlinked(&calls, "src/A.kt", 5, "block", "local");
+    assert_unlinked(&calls, "src/A.kt", 6, "twice", "local");
+    assert_unlinked(&calls, "src/A.kt", 7, "onDone", "local");
+}
+
+#[test]
+fn a_local_value_does_not_hide_a_function_it_cannot_be() {
+    let calls = index(&[(
+        "src/A.kt",
+        "package app\n\
+         class Adapter\n\
+         fun adapter(n: Int): Adapter = Adapter()\n\
+         fun run() {\n\
+         \x20 val adapter = adapter(1)\n\
+         \x20 adapter(2)\n\
+         }\n",
+    )]);
+    assert_target(&calls, "src/A.kt", 5, "adapter", "src/A.kt:adapter");
+    // The local is an `Adapter`, which cannot be called.
+    assert_target(&calls, "src/A.kt", 6, "adapter", "src/A.kt:adapter");
+}
+
+#[test]
+fn a_class_that_extends_a_library_class_inherits_from_outside() {
+    let calls = index(&[(
+        "src/A.kt",
+        "package app\n\
+         class Failure(message: String) : RuntimeException(message) {\n\
+         \x20 fun explain() {}\n\
+         \x20 fun run() {\n\
+         \x20   explain()\n\
+         \x20   printStackTrace()\n\
+         \x20 }\n\
+         }\n\
+         fun handle(f: Failure) {\n\
+         \x20 f.explain()\n\
+         \x20 f.printStackTrace()\n\
+         }\n",
+    )]);
+    assert_target(&calls, "src/A.kt", 5, "explain", "src/A.kt:Failure.explain");
+    assert_unlinked(&calls, "src/A.kt", 6, "printStackTrace", "external");
+    assert_target(
+        &calls,
+        "src/A.kt",
+        10,
+        "f.explain",
+        "src/A.kt:Failure.explain",
+    );
+    assert_unlinked(&calls, "src/A.kt", 11, "f.printStackTrace", "external");
+}
+
+#[test]
+fn a_name_only_another_language_defines_is_not_called_external() {
+    let calls = index(&[
+        (
+            "src/app/Legacy.java",
+            "package app;\npublic class Legacy { public static void migrate() {} }\n",
+        ),
+        (
+            "src/app/Main.kt",
+            "package app\nfun run(l: Legacy) {\n  l.migrate()\n  Legacy()\n}\n",
+        ),
+    ]);
+    // The Kotlin resolver does not read Java: it must not claim the call
+    // leaves the repository.
+    assert_unlinked(&calls, "src/app/Main.kt", 3, "l.migrate", "unknown");
+    assert_unlinked(&calls, "src/app/Main.kt", 4, "Legacy", "unknown");
+}

@@ -8,6 +8,8 @@
 
 pub(crate) mod ecma;
 pub mod generic;
+mod kotlin;
+mod kotlin_std;
 pub mod macros;
 pub mod model;
 pub mod pymod;
@@ -178,6 +180,11 @@ pub fn resolve_calls(db: &Database) -> anyhow::Result<()> {
         .iter()
         .any(|f| f.language == Some(Language::Swift));
     let swift = has_swift.then(|| swift::SwiftResolver::new(&model));
+    let has_kotlin = model
+        .files
+        .iter()
+        .any(|f| f.language == Some(Language::Kotlin));
+    let kotlin = has_kotlin.then(|| kotlin::KotlinResolver::new(&model));
     let generic = generic::GenericResolver::new(&model);
 
     let mut stmt = conn.prepare(
@@ -204,6 +211,10 @@ pub fn resolve_calls(db: &Database) -> anyhow::Result<()> {
             },
             Some(Language::Swift) if call.structured => match &swift {
                 Some(swift) => swift.resolve(call),
+                None => generic.resolve(call),
+            },
+            Some(Language::Kotlin) if call.structured => match &kotlin {
+                Some(kotlin) => kotlin.resolve(call),
                 None => generic.resolve(call),
             },
             _ => generic.resolve(call),
