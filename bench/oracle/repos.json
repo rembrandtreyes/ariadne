@@ -51,6 +51,105 @@
       "write": {
         "pyrightconfig.json": "{\"extraPaths\": [\"src\"]}\n"
       }
+    },
+    {
+      "name": "fd",
+      "set": "holdout",
+      "language": "rust",
+      "url": "https://github.com/sharkdp/fd",
+      "ref": "v10.5.2",
+      "indexer": "rust-analyzer",
+      "commit": "b2a287b3993768e0ec52f0852916917f23fb2a38"
+    },
+    {
+      "name": "ky",
+      "set": "holdout",
+      "language": "typescript",
+      "url": "https://github.com/sindresorhus/ky",
+      "ref": "v2.2.0",
+      "indexer": "@sourcegraph/scip-typescript@0.6.2",
+      "project": "tsconfig.json",
+      "prepare": [
+        [
+          "npm",
+          "install",
+          "--ignore-scripts",
+          "--no-audit",
+          "--no-fund",
+          "--silent"
+        ]
+      ],
+      "commit": "3541888878c4d303a8bc2ad61815f4e048f55a5d"
+    },
+    {
+      "name": "requests",
+      "set": "holdout",
+      "language": "python",
+      "url": "https://github.com/psf/requests",
+      "ref": "v2.34.2",
+      "indexer": "@sourcegraph/scip-python@0.6.8",
+      "pip": [
+        "urllib3",
+        "certifi",
+        "idna",
+        "charset_normalizer",
+        "pytest"
+      ],
+      "write": {
+        "pyrightconfig.json": "{\"extraPaths\": [\"src\"]}\n"
+      },
+      "commit": "6e83187b8feb273ed4c6cdab5efd8d54901dfab3"
+    },
+    {
+      "name": "just",
+      "set": "blind",
+      "language": "rust",
+      "url": "https://github.com/casey/just",
+      "ref": "1.59.0",
+      "commit": "86955cf7350674082802c8e886f36769537e0d22",
+      "indexer": "rust-analyzer"
+    },
+    {
+      "name": "immer",
+      "set": "blind",
+      "language": "typescript",
+      "url": "https://github.com/immerjs/immer",
+      "ref": "v11.2.13",
+      "commit": "1068cee9d15a71201f731778c60d24aa826f669d",
+      "indexer": "@sourcegraph/scip-typescript@0.6.2",
+      "project": "tsconfig.oracle.json",
+      "prepare": [
+        [
+          "npx",
+          "-y",
+          "yarn@1.22.22",
+          "install",
+          "--ignore-scripts",
+          "--frozen-lockfile",
+          "--silent"
+        ]
+      ],
+      "write": {
+        "tsconfig.oracle.json": "{\"extends\": \"./tsconfig.json\", \"files\": [], \"include\": [\"src\"]}\n"
+      }
+    },
+    {
+      "name": "httpx",
+      "set": "blind",
+      "language": "python",
+      "url": "https://github.com/encode/httpx",
+      "ref": "0.29.0",
+      "commit": "c894c553dbbc6ecc25843d9ea8159a1e826f01d3",
+      "indexer": "@sourcegraph/scip-python@0.6.8",
+      "pip": [
+        "httpcore",
+        "certifi",
+        "idna",
+        "anyio",
+        "h11",
+        "pytest",
+        "sniffio"
+      ]
     }
   ]
 }

@@ -484,3 +484,120 @@ fn function_generated_by_a_macro_owns_the_calls_in_its_body() {
         "tests/tests.rs:setup",
     );
 }
+
+#[test]
+fn items_of_an_outside_iterator_are_not_assumed_from_its_first_argument() {
+    // `btree_map::Values<K, V>` yields `V`. Taking the first type argument
+    // made the item `&str`, and methods on it were labelled external.
+    let calls = index(&[(
+        "src/lib.rs",
+        "use std::collections::{btree_map, BTreeMap};\n\
+         \n\
+         pub struct Alias {\n\
+         \x20   public: bool,\n\
+         }\n\
+         \n\
+         impl Alias {\n\
+         \x20   pub fn is_public(&self) -> bool {\n\
+         \x20       self.public\n\
+         \x20   }\n\
+         }\n\
+         \n\
+         pub struct Table<'k> {\n\
+         \x20   map: BTreeMap<&'k str, Alias>,\n\
+         }\n\
+         \n\
+         impl<'k> Table<'k> {\n\
+         \x20   pub fn values(&self) -> btree_map::Values<'_, &'k str, Alias> {\n\
+         \x20       self.map.values()\n\
+         \x20   }\n\
+         \x20   pub fn stream(&self) -> other::Stream<&'k str, Alias> {\n\
+         \x20       todo!()\n\
+         \x20   }\n\
+         }\n\
+         \n\
+         pub fn count(table: &Table) -> usize {\n\
+         \x20   table.values().filter(|alias| alias.is_public()).count()\n\
+         }\n\
+         \n\
+         pub fn each(table: &Table) {\n\
+         \x20   for alias in table.values() {\n\
+         \x20       alias.is_public();\n\
+         \x20   }\n\
+         \x20   for item in table.stream() {\n\
+         \x20       item.is_public();\n\
+         \x20   }\n\
+         }\n",
+    )]);
+    assert_target(
+        &calls,
+        "src/lib.rs",
+        27,
+        "is_public",
+        "src/lib.rs:Alias::is_public",
+    );
+    assert_target(
+        &calls,
+        "src/lib.rs",
+        32,
+        "is_public",
+        "src/lib.rs:Alias::is_public",
+    );
+    // Which argument of an unfamiliar type is its item is not known.
+    assert_unlinked(&calls, "src/lib.rs", 35, "is_public", "unknown");
+}
+
+#[test]
+fn keyed_macro_arguments_are_walked_and_owned_by_the_generated_function() {
+    // `check! { name: x, color: f(), … }` reads like a struct literal. The
+    // calls in its values are real, and belong to the `fn x` it expands to.
+    let calls = index(&[(
+        "src/lib.rs",
+        "pub struct Color;\n\
+         impl Color {\n\
+         \x20   pub fn auto() -> Self {\n\
+         \x20       Color\n\
+         \x20   }\n\
+         }\n\
+         pub struct Path;\n\
+         impl Path {\n\
+         \x20   pub fn parse(_parts: &[&str]) -> Self {\n\
+         \x20       Path\n\
+         \x20   }\n\
+         }\n\
+         pub enum Sub {\n\
+         \x20   List { path: Path },\n\
+         }\n\
+         \n\
+         macro_rules! check {\n\
+         \x20   {\n\
+         \x20       name: $name:ident,\n\
+         \x20       color: $color:expr,\n\
+         \x20       $(sub: $sub:expr,)?\n\
+         \x20   } => {\n\
+         \x20       #[test]\n\
+         \x20       fn $name() {\n\
+         \x20           let _ = $color;\n\
+         \x20       }\n\
+         \x20   };\n\
+         }\n\
+         \n\
+         check! {\n\
+         \x20   name: color_default,\n\
+         \x20   color: Color::auto(),\n\
+         \x20   sub: Sub::List {\n\
+         \x20       path: Path::parse([\"bar\"].as_slice()),\n\
+         \x20   },\n\
+         }\n",
+    )]);
+    assert_target(&calls, "src/lib.rs", 32, "auto", "src/lib.rs:Color::auto");
+    assert_target(&calls, "src/lib.rs", 34, "parse", "src/lib.rs:Path::parse");
+    assert_eq!(
+        call(&calls, "src/lib.rs", 32, "auto").caller,
+        "color_default"
+    );
+    assert_eq!(
+        call(&calls, "src/lib.rs", 34, "parse").caller,
+        "color_default"
+    );
+}

@@ -26,6 +26,7 @@ Only the Python standard library is used.
 """
 
 import argparse
+import ast
 import bisect
 import collections
 import hashlib
@@ -161,6 +162,11 @@ def run_ariadne(binary, checkout):
 # --------------------------------------------------------------------------
 
 # A name written directly after one of these keywords is being defined.
+EXAMPLE_LIMIT = 40
+
+# Verdicts on linked sites that are no judgement of the link.
+NOT_JUDGED = ("unverifiable", "oracle_contradicts_source")
+
 DEFINITION_KEYWORD = re.compile(r"(?:\bdef|\bclass|\bfn|\bfunction\*?)\s+$")
 
 _TS_FUNCTION_INIT = re.compile(
@@ -242,6 +248,7 @@ class Oracle:
             defs.sort(key=lambda d: (d[0], d[1]))
         self._function_like = {}
         self._ranges = {}
+        self._defined_names = None
 
     def _to_char_columns(self, doc):
         """Rewrite occurrence columns as character indexes.
@@ -299,6 +306,41 @@ class Oracle:
     def in_repo(self, key):
         return key in self.definitions
 
+    def contradicts_source(self, path, occ, key):
+        """Does the compiler name a different definition than the one written?
+
+        scip-python resolves a name re-exported through `from .x import *`
+        to some other name of the starred module: `pkg.post(…)` comes back
+        as `pkg._api.get`. Such an occurrence says nothing about the call.
+        It is recognised by the compiler's symbol carrying a different name
+        than the identifier written, where the repository defines the
+        written name and the file has no alias (`as post`, `post = …`) that
+        would explain the difference.
+        """
+        if self.language != "python":
+            return False
+        symbol = key[1]
+        if scip.is_local(symbol):
+            return False
+        written = self.text(path, occ.line, occ.col, occ.end_col)
+        name = scip.descriptor_name(symbol)
+        if not written or not name or written == name:
+            return False
+        if self._defined_names is None:
+            self._defined_names = {
+                scip.descriptor_name(k[1]) for k in self.definitions if not scip.is_local(k[1])
+            }
+        if written not in self._defined_names:
+            return False
+        # `Foo(…)` recorded as `Foo#__init__` is the same definition.
+        if ("#%s#" % written) in "#" + symbol.rsplit("/", 1)[-1]:
+            return False
+        source = "\n".join(self.lines.get(path, ()))
+        alias = re.compile(
+            r"\bas\s+%s\b|^\s*%s\s*(?::[^=\n]*)?=[^=]" % (re.escape(written), re.escape(written)), re.M
+        )
+        return alias.search(source) is None
+
     def function_like(self, key):
         """Is this symbol a function or method defined in the repository?"""
         cached = self._function_like.get(key)
@@ -355,18 +397,20 @@ class Oracle:
                 return end > 0 and tail[end:].lstrip(" \t").startswith("(")
         return False
 
-    def _initializer_range(self, path, line, col):
+    def _initializer_range(self, path, line, col, declared=False):
         """Extent of `name = (…) => { … }` when the indexer gives no range.
 
         From the name to the end of the function body, found by matching
         brackets; an expression body ends at the first line break outside
-        brackets.
+        brackets. `declared` is a `function name(…) { … }` declaration: the
+        implementation that follows overload signatures gets no range from
+        the indexer either.
         """
         lines = self.lines.get(path)
         if lines is None:
             return None
         depth = 0
-        seen_arrow = False
+        seen_arrow = declared
         row, pos = line, col
         quote = None
         while row < len(lines) and row < line + 2000:
@@ -401,6 +445,40 @@ class Oracle:
             pos = 0
         return None
 
+    def _python_def_ranges(self, path):
+        """Extent of every `def` in a file, keyed by the position of its name.
+
+        The Python indexer gives a range to the first definition of a symbol
+        only, so the implementation that follows `@overload` stubs has none.
+        Python's own parser supplies it.
+        """
+        cached = self._ranges.get(path)
+        if cached is not None:
+            return cached
+        ranges = {}
+        lines = self.lines.get(path, [])
+        try:
+            tree = ast.parse("\n".join(lines))
+        except (SyntaxError, ValueError):
+            tree = None
+        if tree is not None:
+            for node in ast.walk(tree):
+                if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                    continue
+                row = node.lineno - 1
+                if row >= len(lines):
+                    continue
+                match = re.compile(r"def\s+" + re.escape(node.name) + r"\b").search(
+                    lines[row], node.col_offset
+                )
+                if match is None:
+                    continue
+                name_col = match.end() - len(node.name)
+                start = min([node.lineno] + [d.lineno for d in node.decorator_list]) - 1
+                ranges[(row, name_col)] = (start, 0, node.end_lineno - 1, node.end_col_offset)
+        self._ranges[path] = ranges
+        return ranges
+
     def enclosing_function(self, path, line, col):
         """Innermost function-like definition whose body contains the position."""
         best = None
@@ -413,8 +491,12 @@ class Oracle:
             if enclosing is None and self.language == "typescript":
                 cache = self._ranges.setdefault(path, {})
                 if (dline, dcol) not in cache:
-                    cache[(dline, dcol)] = self._initializer_range(path, dline, dcol)
+                    lines = self.lines.get(path, ())
+                    declared = dline < len(lines) and bool(DEFINITION_KEYWORD.search(lines[dline][:dcol]))
+                    cache[(dline, dcol)] = self._initializer_range(path, dline, dcol, declared)
                 enclosing = cache[(dline, dcol)]
+            elif enclosing is None and self.language == "python":
+                enclosing = self._python_def_ranges(path).get((dline, dcol))
             if enclosing is None:
                 continue
             sl, sc, el, ec = enclosing
@@ -585,6 +667,10 @@ def compare(oracle, ariadne):
         if call["candidates"] is not None and call["candidates"] != 1:
             tie_break += 1
         candidates = oracle_refs_at(call)
+        if candidates and all(oracle.contradicts_source(call["path"], occ, key) for _c, key, _t, occ in candidates):
+            site_verdicts["oracle_contradicts_source"] += 1
+            by_resolution[call["resolution"]]["oracle_contradicts_source"] += 1
+            continue
         if not candidates:
             site_verdicts["unverifiable"] += 1
             by_resolution[call["resolution"]]["unverifiable"] += 1
@@ -610,7 +696,7 @@ def compare(oracle, ariadne):
         by_resolution[call["resolution"]][verdict] += 1
         if verdict == "correct":
             edges_supported.add(edge)
-        elif len(examples[verdict]) < 40:
+        elif len(examples[verdict]) < EXAMPLE_LIMIT:
             target = ariadne.symbols.get(call["callee"], {})
             examples[verdict].append(
                 {
@@ -624,6 +710,7 @@ def compare(oracle, ariadne):
 
     # Oracle call sites and edges.
     oracle_sites = 0
+    contradictions = 0
     oracle_hits = 0
     oracle_edges = set()
     oracle_edges_hit = set()
@@ -635,6 +722,9 @@ def compare(oracle, ariadne):
                 continue
             key = oracle.key(path, occ.symbol)
             if not oracle.function_like(key) or not oracle.call_position(path, occ):
+                continue
+            if oracle.contradicts_source(path, occ, key):
+                contradictions += 1
                 continue
             oracle_sites += 1
             edge = (oracle.enclosing_function(path, occ.line, occ.col), key)
@@ -653,12 +743,12 @@ def compare(oracle, ariadne):
                 rows = exact or rows
                 label = rows[0]["resolution"] if rows else "no_row"
             miss_labels[label] += 1
-            if len(miss_examples[label]) < 40:
+            if len(miss_examples[label]) < EXAMPLE_LIMIT:
                 miss_examples[label].append(
                     {"site": f"{path}:{occ.line + 1}:{occ.col + 1}", "name": name, "oracle": key[1][-90:]}
                 )
 
-    judged_sites = sum(n for verdict, n in site_verdicts.items() if verdict != "unverifiable")
+    judged_sites = sum(n for verdict, n in site_verdicts.items() if verdict not in NOT_JUDGED)
     unlabelled = sum(
         n for label, n in miss_labels.items() if label not in HONEST_MISS_LABELS and not label.startswith("linked:")
     )
@@ -670,6 +760,7 @@ def compare(oracle, ariadne):
         "site_precision": ratio(site_verdicts["correct"], judged_sites),
         "site_recall": ratio(oracle_hits, oracle_sites),
         "oracle_call_sites": oracle_sites,
+        "oracle_sites_contradicting_source": contradictions,
         "ariadne_edges_judged": len(edges_judged),
         "ariadne_edges_supported": len(edges_supported),
         "oracle_edges": len(oracle_edges),
@@ -724,9 +815,10 @@ def print_report(name, language, report, seconds):
     print(f"  misses without honest label    {report['misses_without_honest_label']}   target 0")
     print(f"  site precision / recall        {pct(report['site_precision'])} / {pct(report['site_recall'])}")
     print(f"  site verdicts                  {report['site_verdicts']}")
+    print(f"  oracle sites set aside         {report['oracle_sites_contradicting_source']}   (compiler symbol contradicts the written name)")
     print("  linked sites by resolution:")
     for label, counts in report["by_resolution"].items():
-        judged = sum(n for verdict, n in counts.items() if verdict != "unverifiable")
+        judged = sum(n for verdict, n in counts.items() if verdict not in NOT_JUDGED)
         print(f"    {label:<26} correct {counts.get('correct', 0):>5} / judged {judged:>5}   {dict(counts)}")
     print("  missed oracle call sites by Ariadne label:")
     for label, n in report["misses_by_label"].items():
@@ -750,10 +842,12 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--binary", required=True, help="path to the ariadne binary under test")
     parser.add_argument("--lang", help="comma-separated languages (default: all in the set)")
-    parser.add_argument("--set", default="gate", help="repository set: gate or holdout")
+    parser.add_argument("--set", default="gate", help="repository set: gate, holdout or blind")
     parser.add_argument("--gate", action="store_true", help="exit 1 unless every target is met")
     parser.add_argument("--json", help="write the full report, with examples, to this file")
+    parser.add_argument("--examples", type=int, default=EXAMPLE_LIMIT, help="example sites kept per category")
     args = parser.parse_args()
+    globals()["EXAMPLE_LIMIT"] = args.examples
 
     with open(os.path.join(HERE, "repos.json")) as handle:
         repos = [r for r in json.load(handle)["repos"] if r["set"] == args.set]

@@ -196,3 +196,187 @@ fn nested_and_module_level_calls_are_recorded() {
     assert_eq!(nested.target.as_deref(), Some("app.py:inner"));
     assert_eq!(nested.caller, "<module>");
 }
+
+#[test]
+fn calls_inside_assignment_targets_are_recorded() {
+    // `d[f(x)] = v` calls `f`; so does `g().attr = v`. Calls written on
+    // the left of `=` used to be dropped.
+    let calls = index(&[(
+        "store.py",
+        "def key_for(name):\n\
+         \x20   return name\n\
+         \n\
+         def make():\n\
+         \x20   return {}\n\
+         \n\
+         class Store:\n\
+         \x20   def __init__(self):\n\
+         \x20       self.items = {}\n\
+         \n\
+         \x20   def put(self, name, value):\n\
+         \x20       self.items[key_for(name)] = value\n\
+         \x20       make()[name] = value\n\
+         \x20       make().attr = value\n\
+         \x20       self.items[key_for(name)] += value\n",
+    )]);
+    assert_target(&calls, "store.py", 12, "key_for", "store.py:key_for");
+    assert_target(&calls, "store.py", 13, "make", "store.py:make");
+    assert_target(&calls, "store.py", 14, "make", "store.py:make");
+    assert_target(&calls, "store.py", 15, "key_for", "store.py:key_for");
+}
+
+#[test]
+fn a_type_alias_stands_for_the_type_it_names() {
+    // `Body: TypeAlias = A | B` makes `Body` mean `A | B`. Read as a value
+    // of type `TypeAlias`, every method called through it was labelled
+    // external.
+    let calls = index(&[
+        (
+            "pkg/_types.py",
+            "from typing import Protocol, TypeAlias\n\
+             \n\
+             class SupportsRead(Protocol):\n\
+             \x20   def read(self) -> bytes: ...\n\
+             \n\
+             class Reader:\n\
+             \x20   def read(self) -> bytes:\n\
+             \x20       return b''\n\
+             \n\
+             Body: TypeAlias = bytes | str | SupportsRead | None\n\
+             Source: TypeAlias = Reader\n\
+             MaybeReader: TypeAlias = Reader | None\n",
+        ),
+        (
+            "pkg/models.py",
+            "from . import _types as _t\n\
+             \n\
+             class Prepared:\n\
+             \x20   body: _t.Body\n\
+             \x20   source: _t.Source\n\
+             \x20   reader: _t.MaybeReader\n\
+             \n\
+             def use(p: Prepared):\n\
+             \x20   p.body.read()\n\
+             \x20   p.source.read()\n\
+             \x20   p.reader.read()\n\
+             \x20   _t.Source().read()\n",
+        ),
+        ("pkg/__init__.py", ""),
+    ]);
+    // In-repo and outside types in one union: not provably either.
+    assert_unlinked(&calls, "pkg/models.py", 9, "p.body.read", "ambiguous");
+    assert_target(
+        &calls,
+        "pkg/models.py",
+        10,
+        "p.source.read",
+        "pkg/_types.py:Reader.read",
+    );
+    assert_target(
+        &calls,
+        "pkg/models.py",
+        11,
+        "p.reader.read",
+        "pkg/_types.py:Reader.read",
+    );
+    // An alias of one class is still that class when called.
+    assert_target(
+        &calls,
+        "pkg/models.py",
+        12,
+        "_t.Source().read",
+        "pkg/_types.py:Reader.read",
+    );
+}
+
+#[test]
+fn with_binds_what_the_context_manager_enters() {
+    // `with f() as x` binds what `__enter__` returns. For a
+    // `@contextmanager` generator that is the yielded value, not the
+    // iterator the function is annotated with.
+    let calls = index(&[(
+        "cm.py",
+        "import contextlib\n\
+         import typing\n\
+         \n\
+         class Response:\n\
+         \x20   def read(self) -> bytes:\n\
+         \x20       return b''\n\
+         \n\
+         class Session:\n\
+         \x20   def __enter__(self) -> 'Session':\n\
+         \x20       return self\n\
+         \x20   def __exit__(self, *args):\n\
+         \x20       pass\n\
+         \x20   def send(self) -> Response:\n\
+         \x20       return Response()\n\
+         \n\
+         class Plain:\n\
+         \x20   def close(self):\n\
+         \x20       pass\n\
+         \n\
+         @contextlib.contextmanager\n\
+         def stream() -> typing.Iterator[Response]:\n\
+         \x20   yield Response()\n\
+         \n\
+         def use():\n\
+         \x20   with stream() as response:\n\
+         \x20       response.read()\n\
+         \x20   with Session() as session:\n\
+         \x20       session.send()\n\
+         \x20   with Plain() as plain:\n\
+         \x20       plain.close()\n",
+    )]);
+    assert_target(&calls, "cm.py", 26, "response.read", "cm.py:Response.read");
+    assert_target(&calls, "cm.py", 28, "session.send", "cm.py:Session.send");
+    // `Plain` defines no `__enter__`, so what `plain` holds is not known.
+    assert_unlinked(&calls, "cm.py", 30, "plain.close", "unknown");
+}
+
+#[test]
+fn a_value_annotated_any_is_unknown_not_external() {
+    let calls = index(&[(
+        "eq.py",
+        "import typing\n\
+         \n\
+         class Params:\n\
+         \x20   def items(self):\n\
+         \x20       return []\n\
+         \x20   def same(self, other: typing.Any, thing: object) -> bool:\n\
+         \x20       return self.items() == other.items() or thing.items()\n",
+    )]);
+    assert_target(&calls, "eq.py", 7, "self.items", "eq.py:Params.items");
+    assert_unlinked(&calls, "eq.py", 7, "other.items", "unknown");
+    assert_unlinked(&calls, "eq.py", 7, "thing.items", "unknown");
+}
+
+#[test]
+fn a_method_returning_the_type_of_self_returns_the_receiver() {
+    // `def __enter__(self: T) -> T` is the pre-`Self` way to say "returns
+    // this object".
+    let calls = index(&[(
+        "client.py",
+        "import typing\n\
+         \n\
+         T = typing.TypeVar('T', bound='Client')\n\
+         \n\
+         class Client:\n\
+         \x20   def __enter__(self: T) -> T:\n\
+         \x20       return self\n\
+         \x20   def __exit__(self, *args):\n\
+         \x20       pass\n\
+         \x20   def request(self):\n\
+         \x20       pass\n\
+         \n\
+         def get():\n\
+         \x20   with Client() as client:\n\
+         \x20       return client.request()\n",
+    )]);
+    assert_target(
+        &calls,
+        "client.py",
+        15,
+        "client.request",
+        "client.py:Client.request",
+    );
+}

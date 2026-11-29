@@ -315,6 +315,14 @@ impl Walker {
         let flush = |current: &mut Vec<Node>, out: &mut Vec<Option<String>>| {
             let ident = match current.as_slice() {
                 [only] if only.kind() == "identifier" => Some(src.text(*only).to_string()),
+                // A keyed argument: `name: some_ident`.
+                [key, colon, value]
+                    if key.kind() == "identifier"
+                        && colon.kind() == ":"
+                        && value.kind() == "identifier" =>
+                {
+                    Some(src.text(*value).to_string())
+                }
                 _ => None,
             };
             out.push(ident);
@@ -1356,16 +1364,30 @@ impl Walker {
         }
         let open = text.as_bytes()[0];
         let inner = &text[1..text.len() - 1];
-        let (prefix, wrapped) = if open == b'{' {
+        let (mut prefix, mut wrapped) = if open == b'{' {
             let prefix = "fn __m()";
             (prefix, format!("{prefix}{{{inner}}}"))
         } else {
             let prefix = "fn __m(){__m";
             (prefix, format!("{prefix}({inner});}}"))
         };
-        let Some(tree) = self.parser.parse(&wrapped, None) else {
+        let Some(mut tree) = self.parser.parse(&wrapped, None) else {
             return TypeExpr::Unknown;
         };
+        let mut keyed = false;
+        if tree.root_node().has_error() {
+            // `key: value, …` arguments read as the body of a struct literal.
+            let struct_prefix = "fn __m(){__M";
+            let as_struct = format!("{struct_prefix}{{{inner}}};}}");
+            if let Some(struct_tree) = self.parser.parse(&as_struct, None) {
+                if !struct_tree.root_node().has_error() {
+                    prefix = struct_prefix;
+                    wrapped = as_struct;
+                    tree = struct_tree;
+                    keyed = true;
+                }
+            }
+        }
         let start = token_tree.start_position();
         let (row, col) = if start.row == 0 {
             (src.row_off, start.column as i64 + src.col_off)
@@ -1386,7 +1408,13 @@ impl Walker {
         };
         self.macro_depth += 1;
         let mut first = TypeExpr::Unknown;
-        if open == b'{' {
+        if keyed {
+            if let Some(fields) = find_kind(body, "struct_expression")
+                .and_then(|literal| literal.child_by_field_name("body"))
+            {
+                self.children(fields, &inner_src);
+            }
+        } else if open == b'{' {
             self.block(body, &inner_src);
         } else if let Some(call) = find_kind(body, "call_expression") {
             if let Some(args) = call.child_by_field_name("arguments") {

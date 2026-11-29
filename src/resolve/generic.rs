@@ -654,6 +654,15 @@ impl<'m> GenericResolver<'m> {
             if language == Some(Language::Go) && sym.kind == Kind::Method {
                 continue;
             }
+            // JavaScript and TypeScript rows that reach this resolver are
+            // references by bare name (`const a = b`, `<Component />`). Only
+            // a function or class is in scope that way: a method of an
+            // object literal is not, nor is a local of another function.
+            if matches!(language, Some(Language::JavaScript | Language::TypeScript))
+                && (sym.kind == Kind::Method || !(sym.kind.is_callable() || sym.kind.is_type()))
+            {
+                continue;
+            }
             match sym.parent {
                 None => top.push(s),
                 Some(parent) => {

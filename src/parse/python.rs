@@ -182,10 +182,15 @@ impl<'a> Walker<'a> {
                 }
             }
             "with_statement" => {
+                let enter = if node.child(0).is_some_and(|c| c.kind() == "async") {
+                    "__aenter__"
+                } else {
+                    "__enter__"
+                };
                 let mut cursor = node.walk();
                 for child in node.named_children(&mut cursor) {
                     match child.kind() {
-                        "with_clause" => self.with_clause(child),
+                        "with_clause" => self.with_clause(child, enter),
                         "block" => self.block(child),
                         _ => {}
                     }
@@ -224,7 +229,7 @@ impl<'a> Walker<'a> {
         }
     }
 
-    fn with_clause(&mut self, clause: Node) {
+    fn with_clause(&mut self, clause: Node, enter: &str) {
         let mut cursor = clause.walk();
         for item in clause.named_children(&mut cursor) {
             let Some(value) = item.child_by_field_name("value") else {
@@ -238,8 +243,14 @@ impl<'a> Walker<'a> {
                     .unwrap_or(TypeExpr::Unknown);
                 if let Some(alias) = value.child_by_field_name("alias") {
                     if let Some(target) = alias.named_child(0) {
-                        // Most context managers return themselves.
-                        self.bind(target, manager);
+                        // The name holds what entering the manager returns.
+                        let entered = TypeExpr::Call {
+                            form: CallForm::Method,
+                            name: enter.to_string(),
+                            qualifier: Vec::new(),
+                            receiver: Some(Box::new(manager)),
+                        };
+                        self.bind(target, entered);
                     }
                 }
             } else {
@@ -360,6 +371,10 @@ impl<'a> Walker<'a> {
                     facts.has_receiver = true;
                     self_name = Some(param_name.clone());
                     scope.insert(param_name, TypeExpr::named("Self"));
+                    // `def m(self: T) -> T` returns the receiver.
+                    if !ty.is_unknown() && facts.declared_type.as_ref() == Some(&ty) {
+                        facts.declared_type = Some(TypeExpr::named("Self"));
+                    }
                     continue;
                 }
                 facts.params.push(ty.clone());
@@ -666,6 +681,11 @@ impl<'a> Walker<'a> {
                 ) else {
                     return;
                 };
+                // `make().attr = v` calls `make`.
+                if object.kind() != "identifier" {
+                    self.expr(object);
+                    return;
+                }
                 let Some((self_name, class)) = self.self_names.last().cloned() else {
                     return;
                 };
@@ -678,6 +698,10 @@ impl<'a> Walker<'a> {
                 if let Some(inner) = target.named_child(0) {
                     self.bind(inner, ty);
                 }
+            }
+            // `d[f(x)] = v`: nothing is bound, but `f` is called.
+            "subscript" => {
+                self.expr(target);
             }
             _ => {}
         }
@@ -1075,11 +1099,20 @@ impl<'a> Walker<'a> {
                 .map(|c| self.expr(c))
                 .unwrap_or(TypeExpr::Unknown),
             "assignment" => {
-                let declared = node.child_by_field_name("type").map(|t| self.annotation(t));
-                let value = node
-                    .child_by_field_name("right")
-                    .map(|r| self.expr(r))
-                    .unwrap_or(TypeExpr::Unknown);
+                let right = node.child_by_field_name("right");
+                let is_alias = node
+                    .child_by_field_name("type")
+                    .is_some_and(|t| is_type_alias_marker(self.text(t)));
+                let declared = match (is_alias, right) {
+                    // `X: TypeAlias = A | B` makes `X` stand for `A | B`.
+                    // An alias of one name is that name, whatever it is.
+                    (true, Some(r)) if !matches!(r.kind(), "identifier" | "attribute") => {
+                        Some(self.annotation(r))
+                    }
+                    (true, _) => None,
+                    (false, _) => node.child_by_field_name("type").map(|t| self.annotation(t)),
+                };
+                let value = right.map(|r| self.expr(r)).unwrap_or(TypeExpr::Unknown);
                 self.declaring = declared.is_some();
                 let ty = declared.unwrap_or(value);
                 if let Some(left) = node.child_by_field_name("left") {
@@ -1091,6 +1124,11 @@ impl<'a> Walker<'a> {
             "augmented_assignment" => {
                 if let Some(right) = node.child_by_field_name("right") {
                     self.expr(right);
+                }
+                if let Some(left) = node.child_by_field_name("left") {
+                    if left.kind() != "identifier" {
+                        self.expr(left);
+                    }
                 }
                 TypeExpr::Unknown
             }
@@ -1346,4 +1384,10 @@ fn dotted_path(node: Node, src: &str, out: &mut Vec<String>) -> bool {
         }
         _ => false,
     }
+}
+
+/// The annotation that marks an assignment as a type alias.
+fn is_type_alias_marker(annotation: &str) -> bool {
+    let text = annotation.trim();
+    text == "TypeAlias" || text.ends_with(".TypeAlias")
 }

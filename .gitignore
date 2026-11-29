@@ -64,3 +64,6 @@ LAUNCH-AUDIT.md
 
 # Oracle harness downloads (pinned repos, indexers, SCIP indexes)
 bench/oracle/.cache/
+
+# Python bytecode
+__pycache__/

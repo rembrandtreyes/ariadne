@@ -190,6 +190,14 @@ fn resolve_module_path(
         return Some(id);
     }
 
+    // Step 4b: ESM TypeScript names the emitted file (`./core.js`) where
+    // the source is `core.ts`.
+    for source in crate::resolve::ecma::typescript_sources(norm_str.as_ref()) {
+        if let Some(&id) = file_paths.get(&source) {
+            return Some(id);
+        }
+    }
+
     // Step 5: Try adding extensions: .ts, .tsx, .js, .jsx
     for ext in EXTENSIONS {
         let with_ext = format!("{}{}", norm_str, ext);

@@ -53,6 +53,22 @@ the whole index.
 | Java, C# | The enclosing class, imports | `this` |
 | Ruby, PHP | The enclosing class, a repository-wide unique name | `self`, `$this` |
 
+## Known gaps
+
+Calls these rules do not see, found by running the oracle on repositories
+the resolver was not developed against:
+
+- Rust: calls written inside attribute arguments, such as the format
+  arguments of a derive helper (`#[snafu(display("…", List::of(x)))]`), are
+  not recorded.
+- Rust: a method reached through `Box<T>` is linked to `T`'s
+  implementation even when a third-party crate implements the same trait
+  for `Box<T>` itself (serde's `Serialize`).
+- TypeScript: a method of an object literal is not the caller of the calls
+  in its body; they are attributed to the enclosing function or the module.
+- Python: a `with` target is `unknown` when the manager's class inherits
+  `__enter__` from outside the repository.
+
 ## Where it shows up
 
 `ariadne blast-radius` and the `blast_radius` MCP tool report, for each

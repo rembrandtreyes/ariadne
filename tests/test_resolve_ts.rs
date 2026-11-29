@@ -268,3 +268,95 @@ fn javascript_classes_and_requires() {
     );
     let _ = &calls;
 }
+
+#[test]
+fn js_extension_in_an_import_names_the_typescript_source() {
+    // ESM TypeScript writes `./core.js` for `core.ts`. Unresolved, every
+    // call through such an import was labelled external.
+    let calls = index(&[
+        ("source/core.ts", "export function make() { return 1 }\n"),
+        ("source/view.tsx", "export const view = () => null\n"),
+        (
+            "source/app.ts",
+            "import { make } from './core.js'\n\
+             import { view } from './view.js'\n\
+             export function run() {\n\
+             \x20 make()\n\
+             \x20 view()\n\
+             }\n",
+        ),
+    ]);
+    assert_target(&calls, "source/app.ts", 4, "make", "source/core.ts:make");
+    assert_target(&calls, "source/app.ts", 5, "view", "source/view.tsx:view");
+}
+
+#[test]
+fn a_bare_call_never_binds_to_an_object_literal_method() {
+    // Inside `{ get() { has(x) }, has() {} }` the call is to the imported
+    // `has`; a sibling method is only reachable as `this.has`.
+    let calls = index(&[
+        (
+            "src/common.ts",
+            "export function has(thing: any, prop: string): boolean {\n\
+             \x20 return prop in thing\n\
+             }\n",
+        ),
+        (
+            "src/proxy.ts",
+            "import { has } from './common'\n\
+             export const traps = {\n\
+             \x20 get(state: any, prop: string) {\n\
+             \x20   if (!has(state, prop)) {\n\
+             \x20     return undefined\n\
+             \x20   }\n\
+             \x20   return state[prop]\n\
+             \x20 },\n\
+             \x20 has(state: any, prop: string) {\n\
+             \x20   return prop in state\n\
+             \x20 },\n\
+             }\n",
+        ),
+    ]);
+    assert_target(&calls, "src/proxy.ts", 4, "has", "src/common.ts:has");
+}
+
+#[test]
+fn a_value_reference_is_not_linked_to_another_functions_local() {
+    // `let current = base` reads the parameter `base`. It was linked to a
+    // local variable of the same name declared in a different function.
+    let calls = index(&[(
+        "src/patches.ts",
+        "export function apply(draft: any) {\n\
+         \x20 let base: any = draft\n\
+         \x20 return base\n\
+         }\n\
+         function resolvePath(base: any) {\n\
+         \x20 let current = base\n\
+         \x20 return current\n\
+         }\n",
+    )]);
+    let linked: Vec<_> = calls
+        .iter()
+        .filter(|c| c.file == "src/patches.ts" && c.name == "base" && c.target.is_some())
+        .collect();
+    assert!(linked.is_empty(), "`base` must not be linked: {linked:?}");
+}
+
+#[test]
+fn a_call_in_a_default_parameter_belongs_to_the_function() {
+    // `(x, type = kind(x)) => …` evaluates `kind(x)` when the function is
+    // called, so the function is the caller.
+    let calls = index(&[(
+        "src/common.ts",
+        "export function kind(thing: any): number {\n\
+         \x20 return 1\n\
+         }\n\
+         export let has = (thing: any, type = kind(thing)): boolean => type === 1\n\
+         export function get(thing: any, type = kind(thing)) {\n\
+         \x20 return type\n\
+         }\n",
+    )]);
+    assert_eq!(call(&calls, "src/common.ts", 4, "kind").caller, "has");
+    assert_eq!(call(&calls, "src/common.ts", 5, "kind").caller, "get");
+    assert_target(&calls, "src/common.ts", 4, "kind", "src/common.ts:kind");
+}

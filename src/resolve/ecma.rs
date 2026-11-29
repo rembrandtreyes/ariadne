@@ -210,8 +210,16 @@ impl<'m> EcmaResolver<'m> {
             .parent()
             .unwrap_or_else(|| Path::new(""));
         let base = normalize(&dir.join(specifier));
+        if let Some(found) = self.m.file_by_path.get(&base) {
+            return Some(*found);
+        }
+        if let Some(found) = typescript_sources(&base)
+            .iter()
+            .find_map(|c| self.m.file_by_path.get(c).copied())
+        {
+            return Some(found);
+        }
         let candidates = [
-            base.clone(),
             format!("{base}.ts"),
             format!("{base}.tsx"),
             format!("{base}.js"),
@@ -234,8 +242,13 @@ impl<'m> EcmaResolver<'m> {
         let mut guard = 0;
         while let Some(f) = current {
             if let Some(nested) = self.members.get(&f).and_then(|m| m.get(name)) {
-                if self.m.symbols[f].kind.is_callable() {
-                    return Named::Syms(nested.clone());
+                let bindings: Vec<SymId> = nested
+                    .iter()
+                    .copied()
+                    .filter(|&s| self.m.symbols[s].kind != Kind::Method)
+                    .collect();
+                if self.m.symbols[f].kind.is_callable() && !bindings.is_empty() {
+                    return Named::Syms(bindings);
                 }
             }
             current = self.m.symbols[f].parent;
@@ -263,12 +276,13 @@ impl<'m> EcmaResolver<'m> {
         if let Some(syms) = self.top.get(&file).and_then(|t| t.get(name)) {
             // A module-level `const` with a known value type reads as that
             // value; functions and classes are definitions.
+            // A method of an object literal is not a name in scope.
             let definitions: Vec<SymId> = syms
                 .iter()
                 .copied()
                 .filter(|&s| {
                     let kind = self.m.symbols[s].kind;
-                    kind.is_callable() || kind.is_type()
+                    (kind.is_callable() && kind != Kind::Method) || kind.is_type()
                 })
                 .collect();
             if !definitions.is_empty() {
@@ -1495,4 +1509,22 @@ fn is_builtin(name: &str) -> bool {
             | "Int32Array"
             | "WeakRef"
     )
+}
+
+/// The TypeScript sources an emitted-file specifier can stand for:
+/// `./core.js` is written for `core.ts` or `core.tsx` under ESM resolution.
+pub(crate) fn typescript_sources(path: &str) -> Vec<String> {
+    const EMITTED: &[(&str, &[&str])] = &[
+        (".js", &[".ts", ".tsx"]),
+        (".jsx", &[".tsx"]),
+        (".mjs", &[".mts"]),
+        (".cjs", &[".cts"]),
+    ];
+    EMITTED
+        .iter()
+        .find_map(|(emitted, sources)| {
+            let stem = path.strip_suffix(emitted)?;
+            Some(sources.iter().map(|s| format!("{stem}{s}")).collect())
+        })
+        .unwrap_or_default()
 }

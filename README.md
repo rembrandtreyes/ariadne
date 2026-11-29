@@ -438,9 +438,11 @@ bench/oracle/run.sh --gate
 |---|---|---|---|---|
 | ripgrep 16.0.0 | Rust | 99.9% | 97.9% | 0 |
 | hono 4.13.23 | TypeScript | 99.7% | 85.7% | 0 |
-| flask 3.1.3 | Python | 99.2% | 97.6% | 0 |
+| flask 3.1.3 | Python | 99.7% | 98.1% | 0 |
 
 Precision is the share of Ariadne's call edges the compiler agrees with. Recall is the share of the compiler's call edges between repository functions that Ariadne links. The targets are 98% and 80%. [`bench/oracle/README.md`](bench/oracle/README.md) defines the terms and lists the choices behind them. Go, Java, C#, Ruby and PHP are not measured this way yet.
+
+The resolver was developed against those three repositories. Six more were measured afterwards (`bench/oracle/run.sh --set holdout` and `--set blind`); the first run on five of them found gaps, which that README lists with the figures before and after.
 
 Every row of the `calls` table says how it was decided: [`docs/RESOLUTION.md`](docs/RESOLUTION.md).
 

@@ -1210,21 +1210,23 @@ impl<'m> RustResolver<'m> {
                 if let Some(item) = item_binding(args) {
                     return item;
                 }
-                let first = || {
-                    args.iter()
-                        .find(|a| !matches!(a, Ty::External { name, .. } if name.starts_with('#')))
-                        .cloned()
-                        .unwrap_or(Ty::Unknown)
-                };
+                let types: Vec<&Ty> = args
+                    .iter()
+                    .filter(|a| !matches!(a, Ty::External { name, .. } if name.starts_with('#')))
+                    .collect();
+                let nth = |i: usize| types.get(i).map(|t| (*t).clone()).unwrap_or(Ty::Unknown);
+                let first = || nth(0);
                 match std_rust::short(name) {
                     "Enumerate" => Ty::Tuple(vec![
                         Ty::external("usize", Vec::new()),
                         self.payload(&first(), depth + 1),
                     ]),
-                    "HashMap" | "BTreeMap" | "IndexMap" => Ty::Tuple(vec![
-                        args.first().cloned().unwrap_or(Ty::Unknown),
-                        args.get(1).cloned().unwrap_or(Ty::Unknown),
-                    ]),
+                    "HashMap" | "BTreeMap" | "IndexMap" => Ty::Tuple(vec![nth(0), nth(1)]),
+                    // Iterators over a map: `Values<K, V>` yields `V`.
+                    "Values" | "ValuesMut" | "IntoValues" if types.len() == 2 => nth(1),
+                    "Iter" | "IterMut" | "IntoIter" | "Drain" if types.len() == 2 => {
+                        Ty::Tuple(vec![nth(0), nth(1)])
+                    }
                     // A pointer to a container, or an adaptor over one.
                     wrapper
                         if std_rust::is_deref_wrapper(wrapper)
@@ -1232,7 +1234,12 @@ impl<'m> RustResolver<'m> {
                     {
                         self.payload(&first(), depth + 1)
                     }
-                    _ => first(),
+                    // `Result<T, E>` yields `T`; so does any one-parameter
+                    // container.
+                    "Result" | "Keys" | "IntoKeys" => first(),
+                    _ if types.len() <= 1 => first(),
+                    // Which of several parameters is the item is not known.
+                    _ => Ty::Unknown,
                 }
             }
             Ty::Bound(bounds) => bounds

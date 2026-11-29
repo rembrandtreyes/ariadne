@@ -1001,6 +1001,8 @@ impl<'a, 'r> Walker<'a, 'r> {
         let mut scope: HashMap<String, TypeExpr> = HashMap::new();
         let mut param_types: Vec<TypeExpr> = Vec::new();
         self.scopes.push(HashMap::new());
+        let outer_caller = self.caller();
+        let calls_before_params = self.out.calls.len();
         let params: Vec<Node> = match node.child_by_field_name("parameters") {
             Some(list) => {
                 let mut cursor = list.walk();
@@ -1076,6 +1078,15 @@ impl<'a, 'r> Walker<'a, 'r> {
             self.out.symbols[symbol].facts.type_params = generics;
             if self.out.symbols[symbol].parent_index.is_none() {
                 self.out.symbols[symbol].parent_index = self.defs.last().map(|(i, _)| *i);
+            }
+            // A default value runs when the function is called: the calls
+            // in it are this function's.
+            let own_name = self.out.symbols[symbol].qualified_name.clone();
+            for call in &mut self.out.calls[calls_before_params..] {
+                if call.caller_index == outer_caller {
+                    call.caller_index = Some(symbol);
+                    call.caller_name = own_name.clone();
+                }
             }
             self.defs.push((symbol, DefKind::Function));
         }

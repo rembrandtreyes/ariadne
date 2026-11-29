@@ -6,7 +6,7 @@
 //! The resolver never picks one of several same-named definitions by
 //! proximity or file order.
 
-mod ecma;
+pub(crate) mod ecma;
 pub mod generic;
 pub mod macros;
 pub mod model;

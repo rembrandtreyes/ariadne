@@ -32,6 +32,9 @@ enum Ty {
     Map(Box<Ty>, Box<Ty>),
     Tuple(Vec<Ty>),
     Union(Vec<Ty>),
+    /// What a `@contextmanager` function returns: entering it gives the
+    /// value the function yields.
+    Manager(Box<Ty>),
     /// A built-in or third-party type or value.
     External(String),
     Unknown,
@@ -449,6 +452,8 @@ impl<'m> PythonResolver<'m> {
                 Ty::Instance(class) => Ty::Class(class),
                 _ => Ty::Unknown,
             },
+            // Anything at all: nothing is known about the value.
+            "Any" | "object" => Ty::Unknown,
             _ => match value {
                 Ty::External(name) => Ty::External(name),
                 _ if is_builtin_type(last) => Ty::External(last.to_string()),
@@ -583,7 +588,25 @@ impl<'m> PythonResolver<'m> {
         if receiver.is_some() {
             ctx.class = receiver;
         }
+        if self.is_context_manager(function) {
+            // Annotated `Iterator[T]` or `Generator[T, …]`; entering gives `T`.
+            let yielded = match declared {
+                TypeExpr::Named { args, .. } => args
+                    .first()
+                    .map(|a| self.eval(a, ctx, depth + 1))
+                    .unwrap_or(Ty::Unknown),
+                _ => Ty::Unknown,
+            };
+            return Ty::Manager(Box::new(yielded));
+        }
         self.eval(declared, ctx, depth + 1)
+    }
+
+    fn is_context_manager(&self, function: SymId) -> bool {
+        self.m.symbols[function]
+            .decorators
+            .iter()
+            .any(|d| d.ends_with("contextmanager"))
     }
 
     /// The value of `base.name`.
@@ -791,6 +814,10 @@ impl<'m> PythonResolver<'m> {
                     }
                 }
             }
+            Ty::Manager(entered) => match name {
+                "__enter__" | "__aenter__" => (**entered).clone(),
+                _ => Ty::Unknown,
+            },
             Ty::Seq(element) => match name {
                 "__getitem__" | "pop" | "__next__" | "popleft" => (**element).clone(),
                 "copy" | "__iter__" | "__reversed__" => receiver.clone(),
@@ -1003,6 +1030,10 @@ impl<'m> PythonResolver<'m> {
             Ty::Seq(_) | Ty::Map(_, _) | Ty::Tuple(_) => {
                 Decision::unlinked(Label::Builtin, format!("`{name}` of a built-in container"))
             }
+            Ty::Manager(_) => Decision::unlinked(
+                Label::External,
+                format!("`{name}` of a `contextlib` context manager"),
+            ),
             Ty::External(what) => Decision::unlinked(
                 Label::External,
                 format!("`{what}` is defined outside the repository"),

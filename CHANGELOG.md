@@ -53,6 +53,27 @@ one definition. Otherwise it is left unlinked and labelled:
 - `ariadne blast-radius` and the `blast_radius` MCP tool report the
   `resolution`, `evidence` and line behind each direct dependent, and list
   unlinked calls that could reach the symbol under `possible_dependents`
+- TypeScript: an import that names the emitted file (`./core.js`, `.jsx`,
+  `.mjs`, `.cjs`) resolves to its TypeScript source; calls through such
+  imports were labelled `external`
+- Python: calls written inside an assignment target (`d[f(x)] = v`,
+  `make().attr = v`) are recorded; `X: TypeAlias = A | B` makes `X` stand
+  for the aliased type instead of an external `TypeAlias` value
+- Python: `with f() as x` binds what `__enter__` returns instead of assuming
+  the manager returns itself; a `@contextmanager` function yields its
+  annotated item; `def m(self: T) -> T` returns the receiver; a value
+  annotated `Any` or `object` is `unknown`, not `external`
+- TypeScript and JavaScript: a bare call never binds to a method of an
+  object literal; a value reference (`const a = b`) is linked only to a
+  function or class in scope; a call in a default parameter value belongs to
+  the function that declares the parameter
+- Rust: the item of an external iterator is no longer assumed to be its
+  first type argument (`btree_map::Values<K, V>` yields `V`; an unfamiliar
+  type with several parameters yields `unknown`); `key: value` macro
+  arguments are walked as a struct literal, and a function a macro
+  generates from a keyed name owns the calls in that invocation
+- `bench/oracle/` gains two more repository sets (`--set holdout`,
+  `--set blind`) for checking that the gate figures generalise
 - `docs/RESOLUTION.md` documents the labels and what each language resolves
 - Schema: new columns on `calls` and `symbols`, new `file_facts` table.
   Existing databases gain the columns on open; re-run `ariadne index`
