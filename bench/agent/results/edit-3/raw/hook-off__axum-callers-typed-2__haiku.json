@@ -1,0 +1,95 @@
+{
+ "arm": "hook-off",
+ "task": "axum-callers-typed-2",
+ "repo": "axum",
+ "tier": "haiku",
+ "new_name": "nest_service_renamed",
+ "references": 14,
+ "missed": 14,
+ "wrong": 0,
+ "definition_renamed": true,
+ "missed_places": [
+  [
+   "axum/src/extract/matched_path.rs",
+   216
+  ],
+  [
+   "axum/src/extract/matched_path.rs",
+   253
+  ],
+  [
+   "axum/src/extract/matched_path.rs",
+   326
+  ],
+  [
+   "axum/src/routing/tests/fallback.rs",
+   203
+  ],
+  [
+   "axum/src/routing/tests/nest.rs",
+   97
+  ],
+  [
+   "axum/src/routing/tests/nest.rs",
+   105
+  ],
+  [
+   "axum/src/routing/tests/nest.rs",
+   179
+  ],
+  [
+   "axum/src/routing/tests/nest.rs",
+   295
+  ],
+  [
+   "axum/src/routing/tests/nest.rs",
+   312
+  ],
+  [
+   "examples/static-file-server/src/main.rs",
+   42
+  ],
+  [
+   "examples/static-file-server/src/main.rs",
+   53
+  ],
+  [
+   "examples/static-file-server/src/main.rs",
+   88
+  ],
+  [
+   "examples/static-file-server/src/main.rs",
+   89
+  ],
+  [
+   "examples/static-file-server/src/main.rs",
+   96
+  ]
+ ],
+ "wrong_places": [],
+ "hook_ran": 0,
+ "hook_spoke": 0,
+ "diff_lines": 7,
+ "finished": true,
+ "stop": "success",
+ "turns": 5,
+ "tool_calls": 4,
+ "tool_calls_by_name": {
+  "Grep": 2,
+  "Read": 1,
+  "Edit": 1
+ },
+ "graph_tool_calls": 0,
+ "billed_tokens": 37570,
+ "usage": {
+  "input_tokens": 8,
+  "cache_creation_input_tokens": 5417,
+  "cache_read_input_tokens": 30361,
+  "output_tokens": 1784
+ },
+ "cost_usd": 0.0022798099999999997,
+ "wall_seconds": 14.51,
+ "model": "claude-haiku-5-5",
+ "tools_offered": 5,
+ "mcp_servers": []
+}

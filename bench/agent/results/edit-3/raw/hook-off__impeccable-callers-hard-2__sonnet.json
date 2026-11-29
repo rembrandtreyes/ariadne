@@ -1,0 +1,38 @@
+{
+ "arm": "hook-off",
+ "task": "impeccable-callers-hard-2",
+ "repo": "impeccable",
+ "tier": "sonnet",
+ "new_name": "num_renamed",
+ "references": 32,
+ "missed": 0,
+ "wrong": 0,
+ "definition_renamed": true,
+ "missed_places": [],
+ "wrong_places": [],
+ "hook_ran": 0,
+ "hook_spoke": 0,
+ "diff_lines": 107,
+ "finished": true,
+ "stop": "success",
+ "turns": 27,
+ "tool_calls": 26,
+ "tool_calls_by_name": {
+  "Read": 6,
+  "Grep": 3,
+  "Edit": 17
+ },
+ "graph_tool_calls": 0,
+ "billed_tokens": 80336,
+ "usage": {
+  "input_tokens": 10,
+  "cache_creation_input_tokens": 16087,
+  "cache_read_input_tokens": 59397,
+  "output_tokens": 4842
+ },
+ "cost_usd": 0.1187277,
+ "wall_seconds": 29.73,
+ "model": "claude-sonnet-5-5",
+ "tools_offered": 5,
+ "mcp_servers": []
+}

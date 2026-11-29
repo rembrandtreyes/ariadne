@@ -1,0 +1,84 @@
+{
+ "arm": "hook-on",
+ "task": "tauri-callers-hard-2",
+ "repo": "tauri",
+ "tier": "haiku",
+ "new_name": "label_renamed",
+ "references": 11,
+ "missed": 11,
+ "wrong": 0,
+ "definition_renamed": true,
+ "missed_places": [
+  [
+   "crates/tauri/src/ipc/channel.rs",
+   313
+  ],
+  [
+   "crates/tauri/src/ipc/channel.rs",
+   435
+  ],
+  [
+   "crates/tauri/src/ipc/channel.rs",
+   496
+  ],
+  [
+   "crates/tauri/src/manager/mod.rs",
+   1053
+  ],
+  [
+   "crates/tauri/src/manager/webview.rs",
+   683
+  ],
+  [
+   "crates/tauri/src/manager/webview.rs",
+   743
+  ],
+  [
+   "crates/tauri/src/webview/mod.rs",
+   1636
+  ],
+  [
+   "crates/tauri/src/webview/mod.rs",
+   2210
+  ],
+  [
+   "crates/tauri/src/webview/mod.rs",
+   2253
+  ],
+  [
+   "crates/tauri/src/webview/mod.rs",
+   2371
+  ],
+  [
+   "crates/tauri/src/webview/webview_window.rs",
+   1694
+  ]
+ ],
+ "wrong_places": [],
+ "hook_ran": 1,
+ "hook_spoke": 1,
+ "diff_lines": 7,
+ "finished": true,
+ "stop": "success",
+ "turns": 6,
+ "tool_calls": 5,
+ "tool_calls_by_name": {
+  "Read": 1,
+  "Grep": 2,
+  "Edit": 1,
+  "Bash": 1
+ },
+ "graph_tool_calls": 0,
+ "billed_tokens": 43058,
+ "usage": {
+  "input_tokens": 8,
+  "cache_creation_input_tokens": 8068,
+  "cache_read_input_tokens": 32853,
+  "output_tokens": 2129
+ },
+ "cost_usd": 0.00300743,
+ "wall_seconds": 13.08,
+ "model": "claude-haiku-5-5",
+ "tools_offered": 5,
+ "mcp_servers": []
+}

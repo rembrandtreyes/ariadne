@@ -1,0 +1,76 @@
+{
+ "arm": "hook-off",
+ "task": "axum-callers-typed-1",
+ "repo": "axum",
+ "tier": "haiku",
+ "new_name": "into_make_service_with_connect_info_renamed",
+ "references": 9,
+ "missed": 9,
+ "wrong": 0,
+ "definition_renamed": true,
+ "missed_places": [
+  [
+   "axum/src/extract/connect_info.rs",
+   255
+  ],
+  [
+   "axum/src/extract/connect_info.rs",
+   297
+  ],
+  [
+   "axum/src/extract/connect_info.rs",
+   344
+  ],
+  [
+   "axum/src/serve/mod.rs",
+   553
+  ],
+  [
+   "axum/src/serve/mod.rs",
+   559
+  ],
+  [
+   "axum/src/serve/mod.rs",
+   564
+  ],
+  [
+   "examples/serve-with-hyper/src/main.rs",
+   91
+  ],
+  [
+   "examples/unix-domain-socket/src/main.rs",
+   53
+  ],
+  [
+   "examples/websockets/src/main.rs",
+   74
+  ]
+ ],
+ "wrong_places": [],
+ "hook_ran": 0,
+ "hook_spoke": 0,
+ "diff_lines": 7,
+ "finished": true,
+ "stop": "success",
+ "turns": 5,
+ "tool_calls": 4,
+ "tool_calls_by_name": {
+  "Grep": 1,
+  "Read": 1,
+  "Edit": 1,
+  "Bash": 1
+ },
+ "graph_tool_calls": 0,
+ "billed_tokens": 43245,
+ "usage": {
+  "input_tokens": 8,
+  "cache_creation_input_tokens": 12311,
+  "cache_read_input_tokens": 28757,
+  "output_tokens": 2169
+ },
+ "cost_usd": 0.0038350700000000003,
+ "wall_seconds": 15.84,
+ "model": "claude-haiku-5-5",
+ "tools_offered": 5,
+ "mcp_servers": []
+}

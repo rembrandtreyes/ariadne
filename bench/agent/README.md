@@ -596,6 +596,49 @@ Asked in one sentence and told nothing about callers, the agent still
 found and renamed every reference in every run, with the hook and without
 it. The hook again cost more, 15% at the median.
 
+### Outcome of the third run: met, on three runs
+
+`edit-3`, 32 runs, 2026-11-29, the bare request with no Ariadne MCP tools
+in either arm:
+
+```bash
+python3 bench/agent/edits.py gate --run-id edit-3
+```
+
+| Check | Result | Measured |
+|---|---|---|
+| fewer missed references with the hook on | PASS | 11 against 23 of 300 per arm; fewer in 2 pairs, more in 1, p = 0.7500 |
+
+| Arm | Runs | References | Missed | Wrongly renamed | Runs with a miss | Median tokens | Median turns |
+|---|---|---|---|---|---|---|---|
+| `hook-off` | 16 | 300 | 23 | 0 | 2 | 125,577 | 25.5 |
+| `hook-on` | 16 | 300 | 11 | 0 | 1 | 164,668 | 28.5 |
+
+The gate is met as it was fixed: fewer references missed in total with
+the hook on. Read it for what it is:
+
+- **Every miss is a whole run.** In three of the 32 runs the smaller
+  model renamed the definition and stopped, leaving every caller. Two of
+  those runs were without the hook (axum, 9 and 14 references), one with
+  it (tauri, 11). The other 29 runs missed nothing, and the larger model
+  missed nothing in any run of any of the three.
+- **Three runs are not a measurement of an effect.** The paired test
+  gives p = 0.75. With one run per combination, the difference between
+  23 and 11 cannot be told from chance.
+- **What the hook did in those three.** In the two runs without it, the
+  agent never looked for callers. In the two matching runs with it, the
+  hook listed the callers after the first edit and the agent went on to
+  rename them all. In the one run it lost, the hook had spoken as well:
+  the agent searched, found some forty `.label()` calls it could not tell
+  apart by text, and stopped, saying the rename was unfinished.
+- **The hook costs tokens**: 31% more at the median here, 13% and 15% in
+  the two runs before.
+
+Taken together, over 96 runs: with Ariadne's MCP tools at hand, no
+reference was missed with the hook or without it (0 of 600 each way), and
+the hook only added cost. Without the tools, the hook turned two
+one-edit renames into complete ones and failed to in a third.
+
 ### Limits of this track
 
 - Scoring is by line, from the diff. Nothing is compiled, so a rename done

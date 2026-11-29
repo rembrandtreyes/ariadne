@@ -1,0 +1,39 @@
+{
+ "arm": "hook-on",
+ "task": "axum-callers-typed-2",
+ "repo": "axum",
+ "tier": "haiku",
+ "new_name": "nest_service_renamed",
+ "references": 14,
+ "missed": 0,
+ "wrong": 0,
+ "definition_renamed": true,
+ "missed_places": [],
+ "wrong_places": [],
+ "hook_ran": 7,
+ "hook_spoke": 2,
+ "diff_lines": 78,
+ "finished": true,
+ "stop": "success",
+ "turns": 14,
+ "tool_calls": 13,
+ "tool_calls_by_name": {
+  "Grep": 3,
+  "Read": 2,
+  "Edit": 7,
+  "Bash": 1
+ },
+ "graph_tool_calls": 0,
+ "billed_tokens": 77510,
+ "usage": {
+  "input_tokens": 12,
+  "cache_creation_input_tokens": 10064,
+  "cache_read_input_tokens": 62981,
+  "output_tokens": 4453
+ },
+ "cost_usd": 0.00487031,
+ "wall_seconds": 25.22,
+ "model": "claude-haiku-5-5",
+ "tools_offered": 5,
+ "mcp_servers": []
+}

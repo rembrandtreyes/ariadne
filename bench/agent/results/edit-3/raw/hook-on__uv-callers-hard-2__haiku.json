@@ -1,0 +1,39 @@
+{
+ "arm": "hook-on",
+ "task": "uv-callers-hard-2",
+ "repo": "uv",
+ "tier": "haiku",
+ "new_name": "from_path_renamed",
+ "references": 25,
+ "missed": 0,
+ "wrong": 0,
+ "definition_renamed": true,
+ "missed_places": [],
+ "wrong_places": [],
+ "hook_ran": 24,
+ "hook_spoke": 19,
+ "diff_lines": 110,
+ "finished": true,
+ "stop": "success",
+ "turns": 33,
+ "tool_calls": 32,
+ "tool_calls_by_name": {
+  "Read": 1,
+  "Grep": 5,
+  "Edit": 25,
+  "Bash": 1
+ },
+ "graph_tool_calls": 0,
+ "billed_tokens": 202933,
+ "usage": {
+  "input_tokens": 16,
+  "cache_creation_input_tokens": 31322,
+  "cache_read_input_tokens": 159553,
+  "output_tokens": 12042
+ },
+ "cost_usd": 0.01388253,
+ "wall_seconds": 54.1,
+ "model": "claude-haiku-5-5",
+ "tools_offered": 5,
+ "mcp_servers": []
+}

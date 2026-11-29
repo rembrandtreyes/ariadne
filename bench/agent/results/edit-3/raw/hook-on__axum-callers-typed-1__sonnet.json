@@ -1,0 +1,38 @@
+{
+ "arm": "hook-on",
+ "task": "axum-callers-typed-1",
+ "repo": "axum",
+ "tier": "sonnet",
+ "new_name": "into_make_service_with_connect_info_renamed",
+ "references": 9,
+ "missed": 0,
+ "wrong": 0,
+ "definition_renamed": true,
+ "missed_places": [],
+ "wrong_places": [],
+ "hook_ran": 20,
+ "hook_spoke": 3,
+ "diff_lines": 135,
+ "finished": true,
+ "stop": "success",
+ "turns": 33,
+ "tool_calls": 32,
+ "tool_calls_by_name": {
+  "Grep": 4,
+  "Read": 8,
+  "Edit": 20
+ },
+ "graph_tool_calls": 0,
+ "billed_tokens": 176531,
+ "usage": {
+  "input_tokens": 20,
+  "cache_creation_input_tokens": 19075,
+  "cache_read_input_tokens": 150433,
+  "output_tokens": 7003
+ },
+ "cost_usd": 0.1614133,
+ "wall_seconds": 44.28,
+ "model": "claude-sonnet-5-5",
+ "tools_offered": 5,
+ "mcp_servers": []
+}
