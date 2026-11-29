@@ -188,6 +188,9 @@ async fn main() -> anyhow::Result<()> {
         )
         .with_target(false)
         .without_time()
+        // Logs go to stderr: stdout is the protocol stream for `serve` and
+        // `lsp`, and the data stream for `--json` output.
+        .with_writer(std::io::stderr)
         .init();
 
     let cli = Cli::parse();
