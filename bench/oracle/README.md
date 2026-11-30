@@ -110,7 +110,11 @@ The rules that differ by language:
   The Java index also records one at an enum constant with arguments,
   `GET(true)`, where the name written is the constant's; that is not a
   call site. `this(…)`, `super(…)`, `: base(…)` and C#'s `new(…)` name
-  no constructor either.
+  no constructor either, and an attribute is no call:
+  `[NotNullWhen(true)]` runs the constructor of `NotNullWhenAttribute`
+  only when reflection reads it. The rule leaves out 87 of jsoup's sites
+  (enum constants, `this(…)`, `super(…)`), 15 of gson's (`this(…)`,
+  `super(…)`), 24 of Markdig's (attributes) and none of YamlDotNet's.
 - `name<T>(…)` counts as a call, as in C++.
 - **One thing the C# index gets wrong is set aside**, counted as "oracle
   sites set aside" and as "unverifiable" links. scip-dotnet names every
