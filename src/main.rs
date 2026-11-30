@@ -127,9 +127,10 @@ enum Commands {
         #[arg(long)]
         no_index: bool,
 
-        /// Leave out the Claude Code hook that lists callers before an edit
+        /// Also add the Claude Code hook that lists callers before an edit.
+        /// It costs tokens and was not shown to help, so it is off unless asked
         #[arg(long)]
-        no_hook: bool,
+        hook: bool,
 
         /// Repository to set up
         #[arg(long)]
@@ -344,9 +345,9 @@ async fn main() -> anyhow::Result<()> {
             agent,
             dry_run,
             no_index,
-            no_hook,
+            hook,
             path,
-        } => commands::install::cmd_install(path.as_deref(), &agent, dry_run, no_index, no_hook),
+        } => commands::install::cmd_install(path.as_deref(), &agent, dry_run, no_index, hook),
         Commands::Uninstall {
             agent,
             dry_run,

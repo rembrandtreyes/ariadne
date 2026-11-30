@@ -592,24 +592,25 @@ fn stdout_of(out: &Output) -> String {
     String::from_utf8_lossy(&out.stdout).to_string()
 }
 
-/// `ariadne install --dry-run` says what it would write and writes nothing.
+/// The pre-edit hook is written only when `--hook` asks for it.
 #[test]
-fn install_no_hook_plans_everything_but_the_hook() {
+fn install_adds_the_hook_only_when_asked() {
     let repo = repo(STORE_REPO);
     let home = tempfile::tempdir().expect("home");
-    let with = stdout_of(&run_at_home(
+    let plain = stdout_of(&run_at_home(
         repo.path(),
         home.path(),
         &["install", "--dry-run", "--agent", "claude"],
     ));
-    assert!(with.contains("settings.json"), "{with}");
-    let without = stdout_of(&run_at_home(
+    assert!(!plain.contains("settings.json"), "{plain}");
+    assert!(plain.contains(".mcp.json"), "{plain}");
+    let with = stdout_of(&run_at_home(
         repo.path(),
         home.path(),
-        &["install", "--dry-run", "--agent", "claude", "--no-hook"],
+        &["install", "--dry-run", "--agent", "claude", "--hook"],
     ));
-    assert!(!without.contains("settings.json"), "{without}");
-    assert!(without.contains(".mcp.json"), "{without}");
+    assert!(with.contains("settings.json"), "{with}");
+    assert!(with.contains("ariadne hook pre-edit"), "{with}");
 }
 
 #[test]

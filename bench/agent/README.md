@@ -465,7 +465,7 @@ Two, the same but for one thing.
 | Arm | What the agent has |
 |---|---|
 | `hook-off` | The built-in tools and Ariadne's four MCP tools. |
-| `hook-on` | The same, and the pre-edit hook that `ariadne install` writes: before each edit, `ariadne hook pre-edit` is given the edit and may add the callers of the functions it touches to the agent's context. |
+| `hook-on` | The same, and the pre-edit hook that `ariadne install --hook` writes: before each edit, `ariadne hook pre-edit` is given the edit and may add the callers of the functions it touches to the agent's context. |
 
 Each run works in its own copy of the pinned checkout, indexed beforehand
 by the binary under test. Both model tiers run every task in both arms:

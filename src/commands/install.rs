@@ -37,8 +37,8 @@ configuration.";
 /// A coding agent the installer knows how to configure.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, clap::ValueEnum)]
 pub enum Agent {
-    /// Claude Code: `.mcp.json`, `CLAUDE.md` and the pre-edit hook in
-    /// `.claude/settings.json`, all in the project.
+    /// Claude Code: `.mcp.json` and `CLAUDE.md` in the project, and with
+    /// `--hook` the pre-edit hook in `.claude/settings.json`.
     Claude,
     /// Cursor: `.cursor/mcp.json` and `AGENTS.md` in the project.
     Cursor,
@@ -445,9 +445,11 @@ fn instruction_files(env: &Env, agents: &[Agent]) -> Vec<PathBuf> {
     files
 }
 
-/// What `ariadne install` would write for these agents.
+/// What `ariadne install` would write for these agents. The pre-edit hook
+/// is left out: it costs tokens and was not shown to help
+/// (`bench/agent/README.md`, "The edit track").
 pub fn plan_install(env: &Env, agents: &[Agent]) -> anyhow::Result<Vec<Change>> {
-    plan_install_with(env, agents, true)
+    plan_install_with(env, agents, false)
 }
 
 /// What `ariadne install` would write for these agents, with or without
@@ -624,7 +626,7 @@ pub fn cmd_install(
     named: &[Agent],
     dry_run: bool,
     no_index: bool,
-    no_hook: bool,
+    hook: bool,
 ) -> anyhow::Result<()> {
     let root = project_root(path)?;
     let env = Env::of_this_process(&root)?;
@@ -632,7 +634,7 @@ pub fn cmd_install(
     if let Some(note) = note {
         println!("{note}");
     }
-    let changes = plan_install_with(&env, &agents, !no_hook)?;
+    let changes = plan_install_with(&env, &agents, hook)?;
     if dry_run {
         println!("Dry run for {}: nothing is written.\n", names(&agents));
         print!("{}", describe(&changes));

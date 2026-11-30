@@ -226,10 +226,12 @@ the pre-edit hook did over 96 agent runs (`bench/agent/edits.py`: nothing
 but cost when the agent has the MCP tools); the GitHub Action. A test
 holds the README's table of rules to the rules in the code.
 
-**`ariadne install --no-hook`** — sets up the MCP server and the
-instructions and leaves the Claude Code pre-edit hook out. Measured on
+**The pre-edit hook is off unless asked** — `ariadne install` sets up the
+MCP server and the instructions; `ariadne install --hook` adds the Claude
+Code pre-edit hook as well, and the plugin no longer ships it. Measured on
 renames (`bench/agent/README.md`, "The edit track"), the hook changed
-nothing but the cost for an agent that has the MCP tools.
+nothing but the cost for an agent that has the MCP tools: 13% to 15% more
+tokens, and no fewer callers missed.
 
 **`ariadne check`: one verdict for a change** — `ariadne check --diff
 origin/main` compares the working tree with a base revision and prints
@@ -252,12 +254,12 @@ touching the repository, and reports what the change did:
 - `--format markdown` (default), `json` or `sarif`; the exit code is 1 on
   BLOCK, and on WARN with `--fail-on warn`
 
-**A pre-edit hook** — `ariadne install` adds a hook to the project's
+**A pre-edit hook** — `ariadne install --hook` adds a hook to the project's
 `.claude/settings.json` that runs before Claude Code edits a file. When
 the edit touches a function other functions call, the agent is told which,
 with file and line, in at most 1,500 characters; otherwise the hook says
 nothing. It never blocks an edit, never builds an index, and exits 0 on
-input it does not understand. The plugin ships the same hook.
+input it does not understand.
 
 **A GitHub Action for it** — `uses: rembrandtreyes/ariadne@<ref>` runs
 `ariadne check` on a pull request, writes the report to the job summary,

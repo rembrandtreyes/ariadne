@@ -94,7 +94,7 @@ In your project, one command sets up your coding agent and builds the index:
 ariadne install
 ```
 
-It writes the MCP server entry each agent reads, a marked section in the project's instruction file (`CLAUDE.md` or `AGENTS.md`) saying when to use the tools, and for Claude Code a [pre-edit hook](#at-the-edit-the-pre-edit-hook) (`--no-hook` leaves it out). Claude Code, Cursor and Codex CLI are set up when found on the machine; `--agent` names others, `--dry-run` prints every file as it would be and writes nothing, and `ariadne uninstall` removes exactly what was added. Then start your agent and ask it who calls a function.
+It writes the MCP server entry each agent reads, a marked section in the project's instruction file (`CLAUDE.md` or `AGENTS.md`) saying when to use the tools. For Claude Code, `--hook` also adds a [pre-edit hook](#at-the-edit-the-pre-edit-hook); it is off unless asked, because it costs tokens and was not shown to help. Claude Code, Cursor and Codex CLI are set up when found on the machine; `--agent` names others, `--dry-run` prints every file as it would be and writes nothing, and `ariadne uninstall` removes exactly what was added. Then start your agent and ask it who calls a function.
 
 To get the `ariadne` binary:
 
@@ -194,7 +194,7 @@ The action runs the check against the pull request's base, posts the verdict as 
 
 ### At the edit: the pre-edit hook
 
-For Claude Code, `ariadne install` also writes a hook into `.claude/settings.json`. Before each edit it is handed the edit, and when the lines being replaced belong to functions that have callers it adds them to the agent's context: name, file and line of each call, tests marked, within 1,500 characters. It never blocks an edit.
+For Claude Code, `ariadne install --hook` also writes a hook into `.claude/settings.json`. Before each edit it is handed the edit, and when the lines being replaced belong to functions that have callers it adds them to the agent's context: name, file and line of each call, tests marked, within 1,500 characters. It never blocks an edit.
 
 Whether it helps was measured on eight renames of functions whose names other functions share, in four pinned Rust repositories, with two model tiers ([`bench/agent/README.md`](bench/agent/README.md), "The edit track"):
 
@@ -210,7 +210,7 @@ python3 bench/agent/edits.py gate --run-id edit-1    # and edit-2, edit-3
 
 - **With the MCP tools, the hook changed nothing but the cost.** No reference was left behind in 64 runs, with it or without it.
 - **Without them, it may help.** In `edit-3` every miss is a whole run in which the smaller model renamed the definition and stopped: two runs without the hook, one with it. That is too few to tell from chance (p = 0.75).
-- **So it is optional.** `ariadne install --no-hook` leaves it out, and deleting the entry that runs `ariadne hook pre-edit` from `.claude/settings.json` removes it later.
+- **So it is off unless asked.** A plain `ariadne install` leaves it out, and so does the plugin. `ariadne install --hook` adds it; `ariadne uninstall`, or deleting the entry that runs `ariadne hook pre-edit` from `.claude/settings.json`, removes it.
 
 ## Features
 
@@ -309,7 +309,7 @@ With a build that has the plugin runtime (`--features plugins`, not in the defau
 ariadne install
 ```
 
-in the project writes `.mcp.json`, a marked section in `CLAUDE.md` and the pre-edit hook in `.claude/settings.json`. Claude Code asks once whether to trust the project's MCP server, then starts `ariadne serve` itself; nothing has to be indexed or kept running by hand.
+in the project writes `.mcp.json` and a marked section in `CLAUDE.md`. Claude Code asks once whether to trust the project's MCP server, then starts `ariadne serve` itself; nothing has to be indexed or kept running by hand.
 
 As a plugin instead, with the MCP server, a skill and a session hook:
 

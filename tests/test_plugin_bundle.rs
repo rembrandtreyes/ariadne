@@ -79,6 +79,17 @@ fn the_skill_names_every_default_tool() {
     }
 }
 
+/// The pre-edit hook costs tokens and was not shown to help, so the
+/// plugin does not turn it on; `ariadne install --hook` does.
+#[test]
+fn the_bundle_adds_nothing_before_an_edit() {
+    let hooks = json("plugin/hooks/hooks.json");
+    assert!(
+        hooks["hooks"].get("PreToolUse").is_none(),
+        "the plugin runs no hook before an edit: {hooks}"
+    );
+}
+
 #[test]
 fn every_hook_runs_a_command_the_program_has() {
     let hooks = json("plugin/hooks/hooks.json");
