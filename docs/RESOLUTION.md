@@ -18,7 +18,7 @@ Linked (`callee_symbol_id` is set):
 | `scope` | The language's scope rules reach another file without an import (a Go package) |
 | `qualified` | A path or namespace names the definition: `Type::f`, `module.f` |
 | `receiver_type` | The receiver's type provides the method |
-| `name_unique` | The repository has one definition with this name and the language gives no scope evidence (Ruby, PHP, `new` in Java and C#) |
+| `name_unique` | The repository has one definition with this name and the language gives no scope evidence (`new` in Java and C#) |
 
 Not linked (`callee_symbol_id` is NULL):
 
@@ -57,7 +57,8 @@ the whole index.
 | Kotlin | Local functions, implicit receivers innermost first (lambda receivers, the extension receiver, enclosing classes and companions), nested classes, explicit imports, the package, star imports; `expect`/`actual` as one declaration | Declared types, constructor calls, return types with their type arguments, `is` and null checks, `this` and `super`, collection elements, destructuring; extensions by receiver type; overloads by arity, names, defaults, `vararg` and argument types, and only where the arguments fit for certain |
 | Go | File and package scope, imports | The method's own receiver variable |
 | Java, C# | The enclosing class, imports | `this` |
-| Ruby, PHP | The enclosing class, a repository-wide unique name | `self`, `$this` |
+| Ruby | Constants looked up lexically, then in the innermost class's ancestors, then at top level; every `class` or `module` block of one constant path is one class; a class written in a `describe` block is named where the block is; a top-level `def` is a method of `Object` | `self`, written or implicit; a constant; `Foo.new`, which runs the `initialize` an instance finds; `self.class`, `dup`; a local variable by every assignment to it in its block; `rescue Foo => e`. Methods through the ancestors in Ruby's order (prepended modules, the class, included modules last first, the superclass); class methods through singleton methods, `extend` and the superclass's; `module_function`, `extend self`, `alias`, `attr_*`; Minitest's `describe`, `it`, `before`, `after` and `let` |
+| PHP | Namespaces, `use` imports of classes and functions, `namespace\`; an unqualified function in a namespace falls back to the global one | `$this`, `self::`, `static::`, `parent::`, a named class, `new`; declared or `@var` property types, promoted constructor parameters, parameter types, a variable by all its assignments; declared or `@return` return types, `static` as the class called on; intersection types. Methods through the class, its traits, its parents, then what its interfaces declare; `@method` in a class's doc comment; names compared without regard to case |
 
 ## Known gaps
 
@@ -95,6 +96,21 @@ the resolver was not developed against:
   same name shadows it. Calls from Kotlin into Java sources of the same
   repository are not measured: the compiler index used holds Kotlin
   files only.
+- Ruby: a method has no return type without a signature, so a call on
+  what a method returns is `unknown` (`Foo.build.run`), and so is a call
+  on an instance variable or a parameter. A method defined twice in one
+  class, as in the two branches of an `if`, is `ambiguous`. A block that
+  `instance_eval` or `define_method` runs has an unknown `self`.
+  `method_missing`, `define_method` and `respond_to?` are not followed. A
+  `def self.x` inside an instance method defines a method of one object
+  and is not linked to. Minitest's own classes are taken to define none of
+  the repository's names.
+- PHP: `insteadof` and `as` in a trait `use` are not read, so a method two
+  traits give the class is `ambiguous`. A class with `__call` or
+  `__callStatic` makes a call of a method it does not define `unknown`.
+  Doc-comment generics and arrays (`array<Foo>`, `Foo[]`), `catch (Foo $e)`,
+  `foreach` values and `Closure::bind` are not read; nor are the
+  conditions under which a function is declared.
 - Swift: a receiver whose type comes out of a closure or a generic library
   call (`x.map { $0.f() }`, `.joined().f()`) is `unknown`; overloads that
   differ only in a type so derived, or in a `where` clause, are
