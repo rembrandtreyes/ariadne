@@ -282,15 +282,34 @@ def build(checkout, out, config):
 
     work = tempfile.mkdtemp(prefix="csharp-index-")
     partial = os.path.join(work, "index.scip")
+    # scip-dotnet restores whatever project or solution is in its working
+    # directory, which need not be there; the project is restored here.
+    log(f"restoring {project}")
+    code, output = _run(["dotnet", "restore", project, "-p:EnableWindowsTargeting=true"], cwd=checkout)
+    if code != 0:
+        log_lines([line for line in output.split("\n") if line.strip()])
+        sys.exit(f"dotnet restore failed ({code}); no index written")
     log(f"indexing {project} with scip-dotnet {SCIP_DOTNET} on the .NET SDK {sdk}")
     start = time.perf_counter()
     code, output = _run(
-        [scip_dotnet, "index", project, "--output", partial, "--working-directory", checkout], cwd=checkout
+        [
+            scip_dotnet,
+            "index",
+            project,
+            "--output",
+            partial,
+            "--working-directory",
+            checkout,
+            "--skip-dotnet-restore",
+        ],
+        cwd=checkout,
     )
     seconds = time.perf_counter() - start
     lines = [line for line in output.split("\n") if line.strip()]
+    # MSBuild failing on the project leaves the compiler without some of
+    # its references, and the index without what it would have resolved.
     errors = [line for line in lines if " error " in line or "fail:" in line]
-    if code != 0 or not os.path.exists(partial):
+    if code != 0 or not os.path.exists(partial) or errors:
         log_lines(errors or lines)
         sys.exit(f"scip-dotnet failed ({code}); no index written")
 
