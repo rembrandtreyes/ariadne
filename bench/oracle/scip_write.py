@@ -85,6 +85,19 @@ class Document:
     def refer(self, sym, line, col, end_col):
         self._occurrence(sym, line, col, end_col, 0, None)
 
+    def copy(self, occ):
+        """An occurrence read by `scip.py`, written back as it was."""
+        if occ.end_line == occ.line:
+            span = [occ.line, occ.col, occ.end_col]
+        else:
+            span = [occ.line, occ.col, occ.end_line, occ.end_col]
+        body = _packed(1, span) + _string(2, occ.symbol)
+        if occ.roles:
+            body += _field(3, 0, _varint(occ.roles))
+        if occ.enclosing is not None:
+            body += _packed(7, list(occ.enclosing))
+        self._occurrences.append(body)
+
     def encode(self):
         body = _string(1, self.path) + _string(4, self.language)
         body += b"".join(_bytes(2, occ) for occ in self._occurrences)
