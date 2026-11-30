@@ -8,6 +8,7 @@ bench/oracle/run.sh --gate     # exit 1 unless every target is met
 bench/oracle/run.sh --lang rust --json report.json
 bench/oracle/run.sh --set holdout   # or: --set blind
 bench/oracle/run.sh --set breadth   # C, C++, Kotlin, Swift; or: --set breadth-holdout
+bench/oracle/run.sh --set breadth-2 # Java, C#; or: --set breadth-2-holdout
 bench/oracle/index_time.sh --gate   # index time against the pre-resolver commit
 ```
 
@@ -86,6 +87,49 @@ rules that differ by language:
 The repositories of the two sets were pinned before any of them was
 measured: `breadth` is lua, leveldb, moshi and swift-argument-parser;
 `breadth-holdout` is zlib, ninja, kotlinpoet and Ink.
+
+## Java and C#
+
+Both have an official SCIP indexer, run by a script of this directory:
+
+| Language | Compiler's answer | Script | Needs |
+|---|---|---|---|
+| Java | javac 21 with the `scip-javac` plugin of scip-java 0.13.2, joined by `scip-java aggregate` | `java_index.py` | a JDK 21, `mvn`; jars from Maven Central |
+| C# | scip-dotnet 0.2.16, which loads the project through MSBuild and asks Roslyn; the extent of each method from Roslyn 4.8's parser | `csharp_index.py` | the .NET 8 SDK (`apt-get install dotnet-sdk-8.0` on Ubuntu 24.04); packages from NuGet |
+
+scip-dotnet gives definitions no extent, and without one the harness
+cannot tell which function a call is written in. `csharp_index.py`
+parses each indexed file with Roslyn and gives every method,
+constructor, operator and accessor the span of its declaration, found
+by the position of its name. A project that targets several frameworks
+is indexed for the one MSBuild loads first.
+
+The rules that differ by language:
+
+- **A constructor is counted where its class is named**, `new Foo(…)`.
+  The Java index also records one at an enum constant with arguments,
+  `GET(true)`, where the name written is the constant's; that is not a
+  call site. `this(…)`, `super(…)`, `: base(…)` and C#'s `new(…)` name
+  no constructor either.
+- `name<T>(…)` counts as a call, as in C++.
+- **One thing the C# index gets wrong is set aside**, counted as "oracle
+  sites set aside" and as "unverifiable" links. scip-dotnet names every
+  reference to a generic method as the first member of its overload
+  family: in YamlDotNet's index 154 references name a numbered overload
+  and not one of them a generic overload, though 23 families have a
+  generic numbered member. In YamlDotNet, `overrides.Add(propertyAccessor,
+  attribute)` is recorded as the first `Add`, which takes three
+  arguments, where the compiler calls `Add<TClass>(Expression<…>,
+  Attribute)`. Where a numbered member of a family is generic, a
+  reference to the first member names the family, not a function. The
+  rule sets aside 51 of YamlDotNet's call sites. It was added after the
+  gate repository passed without it, on reading the eleven sites judged
+  wrong: YamlDotNet read 99.3% / 91.9% before it and 100.0% / 93.8%
+  after.
+
+The repositories were pinned before any of them was measured:
+`breadth-2` is jsoup and YamlDotNet; `breadth-2-holdout` is gson and
+Markdig.
 
 ## Repository sets
 

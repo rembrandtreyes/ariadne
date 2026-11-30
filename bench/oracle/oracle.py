@@ -326,6 +326,7 @@ class Oracle:
         self._ranges = {}
         self._defined_names = None
         self._overloaded = None
+        self._generic_families = None
 
     def _to_char_columns(self, doc):
         """Rewrite occurrence columns as character indexes.
@@ -493,9 +494,9 @@ class Oracle:
         return bool(owner) and ("", owner) in self.definitions
 
     def cannot_say(self, path, occ, key):
-        """Is this a reference the Kotlin index is known to get wrong?
+        """Is this a reference the compiler index is known to get wrong?
 
-        Two cases, both checked against the source:
+        Kotlin, two cases, both checked against the source:
 
         - After `super.` the plugin drops the overload number: a call
           `super.add(name)` of the second of four `add`s is recorded as the
@@ -504,8 +505,22 @@ class Oracle:
         - A member an anonymous object inherits is recorded as a local
           symbol that nothing defines.
 
+        C#: scip-dotnet names every reference to a generic method as the
+        first member of its overload family; no reference in its index
+        names a numbered generic member. In YamlDotNet,
+        `overrides.Add(propertyAccessor, attribute)` is recorded as the
+        first `Add`, which takes three arguments, where the compiler calls
+        `Add<TClass>(Expression<…>, Attribute)`. Where a numbered member
+        of the family is generic, a reference to the first names the
+        family and not a function.
+
         Such an occurrence is no evidence for or against a link.
         """
+        if self.language == "csharp":
+            symbol = key[1]
+            if not symbol.endswith("().") or scip.is_local(symbol):
+                return False
+            return symbol[:-3] in self.generic_families()
         if self.language != "kotlin":
             return False
         symbol = key[1]
@@ -521,6 +536,25 @@ class Oracle:
                 k[1][: k[1].rfind("(")] for k in self.definitions if re.search(r"\(\+\d+\)\.$", k[1])
             }
         return symbol[:-3] in self._overloaded
+
+    def generic_families(self):
+        """Overload families (`Type#name`) with a generic numbered member.
+
+        A method is generic where its name, at its definition, is followed
+        by a type parameter list.
+        """
+        if self._generic_families is None:
+            self._generic_families = set()
+            for key, places in self.definitions.items():
+                match = re.match(r"(.*)\(\+\d+\)\.$", key[1])
+                if not match or scip.is_local(key[1]):
+                    continue
+                path, line, col = places[0]
+                name = scip.descriptor_name(key[1])
+                after = self.lines.get(path, [""] * (line + 1))[line][col + len(name) :]
+                if after.lstrip().startswith("<"):
+                    self._generic_families.add(match.group(1))
+        return self._generic_families
 
     def call_position(self, path, occ):
         """Is the occurrence followed by an argument list?"""
