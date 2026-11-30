@@ -30,7 +30,7 @@ Not linked (`callee_symbol_id` is NULL):
 | `builtin` | A language or runtime built-in |
 | `local` | A call through a variable, parameter or property holding a value |
 | `macro` | A macro invocation |
-| `constructor` | A tuple-struct or enum-variant constructor |
+| `constructor` | A tuple-struct or enum-variant constructor, or a Go conversion `T(x)` |
 | `value` | A name passed as a value (`form` is `value`) that reaches no function of the repository; it may name any value, so it is no candidate for anything |
 
 `calls.candidate_count` is 1 for every linked row.
@@ -56,13 +56,13 @@ the whole index.
 | Language | Names | Receivers |
 |---|---|---|
 | Rust | Crates, modules, `use` trees, globs, re-exports, function-local `use` | Parameters, `let`, patterns, fields, return types, trait bounds, associated types, deref through smart pointers, calls inside macro arguments, including the values of a `json!({ … })` body; functions passed by name; the value of a `macro_rules!` macro whose every rule expands to one expression, evaluated where the macro is defined |
-| TypeScript, JavaScript | Module scope, imports, re-exports, default exports, namespaces, `require` | Annotations, `new`, class fields, parameter properties, destructuring, `for…of`, `await`, `instanceof`, callback parameters, interfaces and class hierarchies |
+| TypeScript, JavaScript | Module scope, imports, re-exports, default exports, namespaces; `require` returns what the module assigns to `module.exports` (a class, a function, an object's properties, `exports.name`), and an export assigned more than once is ambiguous; a directory is its `package.json` main, then its index | Annotations, `new`, class fields, parameter properties, destructuring, `for…of`, `await`, `instanceof`, callback parameters, interfaces and class hierarchies; a field a JavaScript class assigns holds any of the values assigned |
 | Python | Interpreter import order, relative imports, `__init__` re-exports, function-local imports | Annotations, assignments, `self` attributes, base classes, `super()`, returned expressions |
 | Swift | The enclosing type and its extensions, nested types, the module (`Sources/<Target>/` beside a `Package.swift`), imports, `private` and `fileprivate` | Declared types, initializers, `if let`, `guard let`, `for`, `as`, closure parameters, return types, generic arguments, typealiases; superclasses and protocol extensions; a value known by a protocol calls the requirement; overloads by argument labels, then by argument types where both are readable |
 | C | Linkage (`static`, macros that expand to it), the include closure; a link needs the definition or a declaration of it in sight; of several definitions, the one the caller includes | None: a call through a struct member or a function pointer is `local` |
 | C++ | Namespaces, `using`, the include closure, the enclosing class and its bases, out-of-line definitions placed in their class | Declared types of parameters, locals and fields, `this`, `new`, return types, `auto` from a constructor, containers, smart pointers and iterators; a call through an abstract base is a call of the method declared there; overloads by arity, argument types, then which conversions are possible |
 | Kotlin | Local functions, implicit receivers innermost first (lambda receivers, the extension receiver, enclosing classes and companions), nested classes, explicit imports, the package, star imports; `expect`/`actual` as one declaration | Declared types, constructor calls, return types with their type arguments, `is` and null checks, `this` and `super`, collection elements, destructuring; extensions by receiver type; overloads by arity, names, defaults, `vararg` and argument types, and only where the arguments fit for certain |
-| Go | File and package scope, imports | The method's own receiver variable |
+| Go | The function's scopes, the package (the files of a directory with one package clause, external tests apart), dot imports, the universe; an import names a package of the repository when its path lies under a `go.mod`'s module path | Declared types of parameters, results, `var` and struct fields; `:=` from the value (each name its own result of a multi-value call); `range`, type switches and assertions, composite literals, struct types written in place; methods and fields promoted from embedded fields, the shallowest depth first, ambiguous at a tie; an interface value calls the interface's method; a field or variable of function type is `local` |
 | Java, C# | The enclosing class, imports | `this` |
 | Ruby | Constants looked up lexically, then in the innermost class's ancestors, then at top level; every `class` or `module` block of one constant path is one class; a class written in a `describe` block is named where the block is; a top-level `def` is a method of `Object` | `self`, written or implicit; a constant; `Foo.new`, which runs the `initialize` an instance finds; `self.class`, `dup`; a local variable by every assignment to it in its block; `rescue Foo => e`. Methods through the ancestors in Ruby's order (prepended modules, the class, included modules last first, the superclass); class methods through singleton methods, `extend` and the superclass's; `module_function`, `extend self`, `alias`, `attr_*`; Minitest's `describe`, `it`, `before`, `after` and `let` |
 | PHP | Namespaces, `use` imports of classes and functions, `namespace\`; an unqualified function in a namespace falls back to the global one | `$this`, `self::`, `static::`, `parent::`, a named class, `new`; declared or `@var` property types, promoted constructor parameters, parameter types, a variable by all its assignments; declared or `@return` return types, `static` as the class called on; intersection types. Methods through the class, its traits, its parents, then what its interfaces declare; `@method` in a class's doc comment; names compared without regard to case |
@@ -85,6 +85,12 @@ the resolver was not developed against:
   for `Box<T>` itself (serde's `Serialize`).
 - TypeScript: a method of an object literal is not the caller of the calls
   in its body; they are attributed to the enclosing function or the module.
+- JavaScript: a value whose type is given only by a JSDoc comment
+  (`@param {WebSocket} ws`) is `unknown`, as is a `let` declared `null`
+  and assigned later, which TypeScript types by control flow. An export
+  replaced under a condition (`if (native) module.exports.mask = …`) is
+  `ambiguous`, while the compiler takes the first assignment. `.mjs` and
+  `.cjs` files are not read.
 - Python: a `with` target is `unknown` when the manager's class inherits
   `__enter__` from outside the repository.
 - C and C++: the build's configuration is not known, so a function
@@ -120,6 +126,13 @@ the resolver was not developed against:
   Doc-comment generics and arrays (`array<Foo>`, `Foo[]`), `catch (Foo $e)`,
   `foreach` values and `Closure::bind` are not read; nor are the
   conditions under which a function is declared.
+- Go: build constraints are not evaluated, so a function declared once per
+  platform file (`hook_unix.go`, `hook_windows.go`) is `ambiguous` to its
+  callers. The signatures of packages outside the repository are not
+  known, so a value they return is `external`, and so is any call on it.
+  A value of a type parameter's type is `unknown`. Methods promoted
+  through embedded fields of a struct type written in place, and the
+  fields a defined type (`type X Y`) takes from `Y`, are not followed.
 - Swift: a receiver whose type comes out of a closure or a generic library
   call (`x.map { $0.f() }`, `.joined().f()`) is `unknown`; overloads that
   differ only in a type so derived, or in a `where` clause, are

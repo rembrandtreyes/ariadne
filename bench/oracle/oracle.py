@@ -100,6 +100,18 @@ def ensure_node_tool(package):
     return binary
 
 
+def ensure_go_tool(package):
+    """`go install` a tool at a pinned version, through the Go module proxy."""
+    module, version = package.rsplit("@", 1)
+    name = module.rsplit("/", 1)[-1]
+    prefix = os.path.join(CACHE, "tools", "go", f"{name}-{version}")
+    binary = os.path.join(prefix, name)
+    if not os.path.exists(binary):
+        os.makedirs(prefix, exist_ok=True)
+        run(["go", "install", package], env=dict(os.environ, GOBIN=prefix))
+    return binary
+
+
 def ensure_scip(repo, checkout):
     """Build the SCIP index once per pinned commit and indexer version."""
     setup = json.dumps(
@@ -148,6 +160,15 @@ def ensure_scip(repo, checkout):
             [binary, "index", ".", "--project-name", repo["name"], "--output", out],
             cwd=checkout,
             env=env,
+        )
+    elif indexer.startswith("scip-go@"):
+        # go/packages and the type checker, over every package of the module
+        # and its tests. The module version is the pinned commit, so the
+        # index does not depend on the state of the checkout's git metadata.
+        binary = ensure_go_tool("github.com/sourcegraph/scip-go/cmd/scip-go@v" + indexer.split("@")[1])
+        run(
+            [binary, "--quiet", "--output", out, "--module-version", repo["commit"][:12]],
+            cwd=checkout,
         )
     elif indexer.startswith("libclang@"):
         # clang's own semantic analysis, read through libclang.
@@ -220,6 +241,10 @@ PRODUCERS = {
     "scip-ruby": "ruby_index",
     "scip-php": "php_index",
 }
+
+# Languages scip-typescript indexes. It records both the same way, so the
+# harness reads both the same way.
+ECMA = ("typescript", "javascript")
 
 DEFINITION_KEYWORD = re.compile(r"(?:\bdef|\bclass|\bfn|\bfunction\*?)\s+$")
 
@@ -334,12 +359,105 @@ class Oracle:
                     self.defs_by_path[doc.path].append(
                         (occ.line, occ.col, occ.end_col, key, occ.enclosing)
                     )
+        if language == "go":
+            self._add_go_extents(checkout)
         for defs in self.defs_by_path.values():
             defs.sort(key=lambda d: (d[0], d[1]))
         self._function_like = {}
         self._ranges = {}
         self._defined_names = None
         self._overloaded = None
+        self.aliases = {}
+        if language in ECMA:
+            self.aliases = self._property_aliases()
+
+    def _property_aliases(self):
+        """Object-literal properties that only name a function or class.
+
+        In `module.exports = { parse, mask: _mask }` scip-typescript defines
+        a property for each entry, and a call `extension.parse(…)` from
+        another file references the property `parse`, not the function. The
+        index itself records what the property holds: a reference to the
+        function at the property's own range (`{ parse }`) or at the name
+        after its colon (`mask: _mask`). A property defined once whose value
+        is so recorded stands for that function or class; the map goes from
+        the property's key to the definition's. scip-typescript names a
+        property of an object literal with a meta descriptor (`parse0:`),
+        which tells it from a member of a type (`Route#handler.`) or a
+        parameter, whose colon introduces a type.
+        """
+        aliases = {}
+        for path, doc in self.docs.items():
+            at = collections.defaultdict(list)
+            for occ in doc.occurrences:
+                if occ.symbol and not occ.is_definition:
+                    at[(occ.line, occ.col)].append((occ.end_col, self.key(path, occ.symbol)))
+            lines = self.lines[path]
+            for occ in doc.occurrences:
+                if not occ.is_definition or not occ.symbol or scip.is_local(occ.symbol):
+                    continue
+                prop = self.key(path, occ.symbol)
+                if not occ.symbol.endswith(":") or len(self.definitions[prop]) != 1:
+                    continue
+                values = [k for end, k in at.get((occ.line, occ.col), ()) if end == occ.end_col]
+                if not values and occ.line < len(lines):
+                    match = re.match(r"\s*:\s*([A-Za-z_$][\w$]*)\s*(?:[,}]|$)", lines[occ.line][occ.end_col :])
+                    if match:
+                        col = occ.end_col + match.start(1)
+                        values = [k for end, k in at.get((occ.line, col), ()) if end == col + len(match.group(1))]
+                values = [k for k in values if k != prop and k in self.definitions]
+                if len(values) == 1:
+                    aliases[prop] = values[0]
+        # A property may name another such property.
+        for prop in list(aliases):
+            target, hops = aliases[prop], 0
+            while target in aliases and hops < 8:
+                target, hops = aliases[target], hops + 1
+            aliases[prop] = target
+        return {
+            prop: target
+            for prop, target in aliases.items()
+            if scip.is_callable(target[1]) or target[1].endswith("#") or self.function_like(target)
+        }
+
+    def alias(self, key):
+        """The definition a key stands for (see `_property_aliases`)."""
+        return self.aliases.get(key, key)
+
+    def _add_go_extents(self, checkout):
+        """Give each Go function and method definition its extent.
+
+        scip-go records no enclosing range, so without one no call has an
+        enclosing function. Go's own parser supplies it (`go_extents.go`),
+        matched to the definition by the position of its name.
+        """
+        paths = sorted(p for p in self.docs if p.endswith(".go"))
+        if not paths:
+            return
+        output = run(["go", "run", os.path.join(HERE, "go_extents.go"), checkout, *paths])
+        extents = {}
+        for line in output.splitlines():
+            if not line.startswith("{"):
+                continue
+            record = json.loads(line)
+            lines = self.lines[record["path"]]
+
+            def chars(row, col):
+                return char_index(lines[row], col, "utf-8") if row < len(lines) else col
+
+            name_row, name_col = record["name"]
+            sl, sc, el, ec = record["extent"]
+            extents[(record["path"], name_row, chars(name_row, name_col))] = (
+                sl,
+                chars(sl, sc),
+                el,
+                chars(el, ec),
+            )
+        for path, defs in self.defs_by_path.items():
+            for i, (line, col, end_col, key, enclosing) in enumerate(defs):
+                found = extents.get((path, line, col))
+                if enclosing is None and found is not None:
+                    defs[i] = (line, col, end_col, key, found)
 
     def _to_char_columns(self, doc):
         """Rewrite occurrence columns as character indexes.
@@ -446,7 +564,7 @@ class Oracle:
                 result = False
             elif scip.is_callable(symbol):
                 result = True
-            elif self.language == "typescript" and symbol.endswith("."):
+            elif self.language in ECMA and symbol.endswith("."):
                 # `const f = () => …` and `f = function …` define functions,
                 # but SCIP records them as plain terms.
                 for path, line, col in self.definitions[key]:
@@ -542,7 +660,7 @@ class Oracle:
         tail = self.after(path, occ.end_line, occ.end_col, 200)
         stripped = tail.lstrip(" \t")
         if stripped.startswith("("):
-            if self.language == "typescript":
+            if self.language in ECMA:
                 # `name(params) { … }` in an object literal defines a method;
                 # the compiler reports it as a reference to the interface
                 # member it implements.
@@ -570,7 +688,13 @@ class Oracle:
                 if stripped.startswith("("):
                     return True
             return closure and stripped.startswith("{")
-        elif self.language == "typescript":
+        elif self.language == "go":
+            # `name[T](…)`: a generic function instantiated explicitly.
+            if stripped.startswith("["):
+                offset = len(tail) - len(stripped)
+                end = _balanced(tail, offset, "[", "]")
+                return end > 0 and tail[end:].lstrip(" \t").startswith("(")
+        elif self.language in ECMA:
             if stripped.startswith("?.(") or stripped.startswith("!("):
                 return True
             if stripped.startswith("<"):
@@ -670,7 +794,7 @@ class Oracle:
                 break
             if not self.function_like(key):
                 continue
-            if enclosing is None and self.language == "typescript":
+            if enclosing is None and self.language in ECMA:
                 cache = self._ranges.setdefault(path, {})
                 if (dline, dcol) not in cache:
                     lines = self.lines.get(path, ())
@@ -895,7 +1019,12 @@ def compare(oracle, ariadne):
             if occ.is_definition or not occ.symbol:
                 continue
             refs[(path, occ.line)].append(
-                (occ.col, oracle.key(path, occ.symbol), oracle.text(path, occ.line, occ.col, occ.end_col), occ)
+                (
+                    occ.col,
+                    oracle.alias(oracle.key(path, occ.symbol)),
+                    oracle.text(path, occ.line, occ.col, occ.end_col),
+                    occ,
+                )
             )
 
     # Ariadne records columns in UTF-8 bytes; compare in characters.
@@ -942,6 +1071,7 @@ def compare(oracle, ariadne):
     linked_sites = {}  # (path, line, col) -> verdict, for recall bookkeeping
     examples = collections.defaultdict(list)
     tie_break = 0
+    through_property = 0  # linked sites judged through a property that names a function
     linked_total = 0
     in_scope_calls = 0
     rows_at = collections.defaultdict(list)  # (path, line) -> calls, for miss labels
@@ -973,6 +1103,8 @@ def compare(oracle, ariadne):
         target_key = sym_to_key.get(call["callee"])
         edge = (call["caller"], call["callee"])
         edges_judged.add(edge)
+        if any(oracle.key(call["path"], occ.symbol) in oracle.aliases for _c, _k, _t, occ in candidates):
+            through_property += 1
         verdict = None
         for col, key, _text, occ in candidates:
             if target_key is not None and (
@@ -1007,6 +1139,7 @@ def compare(oracle, ariadne):
 
     # Oracle call sites and edges.
     oracle_sites = 0
+    oracle_through_property = 0
     contradictions = 0
     oracle_hits = 0
     oracle_edges = set()
@@ -1017,7 +1150,8 @@ def compare(oracle, ariadne):
         for occ in doc.occurrences:
             if occ.is_definition or not occ.symbol or occ.roles & scip.ROLE_IMPORT:
                 continue
-            key = oracle.key(path, occ.symbol)
+            written_key = oracle.key(path, occ.symbol)
+            key = oracle.alias(written_key)
             if not oracle.function_like(key) or not oracle.call_position(path, occ):
                 continue
             if not oracle.written_as_itself(path, occ, key):
@@ -1029,6 +1163,8 @@ def compare(oracle, ariadne):
                 contradictions += 1
                 continue
             oracle_sites += 1
+            if written_key != key:
+                oracle_through_property += 1
             edge = (oracle.enclosing_function(path, occ.line, occ.col), key)
             oracle_edges.add(edge)
             if (path, occ.line, occ.col) in correct_sites:
@@ -1067,6 +1203,8 @@ def compare(oracle, ariadne):
         "site_recall": ratio(oracle_hits, oracle_sites),
         "oracle_call_sites": oracle_sites,
         "oracle_sites_contradicting_source": contradictions,
+        "oracle_sites_through_property": oracle_through_property,
+        "linked_sites_through_property": through_property,
         "ariadne_edges_judged": len(edges_judged),
         "ariadne_edges_supported": len(edges_supported),
         "oracle_edges": len(oracle_edges),
@@ -1122,6 +1260,11 @@ def print_report(name, language, report, seconds):
     print(f"  site precision / recall        {pct(report['site_precision'])} / {pct(report['site_recall'])}")
     print(f"  site verdicts                  {report['site_verdicts']}")
     print(f"  oracle sites set aside         {report['oracle_sites_contradicting_source']}   (the compiler's symbol cannot be what is written there)")
+    if report["oracle_sites_through_property"] or report["linked_sites_through_property"]:
+        print(
+            f"  read through a property        {report['oracle_sites_through_property']} oracle sites, "
+            f"{report['linked_sites_through_property']} linked sites   (`{{ parse }}` names the function `parse`)"
+        )
     print("  linked sites by resolution:")
     for label, counts in report["by_resolution"].items():
         judged = sum(n for verdict, n in counts.items() if verdict not in NOT_JUDGED)

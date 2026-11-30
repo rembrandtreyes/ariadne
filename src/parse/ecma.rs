@@ -69,8 +69,17 @@ pub fn analyze(root: Node, source: &str, out: &mut ParseResult) {
         returns: Vec::new(),
         generics: Vec::new(),
         return_types: Vec::new(),
+        unknown_fields: Vec::new(),
     };
     walker.children(root);
+    // A field also assigned a value of unknown type may hold anything.
+    let unknown = std::mem::take(&mut walker.unknown_fields);
+    out.fields.retain(|f| {
+        f.kind != FieldKind::Inferred
+            || !f
+                .owner_index
+                .is_some_and(|owner| unknown.iter().any(|(o, n)| *o == owner && *n == f.name))
+    });
 }
 
 struct Walker<'a, 'r> {
@@ -87,6 +96,9 @@ struct Walker<'a, 'r> {
     generics: Vec<Vec<(String, Vec<TypeExpr>)>>,
     /// Declared return type of each enclosing function, when annotated.
     return_types: Vec<Option<TypeExpr>>,
+    /// Fields of a class (by symbol index) assigned a value whose type is
+    /// not known.
+    unknown_fields: Vec<(usize, String)>,
 }
 
 impl<'a, 'r> Walker<'a, 'r> {
@@ -302,6 +314,15 @@ impl<'a, 'r> Walker<'a, 'r> {
         self.scopes.iter().rev().find_map(|scope| scope.get(name))
     }
 
+    /// A name bound inside a function or block, not at module level.
+    fn lookup_local(&self, name: &str) -> Option<&TypeExpr> {
+        self.scopes
+            .iter()
+            .skip(1)
+            .rev()
+            .find_map(|scope| scope.get(name))
+    }
+
     fn bind(&mut self, pattern: Node, ty: TypeExpr) {
         let ty = if ty.depth() > MAX_TYPE_DEPTH {
             TypeExpr::Unknown
@@ -418,6 +439,23 @@ impl<'a, 'r> Walker<'a, 'r> {
             if existing.kind == FieldKind::Inferred && declared {
                 existing.ty = ty;
                 existing.kind = kind;
+            } else if existing.kind == FieldKind::Inferred
+                && !existing.ty.is_unknown()
+                && existing.ty != ty
+            {
+                // Each assignment adds a type the field can hold.
+                let mut members = match std::mem::replace(&mut existing.ty, TypeExpr::Unknown) {
+                    TypeExpr::Union(members) => members,
+                    other => vec![other],
+                };
+                if !members.contains(&ty) {
+                    members.push(ty);
+                }
+                existing.ty = if members.len() > 8 {
+                    TypeExpr::Unknown
+                } else {
+                    TypeExpr::Union(members)
+                };
             }
             return;
         }
@@ -1232,6 +1270,113 @@ impl<'a, 'r> Walker<'a, 'r> {
         self.bind(name, declared.unwrap_or(value_ty));
     }
 
+    /// What `module.exports` or one of its properties is assigned, recorded
+    /// as [`BindingKind::Export`] bindings. Anywhere in the file: an export
+    /// replaced under a condition has more than one value.
+    fn commonjs_export(&mut self, left: Node, right: Node) {
+        let left = unwrap(left);
+        if left.kind() != "member_expression" {
+            return;
+        }
+        let (Some(object), Some(property)) = (
+            left.child_by_field_name("object"),
+            left.child_by_field_name("property"),
+        ) else {
+            return;
+        };
+        let object = unwrap(object);
+        let property = self.text(property).to_string();
+        // `module` and `exports` are the module's own unless a local
+        // declaration hides them.
+        let is_module_object = |walker: &Self, node: Node, name: &str| {
+            node.kind() == "identifier"
+                && walker.text(node) == name
+                && walker.lookup(name).is_none()
+        };
+        let whole = is_module_object(self, object, "module") && property == "exports";
+        let named = if object.kind() == "member_expression" {
+            let inner_object = object.child_by_field_name("object");
+            let inner_property = object.child_by_field_name("property");
+            match (inner_object, inner_property) {
+                (Some(o), Some(p))
+                    if is_module_object(self, o, "module") && self.text(p) == "exports" =>
+                {
+                    Some(property.clone())
+                }
+                _ => None,
+            }
+        } else if is_module_object(self, object, "exports") {
+            Some(property.clone())
+        } else {
+            None
+        };
+        if whole {
+            let right = unwrap(right);
+            if right.kind() == "object" {
+                // The module is a namespace of the object's properties.
+                let mut cursor = right.walk();
+                let members: Vec<Node> = right.named_children(&mut cursor).collect();
+                for member in members {
+                    match member.kind() {
+                        "shorthand_property_identifier" => {
+                            let name = self.text(member).to_string();
+                            let target = vec![String::new(), name.clone()];
+                            self.push_binding(name, target, BindingKind::Export, true);
+                        }
+                        "pair" => {
+                            let Some(key) = member.child_by_field_name("key") else {
+                                continue;
+                            };
+                            if !matches!(key.kind(), "property_identifier" | "string") {
+                                continue;
+                            }
+                            let name = self
+                                .text(key)
+                                .trim_matches(|c| c == '"' || c == '\'')
+                                .to_string();
+                            let target = member
+                                .child_by_field_name("value")
+                                .map(|v| self.export_value(v))
+                                .unwrap_or_default();
+                            self.push_binding(name, target, BindingKind::Export, true);
+                        }
+                        "method_definition" => {
+                            if let Some(key) = member.child_by_field_name("name") {
+                                let name = self.text(key).to_string();
+                                self.push_binding(name, Vec::new(), BindingKind::Export, true);
+                            }
+                        }
+                        _ => {}
+                    }
+                }
+                return;
+            }
+            let target = self.export_value(right);
+            self.push_binding(
+                crate::parse::types::COMMONJS_MODULE.to_string(),
+                target,
+                BindingKind::Export,
+                true,
+            );
+        } else if let Some(name) = named {
+            let target = self.export_value(right);
+            self.push_binding(name, target, BindingKind::Export, true);
+        }
+    }
+
+    /// The target of an exported value: a name of this file, a required
+    /// module, or nothing that can be followed.
+    fn export_value(&self, value: Node) -> Vec<String> {
+        let value = unwrap(value);
+        if value.kind() == "identifier" && self.lookup_local(self.text(value)).is_none() {
+            return vec![String::new(), self.text(value).to_string()];
+        }
+        match self.require_source(value) {
+            Some(module) => vec![module],
+            None => Vec::new(),
+        }
+    }
+
     fn require_source(&self, value: Node) -> Option<String> {
         let value = unwrap(value);
         if value.kind() != "call_expression" {
@@ -1800,6 +1945,12 @@ impl<'a, 'r> Walker<'a, 'r> {
                 }
             }
             "assignment_expression" => {
+                if let (Some(left), Some(right)) = (
+                    node.child_by_field_name("left"),
+                    node.child_by_field_name("right"),
+                ) {
+                    self.commonjs_export(left, right);
+                }
                 let value = node
                     .child_by_field_name("right")
                     .map(|r| self.expr(r))
@@ -1814,7 +1965,18 @@ impl<'a, 'r> Walker<'a, 'r> {
                         {
                             if object.kind() == "this" {
                                 let name = self.text(property).to_string();
-                                self.record_field(class, name, value.clone(), false);
+                                let nothing = node
+                                    .child_by_field_name("right")
+                                    .map(unwrap)
+                                    .is_some_and(|r| matches!(r.kind(), "null" | "undefined"));
+                                if nothing {
+                                    // `null` or `undefined` until set says
+                                    // nothing about what is stored later.
+                                } else if value.is_unknown() {
+                                    self.unknown_fields.push((class, name));
+                                } else {
+                                    self.record_field(class, name, value.clone(), false);
+                                }
                             } else {
                                 self.expr(object);
                             }

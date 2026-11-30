@@ -307,7 +307,18 @@ pub enum BindingKind {
     /// A child module declared here: `mod x;` (target empty, or
     /// `["#path", file]`) or `mod x { … }` (target `["#inline"]`).
     Child,
+    /// A CommonJS export: an assignment to `module.exports` (name
+    /// [`COMMONJS_MODULE`]) or to one of its properties (`exports.name = …`,
+    /// or a property of an object assigned to `module.exports`). The target
+    /// is `["", local]` when the value is a name of this file, `[specifier]`
+    /// when it is `require(specifier)`, and empty for any other value. A
+    /// name assigned more than once has a binding for each assignment.
+    Export,
 }
+
+/// The name of a CommonJS binding that sets `module.exports` as a whole:
+/// what `require` returns. No identifier can be spelled this way.
+pub const COMMONJS_MODULE: &str = "module.exports";
 
 /// A supertype relation stated in source.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

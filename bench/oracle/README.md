@@ -8,7 +8,7 @@ bench/oracle/run.sh --gate     # exit 1 unless every target is met
 bench/oracle/run.sh --lang rust --json report.json
 bench/oracle/run.sh --set holdout   # or: --set blind
 bench/oracle/run.sh --set breadth   # C, C++, Kotlin, Swift; or: --set breadth-holdout
-bench/oracle/run.sh --set breadth-2 # Ruby, PHP; or: --set breadth-2-holdout
+bench/oracle/run.sh --set breadth-2 # Ruby, PHP, JavaScript, Go; or: --set breadth-2-holdout
 bench/oracle/index_time.sh --gate   # index time against the pre-resolver commit
 ```
 
@@ -188,9 +188,52 @@ a rule of the language with a failing test first:
   after these fixes, so it is no longer blind.
 - **Slim** passed as it stood: 100.0% / 100.0%.
 
+## JavaScript and Go
+
+Both have SCIP indexers that install from their package registries, pinned
+by exact version in `repos.json`:
+
+| Language | Compiler's answer | Installed with |
+|---|---|---|
+| JavaScript | `@sourcegraph/scip-typescript` 0.6.2: the TypeScript checker over `.js` files, through a `tsconfig.oracle.json` the harness writes (`allowJs`, CommonJS resolution, every `**/*.js` of the checkout) | `npm`, as for TypeScript |
+| Go | `scip-go` v0.1.26: `go/packages` and the type checker over every package of the module and its tests | `go install github.com/sourcegraph/scip-go/cmd/scip-go@v0.1.26`, through the module proxy |
+
+v0.1.26 is the last release published under the `github.com/sourcegraph`
+module path; later ones moved to `github.com/scip-code` and need Go 1.25 or
+newer. Go modules the repository needs are fetched with `go mod download`
+before indexing. The rules that differ by language:
+
+- **JavaScript is read as TypeScript is.** The same call positions, the same
+  extents for functions without one in the index, the same function-valued
+  `const` names. Only `.js` files are compared: Ariadne does not read `.mjs`
+  or `.cjs` files, so the written tsconfig leaves them out.
+- **A property that names a function stands for it**, for JavaScript and
+  TypeScript alike (see *Choices that affect the numbers*). Without it,
+  every call `extension.parse(…)` through `module.exports = { parse }` would
+  be scored as linked to the wrong definition.
+- **Go function extents come from Go's parser.** scip-go records no
+  enclosing range for a definition, so `go_extents.go` (standard library
+  only, run with `go run`) gives the extent of every function and method
+  declaration, matched to the definition by the position of its name, as
+  Python's `ast` does for Python.
+- **What scip-go counts as a function.** A method declared on an interface
+  is recorded as a term (`Shape#Area.`), so a call through an interface value
+  is not an oracle call site; Ariadne links it to the interface's method,
+  and such a link is judged against that term like any other. A field of
+  function type is a term too. A method of a generic type is recorded
+  without its type (`pkg/Push().`), in its definition and at its calls
+  alike. `name[T](…)` is a call.
+- **Files a build constraint leaves out** (`//go:build windows`) are not in
+  the index, so only calls in the files of the host's platform are
+  compared. Ariadne reads every file, so a function declared once per
+  platform is `ambiguous` to its callers.
+
+The repositories were pinned before any of them was measured: `breadth-2`
+is ws (JavaScript) and cobra (Go); `breadth-2-holdout` is semver and chi.
+
 ## Repository sets
 
-`repos.json` pins twenty-two repositories in eight sets. Each was chosen
+`repos.json` pins twenty-nine repositories in nine sets. Each was chosen
 before it was measured and none was swapped afterwards.
 
 | Set | Repositories | Role |
@@ -202,18 +245,18 @@ before it was measured and none was swapped afterwards.
 | `bench-hard` | impeccable, tauri, uv | The hard track of the agent benchmark, at the commits it pins; first measured on 2026-11-30, after that benchmark ran |
 | `breadth` | lua, leveldb, moshi, swift-argument-parser | The targets for C, C++, Kotlin and Swift. Each resolver was developed against its repository |
 | `breadth-holdout` | zlib, ninja, kotlinpoet, Ink | First measured after its language met the targets |
-| `breadth-2` | rack, monolog | The targets for Ruby and PHP. Each resolver was developed against its repository |
-| `breadth-2-holdout` | liquid, Slim | First measured after both languages met the targets |
+| `breadth-2` | rack, monolog, ws, cobra | The targets for Ruby, PHP, JavaScript and Go. Each resolver was developed against its repository |
+| `breadth-2-holdout` | liquid, Slim, semver, chi | First measured after its language met the targets |
 
-Figures from 2026-11-29; for Ruby and PHP, and for just and axum, from
-2026-11-30, the latter after calls inside `json!` bodies and functions
-passed by name were recorded
+Figures from 2026-11-29; for Ruby, PHP, JavaScript and Go, and for just
+and axum, from 2026-11-30, the latter after calls inside `json!` bodies
+and functions passed by name were recorded
 (`bench/oracle/run.sh --set <name>`), precision / recall of edges:
 
 | Repository | Language | First run | Now | Unlabelled misses now |
 |---|---|---|---|---|
 | ripgrep 16.0.0 | Rust | | 99.9% / 97.9% | 0 |
-| hono 4.13.23 | TypeScript | | 99.7% / 85.7% | 0 |
+| hono 4.13.23 | TypeScript | | 99.7% / 85.4% | 0 |
 | flask 3.1.3 | Python | | 99.7% / 98.1% | 0 |
 | fd 10.5.2 | Rust | 100.0% / 97.9% | 100.0% / 97.9% | 0 |
 | ky 2.2.0 | TypeScript | 100.0% / 61.7% | 100.0% / 100.0% | 0 |
@@ -237,10 +280,47 @@ passed by name were recorded
 | monolog 3.13.0 | PHP | 98.7% / 31.4% (762 unlabelled) | 100.0% / 100.0% | 0 |
 | liquid 5.14.0 | Ruby | 99.6% / 74.9% (1 unlabelled) | 100.0% / 98.9% | 0 |
 | Slim 4.16.0 | PHP | 100.0% / 100.0% | 100.0% / 100.0% | 0 |
+| ws 8.23.1 | JavaScript | 83.6% / 59.5% (422 unlabelled) | 100.0% / 92.8% | 0 |
+| cobra 1.10.2 | Go | 100.0% / 46.8% (673 unlabelled) | 100.0% / 100.0% | 0 |
+| semver 7.8.6 | JavaScript | 100.0% / 99.3% | 100.0% / 99.3% | 0 |
+| chi 5.5.0 | Go | 100.0% / 99.9% (1 unlabelled) | 100.0% / 100.0% | 0 |
 
-What the first runs on the four new holdouts found, each fixed by a rule
-of the language with a failing test first, none by anything named after
-the repository:
+| ws 8.23.1 | JavaScript | 83.6% / 59.5% (422 unlabelled) | 100.0% / 92.8% | 0 |
+| cobra 1.10.2 | Go | 100.0% / 46.8% (673 unlabelled) | 100.0% / 100.0% | 0 |
+| semver 7.8.6 | JavaScript | 100.0% / 99.3% | 100.0% / 99.3% | 0 |
+| chi 5.5.0 | Go | 100.0% / 99.9% (1 unlabelled) | 100.0% / 100.0% | 0 |
+
+The rows for hono, ky, immer and the four repositories above were measured
+again on 2026-11-30, after the JavaScript changes; only hono's moved, its
+recall from 85.7% to 85.4%, when the property rule below counted 39 more of
+its call sites (`Jwt.sign(…)` through `{ sign, verify }`), none of which
+Ariadne links.
+
+What the first runs of ws, cobra, semver and chi found:
+
+- **ws.** `require` was taken to return a namespace even where the module
+  assigns `module.exports = Sender`, so 403 calls were labelled `external`
+  (`require('..')` did not reach `index.js` either) and 341 `unknown` or
+  `local`. All 62 links judged wrong were calls through `{ parse }`, which
+  the property rule now reads as the function: with the first-run binary
+  that rule alone gives 100.0% / 62.6%.
+- **cobra.** The Go parser recorded no call written inside another call's
+  arguments, and no receiver's type: 661 oracle call sites had no row and
+  493 were `unknown`. With the Go resolver its first measurement read
+  100.0% / 99.9%.
+- **semver** passed as it stood. Its two misses are a `let` declared
+  `null` and assigned a class instance later, which TypeScript types by
+  control flow; Ariadne labels them `unknown`.
+- **chi, one unlabelled miss.** A receiver written over several lines
+  (`Chain(func(…) {…}).Handler(sr3)`) made the call's written name longer
+  than the cap on it, and the cap cut off `Handler`.
+
+Without the property rule, the current binary reads ws at 89.3% / 94.6%
+and semver at 88.9% / 99.2%: the difference is those calls alone.
+
+What the first runs on zlib, ninja, kotlinpoet and Ink found, each fixed
+by a rule of the language with a failing test first, none by anything
+named after the repository:
 
 - **zlib, 95.4% precision.** Twelve calls in a test program were linked to
   functions it defines for itself under an `#ifdef` that does not hold
@@ -347,6 +427,22 @@ blind estimates.
   identifier written, the repository defines the written name, and the file
   has no alias (`as post`, `post = …`) that would explain it. The report
   prints how many sites were set aside. Python only.
+- **A property that names a function stands for it** (JavaScript and
+  TypeScript). In `module.exports = { parse, mask: _mask }` scip-typescript
+  defines a property for each entry, and a call `extension.parse(…)` in
+  another file references the property, not the function the call runs.
+  The index records the property's value itself: a reference to `parse`
+  at `{ parse }`, or to `_mask` after `mask:`. A property of an object
+  literal (a `name0:` symbol), defined once, whose value is so recorded is
+  read as that function, both where Ariadne links a call and where the
+  oracle counts one. Added after ws's first run, where all 62 links judged
+  wrong were such calls; it reads 75 oracle sites and 62 linked sites of ws
+  through a property, 38 oracle sites and 50 linked sites of semver, and
+  39 oracle sites of hono, none of them linked; none of ky or immer. With
+  the first-run binary it moved ws from 83.6% / 59.5% to 100.0% / 62.6%,
+  and hono's recall from 85.7% to 85.4%. The index is not wrong here: the
+  call does reference the property. The rule says which definition that
+  reference stands for, as a constructor and its class count as one.
 - **Indexer errors left counted against Ariadne.** scip-python records a
   class or method that shadows a built-in (`class ConnectionError`,
   `def set`) under the built-in's symbol, and treats `if sys.platform ==

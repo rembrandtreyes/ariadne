@@ -9,7 +9,9 @@
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
 
-use crate::parse::types::{BindingKind, CallForm, FieldKind, Language, ParsedBinding, TypeExpr};
+use crate::parse::types::{
+    BindingKind, CallForm, FieldKind, Language, ParsedBinding, TypeExpr, COMMONJS_MODULE,
+};
 
 use super::model::{CallRow, FileIdx, Kind, Model, SymId};
 use super::{Decision, Label};
@@ -72,6 +74,10 @@ enum Named {
     Syms(Vec<SymId>),
     Value(Ty),
     External(String),
+    /// A CommonJS export assigned more than once, or to a value that cannot
+    /// be followed: which one a caller gets is not known. Holds the
+    /// definitions among the values.
+    Conflict(Vec<SymId>),
     None,
 }
 
@@ -82,6 +88,11 @@ pub struct EcmaResolver<'m> {
     module_vars: HashMap<FileIdx, HashMap<String, TypeExpr>>,
     bindings: HashMap<FileIdx, HashMap<String, usize>>,
     globs: HashMap<FileIdx, Vec<usize>>,
+    /// CommonJS exports by file and exported name, one entry per assignment.
+    exports: HashMap<FileIdx, HashMap<String, Vec<usize>>>,
+    /// `main` of each repository directory's `package.json`, as a path
+    /// from the repository root.
+    package_mains: HashMap<String, String>,
     /// Fields by owner; the flag says the type was declared.
     fields: HashMap<SymId, HashMap<String, (TypeExpr, bool)>>,
     /// Definitions written directly inside another, by name.
@@ -103,6 +114,8 @@ impl<'m> EcmaResolver<'m> {
             module_vars: HashMap::new(),
             bindings: HashMap::new(),
             globs: HashMap::new(),
+            exports: HashMap::new(),
+            package_mains: package_mains(model),
             fields: HashMap::new(),
             members: HashMap::new(),
             parents: HashMap::new(),
@@ -137,6 +150,14 @@ impl<'m> EcmaResolver<'m> {
             for (i, binding) in info.bindings.iter().enumerate() {
                 if binding.kind == BindingKind::Glob {
                     resolver.globs.entry(file).or_default().push(i);
+                } else if binding.kind == BindingKind::Export {
+                    resolver
+                        .exports
+                        .entry(file)
+                        .or_default()
+                        .entry(binding.name.clone())
+                        .or_default()
+                        .push(i);
                 } else {
                     resolver
                         .bindings
@@ -210,29 +231,121 @@ impl<'m> EcmaResolver<'m> {
             .parent()
             .unwrap_or_else(|| Path::new(""));
         let base = normalize(&dir.join(specifier));
-        if let Some(found) = self.m.file_by_path.get(&base) {
-            return Some(*found);
+        let as_directory =
+            specifier == "." || specifier.ends_with('/') || specifier.ends_with("..");
+        if !as_directory {
+            if let Some(found) = self.m.file_by_path.get(&base) {
+                return Some(*found);
+            }
+            if let Some(found) = typescript_sources(&base)
+                .iter()
+                .find_map(|c| self.m.file_by_path.get(c).copied())
+            {
+                return Some(found);
+            }
+            let candidates = [
+                format!("{base}.ts"),
+                format!("{base}.tsx"),
+                format!("{base}.js"),
+                format!("{base}.jsx"),
+                format!("{base}.mjs"),
+                format!("{base}.cjs"),
+            ];
+            if let Some(found) = candidates
+                .iter()
+                .find_map(|c| self.m.file_by_path.get(c).copied())
+            {
+                return Some(found);
+            }
         }
-        if let Some(found) = typescript_sources(&base)
-            .iter()
-            .find_map(|c| self.m.file_by_path.get(c).copied())
-        {
-            return Some(found);
+        // A directory: the `main` its `package.json` names, then its index.
+        let prefix = if base.is_empty() {
+            String::new()
+        } else {
+            format!("{base}/")
+        };
+        if let Some(main) = self.package_mains.get(&base) {
+            let main = normalize(Path::new(&format!("{prefix}{main}")));
+            let candidates = [
+                main.clone(),
+                format!("{main}.js"),
+                format!("{main}.ts"),
+                format!("{main}/index.js"),
+                format!("{main}/index.ts"),
+            ];
+            if let Some(found) = candidates
+                .iter()
+                .find_map(|c| self.m.file_by_path.get(c).copied())
+            {
+                return Some(found);
+            }
         }
-        let candidates = [
-            format!("{base}.ts"),
-            format!("{base}.tsx"),
-            format!("{base}.js"),
-            format!("{base}.jsx"),
-            format!("{base}.mjs"),
-            format!("{base}.cjs"),
-            format!("{base}/index.ts"),
-            format!("{base}/index.tsx"),
-            format!("{base}/index.js"),
-        ];
-        candidates
+        ["index.ts", "index.tsx", "index.js", "index.jsx"]
             .iter()
-            .find_map(|c| self.m.file_by_path.get(c).copied())
+            .find_map(|index| {
+                self.m
+                    .file_by_path
+                    .get(&format!("{prefix}{index}"))
+                    .copied()
+            })
+    }
+
+    /// What a file's CommonJS export `name` is: `None` when the file
+    /// assigns no such export. [`COMMONJS_MODULE`] is the module itself.
+    fn commonjs_export(
+        &self,
+        file: FileIdx,
+        name: &str,
+        depth: u32,
+        visited: &mut HashSet<(FileIdx, String)>,
+    ) -> Option<Named> {
+        let indexes = self.exports.get(&file)?.get(name)?;
+        if depth > MAX_DEPTH || !visited.insert((file, format!("#export {name}"))) {
+            return Some(Named::None);
+        }
+        let mut values = Vec::new();
+        for &index in indexes {
+            let binding = &self.m.files[file].bindings[index];
+            let value = match binding.target.as_slice() {
+                [local_marker, local] if local_marker.is_empty() => {
+                    self.file_name(file, local, false, depth + 1, visited)
+                }
+                [specifier] => match self.module_file(file, specifier) {
+                    Some(target) => self.module_value(target, depth + 1, visited),
+                    None => Named::External(specifier.clone()),
+                },
+                _ => Named::Value(Ty::Unknown),
+            };
+            values.push(value);
+        }
+        if values.len() == 1 {
+            return values.pop();
+        }
+        let mut candidates = Vec::new();
+        for value in values {
+            if let Named::Syms(syms) | Named::Conflict(syms) = value {
+                for sym in syms {
+                    if !candidates.contains(&sym) {
+                        candidates.push(sym);
+                    }
+                }
+            }
+        }
+        Some(Named::Conflict(candidates))
+    }
+
+    /// What `require` of a file returns: its `module.exports` when assigned
+    /// as a whole, otherwise its namespace.
+    fn module_value(
+        &self,
+        file: FileIdx,
+        depth: u32,
+        visited: &mut HashSet<(FileIdx, String)>,
+    ) -> Named {
+        match self.commonjs_export(file, COMMONJS_MODULE, depth, visited) {
+            Some(named) => named,
+            None => Named::Value(Ty::Module(Some(file))),
+        }
     }
 
     /// A name visible in a file: nested definitions of the enclosing
@@ -270,6 +383,13 @@ impl<'m> EcmaResolver<'m> {
         depth: u32,
         visited: &mut HashSet<(FileIdx, String)>,
     ) -> Named {
+        if exported_only && self.exports.contains_key(&file) {
+            // A CommonJS module exports what it assigns to `exports`, and
+            // nothing else.
+            return self
+                .commonjs_export(file, name, depth + 1, visited)
+                .unwrap_or(Named::None);
+        }
         if depth > MAX_DEPTH || !visited.insert((file, name.to_string())) {
             return Named::None;
         }
@@ -347,7 +467,7 @@ impl<'m> EcmaResolver<'m> {
             return Named::External(specifier.clone());
         };
         match binding.kind {
-            BindingKind::Module => Named::Value(Ty::Module(Some(target))),
+            BindingKind::Module => self.module_value(target, depth + 1, visited),
             _ => match binding.target.get(1) {
                 Some(name) => self.file_name(target, name, true, depth + 1, visited),
                 None => Named::None,
@@ -370,7 +490,7 @@ impl<'m> EcmaResolver<'m> {
             }
             Named::Value(ty) => ty,
             Named::External(name) => Ty::External(name),
-            Named::None => Ty::Unknown,
+            Named::Conflict(_) | Named::None => Ty::Unknown,
         }
     }
 
@@ -514,7 +634,7 @@ impl<'m> EcmaResolver<'m> {
                 Ty::Unknown
             }
             Named::External(name) => Ty::External(name),
-            Named::Value(_) | Named::None => {
+            Named::Value(_) | Named::Conflict(_) | Named::None => {
                 let last = path.last().map(String::as_str).unwrap_or_default();
                 match last {
                     "Array"
@@ -1103,6 +1223,10 @@ impl<'m> EcmaResolver<'m> {
                         }
                     }
                     Named::Value(held) => self.held_value(&held, name),
+                    Named::Conflict(candidates) => Decision::ambiguous(
+                        candidates,
+                        format!("`{path}` assigns its export `{name}` more than once"),
+                    ),
                     Named::External(what) => Decision::unlinked(
                         Label::External,
                         format!("`{what}` is defined outside the repository"),
@@ -1246,6 +1370,10 @@ impl<'m> EcmaResolver<'m> {
                 match self.lookup(&ctx, name, 0) {
                     Named::Syms(syms) => self.link_named(syms, call, name),
                     Named::Value(held) => self.held_value(&held, name),
+                    Named::Conflict(candidates) => Decision::ambiguous(
+                        candidates,
+                        format!("the export `{name}` is imported from is assigned more than once"),
+                    ),
                     Named::External(what) => Decision::unlinked(
                         Label::External,
                         format!("`{name}` is imported from `{what}`, outside the repository"),
@@ -1352,6 +1480,48 @@ fn simplify_union(members: Vec<Ty>) -> Ty {
         1 => out.remove(0),
         _ => Ty::Union(out),
     }
+}
+
+/// `main` of every `package.json` in a directory that holds JavaScript or
+/// TypeScript sources, or is above one, keyed by the directory's path from
+/// the repository root (`""` for the root).
+fn package_mains(model: &Model) -> HashMap<String, String> {
+    let mut dirs: HashSet<String> = HashSet::new();
+    let mut root: Option<std::path::PathBuf> = None;
+    for info in &model.files {
+        if !is_ecma(info.language) {
+            continue;
+        }
+        if root.is_none() {
+            root = info
+                .absolute_path
+                .strip_suffix(info.path.as_str())
+                .map(std::path::PathBuf::from);
+        }
+        let mut dir = Path::new(&info.path).parent();
+        while let Some(d) = dir {
+            if !dirs.insert(normalize(d)) {
+                break;
+            }
+            dir = d.parent();
+        }
+    }
+    let mut mains = HashMap::new();
+    let Some(root) = root else {
+        return mains;
+    };
+    for dir in dirs {
+        let Ok(text) = std::fs::read_to_string(root.join(&dir).join("package.json")) else {
+            continue;
+        };
+        let Ok(json) = serde_json::from_str::<serde_json::Value>(&text) else {
+            continue;
+        };
+        if let Some(main) = json.get("main").and_then(|m| m.as_str()) {
+            mains.insert(dir, main.to_string());
+        }
+    }
+    mains
 }
 
 fn normalize(path: &Path) -> String {

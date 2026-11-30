@@ -14,8 +14,8 @@
 #
 # Needs cargo, git, python3, node/npm and rust-analyzer
 # (`rustup component add rust-analyzer`); the sets of other languages need
-# their toolchains (bench/oracle/README.md). Checkouts, indexers and SCIP
-# indexes are cached under bench/oracle/.cache/.
+# their toolchains, `go` among them (bench/oracle/README.md). Checkouts,
+# indexers and SCIP indexes are cached under bench/oracle/.cache/.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
