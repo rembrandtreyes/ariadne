@@ -32,13 +32,13 @@ src/
   analysis/        — dead code, community detection, arch rules, SCIP export
   mcp/             — MCP server (32 tools, stdio transport only)
   lsp/             — LSP server (diagnostics, hover, code lens)
-  dashboard/       — Axum REST API + embedded static frontend
+  dashboard/       — Axum REST API + embedded frontend (static/: no-build Preact+htm app)
   search/          — full-text and fuzzy symbol search
   config/          — workspace/repo config, language autodetection
   watch/           — file watcher with debounce and incremental re-index
   plugins/         — WASM plugin runtime (optional)
 tests/             — integration tests (test_*.rs pattern)
-public/            — dashboard static assets
+tests/dashboard/   — browser e2e + accessibility tests for the dashboard (Node, dev-only)
 examples/          — example projects (Kotlin plugin)
 ```
 
@@ -48,6 +48,11 @@ examples/          — example projects (Kotlin plugin)
 - `LanguageParser` trait in `parse/mod.rs` — all parsers implement this
 - Module-per-directory with `mod.rs` re-exports
 - No unsafe code
+- Dashboard frontend (`src/dashboard/static/`): no build step. Native ES modules, vendored Preact + htm
+  (`vendor/`), embedded with rust-embed. Render only through `html\`...\`` templates (values become text,
+  never markup); no `innerHTML`, no inline handlers or styles (the server sends a strict CSP). Every metric
+  label uses `<Term>` from `glossary.js`; every chart has a table view. Run `tests/dashboard/run.sh` after
+  UI changes.
 
 ## Off-Limits
 

@@ -61,3 +61,6 @@ Plans/
 docs/plans/
 LAUNCH-AUDIT.md
 .claude/
+
+# Dashboard e2e test dependencies (dev-only)
+node_modules/

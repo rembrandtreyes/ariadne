@@ -7,6 +7,31 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+**Dashboard v3: rebuilt for developers of every level.** The Signal/Void UI is replaced by five views (Overview, Map, Symbol, Impact, Health), a ⌘K palette, a Production/With-tests scope, and an exportable investigation "thread". Every metric explains itself in plain words, with the formula and the equivalent MCP tool. Every chart has a sortable table view, and every card shows where its numbers come from. Light and dark themes, full keyboard support, open-in-editor links. It works from 400px wide up.
+
+All metrics are now computed on the server and shared with MCP:
+
+- per-file commits and line counts (new `files.commit_count` and `files.line_count` columns, migrated automatically)
+- module dependency layers
+- production vs test callers
+- file risk score
+
+The frontend still needs no build step. It uses native ES modules with vendored Preact + htm and embedded IBM Plex fonts, and makes no third-party requests. See `docs/superpowers/specs/2026-11-30-dashboard-v3-design.md`.
+
+### Security
+
+- **The dashboard rejects requests whose `Host` header is not `127.0.0.1:<port>` or `localhost:<port>`.** Before this, a malicious web page could use DNS rebinding to read indexed source through `/api/source`.
+- **Repository paths can no longer inject script.** Directory and file names were interpolated into inline `onclick` handlers, so a crafted folder name in an indexed repo ran script when its card was clicked. The new UI renders all data as text and ships a strict Content-Security-Policy with no inline script.
+
+### Fixed
+
+- **Dashboard source previews no longer corrupt code.** Quotes, strings and comments were mangled, for example `'a` rendered as `&#39;a`.
+- **The architecture view no longer leaks memory.** Its animation loop accumulated about 840 `requestAnimationFrame` handles per second.
+- **Clicking a module opens that module,** instead of a search hit from another one.
+- **The "re-indexed" notice works.** `last_indexed` was never written, so it could not fire. The UI now refreshes its data automatically when the index changes.
+
 ### Fixed
 
 **Reference surfaces now expose import-edge references** — file dependents/

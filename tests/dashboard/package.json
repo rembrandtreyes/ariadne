@@ -1,0 +1,12 @@
+{
+  "name": "ariadne-dashboard-e2e",
+  "private": true,
+  "description": "End-to-end and accessibility tests for the Ariadne web dashboard. Dev-only: building Ariadne never needs Node.",
+  "scripts": {
+    "test": "./run.sh"
+  },
+  "devDependencies": {
+    "axe-core": "4.10.3",
+    "playwright": "1.63.0"
+  }
+}

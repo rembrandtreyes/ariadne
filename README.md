@@ -153,11 +153,21 @@ ariadne lsp
 ```
 
 ### Web Dashboard
-Visual exploration of your dependency graph with interactive force-directed layouts, search, filtering, and drill-down.
+A local, keyboard-first view of the index, written for anyone from a first-week developer to a principal reviewing architecture:
+
+- **Overview:** where change risk concentrates (git churn × production callers), cycles, unreachable code.
+- **Map:** modules in dependency layers.
+- **Symbol:** source, callers and blast radius, with production and tests counted separately.
+- **Impact:** edit order and tests to run.
+- **Health:** sortable tables of every finding.
+
+Every metric label explains itself, every chart has a table view, and ⌘K jumps anywhere. "Copy for agent" hands what you found to an AI assistant.
 
 ```bash
 ariadne dash --port 1337
 ```
+
+The dashboard binds to 127.0.0.1, rejects requests whose `Host` isn't local, and sends a strict Content-Security-Policy. It needs no network access: fonts and scripts are embedded in the binary.
 
 The dashboard also serves a small REST API: these MCP tools ship `GET /api/…`
 mirrors returning the same data over HTTP for browsers, curl, and CI scripts.
@@ -170,7 +180,11 @@ never a 5xx.
 | `get_complexity_hotspots` | `GET /api/complexity_hotspots` |
 | `get_god_objects` | `GET /api/god_objects` |
 | `get_dependency_path` | `GET /api/dependency_path` |
-| `propose_edit_plan` | `GET /api/propose_edit_plan` |
+| `propose_edit_plan` | `GET /api/propose_edit_plan` (by `symbol` or `id`) |
+| `blast_radius` | `GET /api/blast_radius?id=` |
+| `get_codebase_health` | `GET /api/overview` (`health` field) |
+
+The dashboard's own views read `GET /api/overview`, `/api/architecture`, `/api/files`, `/api/file`, `/api/module` and `/api/symbol`. Their shapes are documented in `docs/superpowers/specs/2026-11-30-dashboard-v3-api.md`.
 
 The rest of the MCP surface is MCP-only by design — see "When to use REST vs
 MCP" in [`docs/AGENT-GUIDE.md`](docs/AGENT-GUIDE.md).

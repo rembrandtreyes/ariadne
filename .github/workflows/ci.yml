@@ -23,6 +23,29 @@ jobs:
       - run: cargo test --all-features
       - run: cargo clippy --all-features -- -D warnings
 
+  dashboard-e2e:
+    # Browser tests for the web dashboard: every route at 400/720/1440px in both themes, keyboard paths,
+    # injection regressions, and axe accessibility checks. Node is a test-only dependency.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 50
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: tests/dashboard/package-lock.json
+      - run: npm ci
+        working-directory: tests/dashboard
+      - run: npx playwright install --with-deps chromium
+        working-directory: tests/dashboard
+      - run: cargo build --release
+      - run: ./run.sh
+        working-directory: tests/dashboard
+
   fmt:
     runs-on: ubuntu-latest
     steps:

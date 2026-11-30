@@ -106,6 +106,29 @@ We keep the zero-toolchain promise (`cargo build` only) and add about eight REST
 6. **Same numbers as MCP.** The dashboard never computes a metric the agent cannot also see.
 7. **Hand-off is a first-class action.** "Copy for agent" exists on every symbol, plan and thread.
 
+### 2.1 Designing for every level, junior to principal
+
+The same screen has to work for someone on their first day and for someone reviewing architecture. The rule is **plain words first, precision one click away, nothing hidden**:
+
+| Need | Junior developer | Principal engineer | How v3 serves both |
+| --- | --- | --- | --- |
+| Vocabulary | "What is a blast radius?" | Exact definition and formula | Every metric label is a `<Term>`. Click it for: what it is, **how** it's computed, **so what**, and the **MCP tool** an agent would use. A full glossary is one keystroke away. |
+| Orientation | "Where do I even start?" | Skip the hand-holding | A dismissible **Start here** with three intents (understand, change safely, find risk). Guidance callouts can be turned off globally in Settings. |
+| Next action | Told what to do next | Wants to choose | Every screen ends in a concrete next step ("Plan a change", "Show tests", "Open in editor"). Nothing is forced. |
+| Trust in numbers | Takes them as given | Wants provenance | Every card has **About this data**: the endpoint (copy as curl), the MCP tool, the formula, and freshness. |
+| Precision | Pictures | Exact rows | Every chart has a **Table** view, sortable and filterable. The table is also the accessible alternative. |
+| Speed | Mouse | Keyboard | ⌘K for everything; `g o / m / i / h`; `t` toggles scope; `?` lists shortcuts. Every action is reachable by keyboard. |
+| Hand-off | Asks a teammate | Delegates to an agent | "Copy for agent" on a symbol, a change plan, and the whole thread. |
+| Context | "Which file is this?" | Jump to code | **Open in editor** (VS Code, Cursor, JetBrains, Zed) at the exact line. |
+
+**Copy rules:**
+
+- Sentence case.
+- Plain verbs.
+- Numbers come with their unit and their scope ("139 production callers, +86 from tests").
+- Never use an acronym without a Term.
+- Headlines state the finding, never the chart type.
+
 ---
 
 ## 3. Information architecture
@@ -244,7 +267,17 @@ The thread is the product idea: Ariadne's thread, and the bridge from the human 
 
 ## 6. Technical architecture
 
-### Decision: keep the zero-toolchain promise
+### Decision: keep the zero-toolchain promise (decided 2026-11-30: option A)
+
+Robustness comes from construction and tests, not from a bundler:
+
+- **Escaping by default.** htm templates compile to vnodes, so no data ever becomes markup.
+- **A strict CSP**, with no inline script or style.
+- **Server-computed metrics**, shared with MCP.
+- **A dev-only type check**: `tsc --checkJs` for undefined names and missing exports.
+- **CI browser tests** (`tests/dashboard/`): every route at 400, 720 and 1440px in both themes; keyboard paths; injection regressions; axe accessibility.
+
+Node is needed only to run those tests. It is never needed to build or install Ariadne.
 
 | Option | Pros | Cons |
 | --- | --- | --- |
