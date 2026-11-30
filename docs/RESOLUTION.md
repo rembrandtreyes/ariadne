@@ -18,7 +18,7 @@ Linked (`callee_symbol_id` is set):
 | `scope` | The language's scope rules reach another file without an import (a Go package) |
 | `qualified` | A path or namespace names the definition: `Type::f`, `module.f` |
 | `receiver_type` | The receiver's type provides the method |
-| `name_unique` | The repository has one definition with this name and the language gives no scope evidence (`new` in Java and C#) |
+| `name_unique` | The repository has one definition with this name and the language gives no scope evidence (`new` in Java and C#, where nothing else decides) |
 
 Not linked (`callee_symbol_id` is NULL):
 
@@ -63,7 +63,8 @@ the whole index.
 | C++ | Namespaces, `using`, the include closure, the enclosing class and its bases, out-of-line definitions placed in their class | Declared types of parameters, locals and fields, `this`, `new`, return types, `auto` from a constructor, containers, smart pointers and iterators; a call through an abstract base is a call of the method declared there; overloads by arity, argument types, then which conversions are possible |
 | Kotlin | Local functions, implicit receivers innermost first (lambda receivers, the extension receiver, enclosing classes and companions), nested classes, explicit imports, the package, star imports; `expect`/`actual` as one declaration | Declared types, constructor calls, return types with their type arguments, `is` and null checks, `this` and `super`, collection elements, destructuring; extensions by receiver type; overloads by arity, names, defaults, `vararg` and argument types, and only where the arguments fit for certain |
 | Go | The function's scopes, the package (the files of a directory with one package clause, external tests apart), dot imports, the universe; an import names a package of the repository when its path lies under a `go.mod`'s module path | Declared types of parameters, results, `var` and struct fields; `:=` from the value (each name its own result of a multi-value call); `range`, type switches and assertions, composite literals, struct types written in place; methods and fields promoted from embedded fields, the shallowest depth first, ambiguous at a tie; an interface value calls the interface's method; a field or variable of function type is `local` |
-| Java, C# | The enclosing class, imports | `this` |
+| Java | The enclosing classes from the innermost out, their members declared or inherited (an anonymous class and an enum constant's body are classes of their own), then static imports; types from the enclosing classes and their supertypes, the file, single-type imports, the package, on-demand imports and `java.lang`; private, protected and package access | Declared types of parameters, locals, `var` and fields, `this`, `Outer.this`, `super`, `I.super`, casts, literals, `instanceof` patterns, return types with their type arguments, bounds of type parameters, for-each, and what the element-giving members of `java.util` collections give; overloads by arity, then without boxing, with boxing and with varargs, the most specific of what fits |
+| C# | As Java, with each enclosing namespace and the usings written in it, using aliases, `global using`, qualified names that start in an enclosing namespace, local functions first, partial types as one type; an explicit interface implementation is no member of its class | As Java, with properties, indexers, `out var`, `is T x` and other patterns, `?.`, `await`, deconstruction (unread), LINQ's element methods; an extension method in scope where the type has no member of that name; named and optional arguments, `params`; a member holding a delegate is called as a `local` value |
 | Ruby | Constants looked up lexically, then in the innermost class's ancestors, then at top level; every `class` or `module` block of one constant path is one class; a class written in a `describe` block is named where the block is; a top-level `def` is a method of `Object` | `self`, written or implicit; a constant; `Foo.new`, which runs the `initialize` an instance finds; `self.class`, `dup`; a local variable by every assignment to it in its block; `rescue Foo => e`. Methods through the ancestors in Ruby's order (prepended modules, the class, included modules last first, the superclass); class methods through singleton methods, `extend` and the superclass's; `module_function`, `extend self`, `alias`, `attr_*`; Minitest's `describe`, `it`, `before`, `after` and `let` |
 | PHP | Namespaces, `use` imports of classes and functions, `namespace\`; an unqualified function in a namespace falls back to the global one | `$this`, `self::`, `static::`, `parent::`, a named class, `new`; declared or `@var` property types, promoted constructor parameters, parameter types, a variable by all its assignments; declared or `@return` return types, `static` as the class called on; intersection types. Methods through the class, its traits, its parents, then what its interfaces declare; `@method` in a class's doc comment; names compared without regard to case |
 
@@ -139,6 +140,19 @@ the resolver was not developed against:
   `ambiguous`. Both branches of an `#if` are indexed, so a function
   defined in each is ambiguous to its callers. `path:` in `Package.swift`
   and `@_exported import` are not read.
+- Java: a receiver typed by a lambda's parameter (`x -> x.f()`), or by
+  a library call the tables do not know, is `unknown`, and overloads that
+  only such a value could tell apart are `ambiguous`. A record's
+  implicit accessors are declared nowhere in the source: a call of one
+  is `unknown`, or `external` where the repository declares nothing of
+  that name.
+- C#: an extension method on a library type that has a method of the
+  same name is `unknown`: the table knows the library's method names, not
+  their parameters. Both branches of an `#if` are read, as in C, and a
+  file the grammar cannot read is read again with the branches as plain
+  text. `new(…)`, typed by where it is written, is not recorded. A
+  `global using` is taken to hold in every C# file of the repository,
+  since the parser does not know which files make one project.
 
 ## Where it shows up
 

@@ -425,6 +425,70 @@
           "download"
         ]
       ]
+    },
+    {
+      "name": "jsoup",
+      "set": "breadth-2",
+      "language": "java",
+      "url": "https://github.com/jhy/jsoup",
+      "ref": "jsoup-1.21.2",
+      "commit": "b02837b6c77b94799c055f8fa446fb770bfb49f1",
+      "indexer": "scip-javac@0.13.2",
+      "config": {
+        "source_roots": [
+          "src/main/java"
+        ],
+        "classpath": [
+          "org.jspecify:jspecify:1.0.0"
+        ],
+        "release": "8"
+      }
+    },
+    {
+      "name": "YamlDotNet",
+      "set": "breadth-2",
+      "language": "csharp",
+      "url": "https://github.com/aaubry/YamlDotNet",
+      "ref": "v16.3.0",
+      "commit": "ae480660f4fb26f3eb0b41c1d1fcf21c0e9d9e73",
+      "indexer": "scip-dotnet@0.2.16",
+      "config": {
+        "project": "YamlDotNet/YamlDotNet.csproj"
+      }
+    },
+    {
+      "name": "gson",
+      "set": "breadth-2-holdout",
+      "language": "java",
+      "url": "https://github.com/google/gson",
+      "ref": "gson-parent-2.13.2",
+      "commit": "686fad782d969d8f15c7581a5435a208b810caa7",
+      "indexer": "scip-javac@0.13.2",
+      "config": {
+        "source_roots": [
+          "gson/src/main/java",
+          "gson/src/main/java-templates"
+        ],
+        "classpath": [
+          "com.google.errorprone:error_prone_annotations:2.41.0"
+        ],
+        "release": "8",
+        "exclude": [
+          "module-info.java"
+        ]
+      }
+    },
+    {
+      "name": "markdig",
+      "set": "breadth-2-holdout",
+      "language": "csharp",
+      "url": "https://github.com/xoofx/markdig",
+      "ref": "0.37.0",
+      "commit": "1a1bbecc467a800dd6b39e68825df50309f6065c",
+      "indexer": "scip-dotnet@0.2.16",
+      "config": {
+        "project": "src/Markdig/Markdig.csproj"
+      }
     }
   ]
 }

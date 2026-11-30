@@ -1,4 +1,5 @@
 pub mod c_family;
+pub mod class_facts;
 pub mod csharp;
 pub mod ecma;
 pub mod go;

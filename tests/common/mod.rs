@@ -19,6 +19,8 @@ pub struct Call {
     pub caller: String,
     /// `path:qualified_name` of the linked definition.
     pub target: Option<String>,
+    /// First line of the linked definition, which tells overloads apart.
+    pub target_line: Option<u32>,
     pub resolution: String,
 }
 
@@ -39,7 +41,7 @@ pub fn calls_of(root: &Path) -> Vec<Call> {
         .conn()
         .prepare(
             "SELECT f.path, c.line, c.callee_name, caller.qualified_name,
-                    tf.path, target.qualified_name, c.resolution
+                    tf.path, target.qualified_name, c.resolution, target.line_start
              FROM calls c
              JOIN files f ON f.id = c.file_id
              JOIN symbols caller ON caller.id = c.caller_symbol_id
@@ -61,6 +63,7 @@ pub fn calls_of(root: &Path) -> Vec<Call> {
                     .zip(target_name)
                     .map(|(p, n)| format!("{p}:{n}")),
                 resolution: row.get(6)?,
+                target_line: row.get(7)?,
             })
         })
         .unwrap();

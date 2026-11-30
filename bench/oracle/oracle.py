@@ -206,6 +206,16 @@ def ensure_scip(repo, checkout):
         if not php_index.SCIP_PHP_COMMIT.startswith(indexer.split("@", 1)[1]):
             sys.exit(f"{repo['name']}: php_index.py pins scip-php {php_index.SCIP_PHP_COMMIT}, not {indexer}")
         php_index.build(checkout, out, repo)
+    elif indexer.startswith("scip-javac@"):
+        # javac with the SCIP plugin of scip-java; jars come from Maven Central.
+        import java_index
+
+        java_index.build(checkout, out, repo["config"])
+    elif indexer.startswith("scip-dotnet@"):
+        # scip-dotnet on Roslyn, with extents from Roslyn's parser.
+        import csharp_index
+
+        csharp_index.build(checkout, out, repo["config"])
     else:
         sys.exit(f"unknown indexer: {indexer}")
     return out
@@ -240,6 +250,8 @@ PRODUCERS = {
     "swiftc": "swift_index",
     "scip-ruby": "ruby_index",
     "scip-php": "php_index",
+    "scip-javac": "java_index",
+    "scip-dotnet": "csharp_index",
 }
 
 # Languages scip-typescript indexes. It records both the same way, so the
@@ -370,6 +382,7 @@ class Oracle:
         self.aliases = {}
         if language in ECMA:
             self.aliases = self._property_aliases()
+        self._generic_families = None
 
     def _property_aliases(self):
         """Object-literal properties that only name a function or class.
@@ -586,6 +599,11 @@ class Oracle:
         call happens: `plus()` at a `+`, `invoke()` at a variable, a getter
         at a property. Those are not calls of a function by its name. A
         constructor is written as its class.
+
+        In Java and C# a constructor is called by name where its class is
+        written (`new Foo(…)`). The Java index also records the constructor
+        at an enum constant with arguments (`GET(true)`), where the name
+        written is the constant's.
         """
         if self.language == "ruby":
             # Sorbet records the method a `+`, a `[]` or an alias runs at the
@@ -596,6 +614,13 @@ class Oracle:
             if not _RUBY_METHOD_NAME.fullmatch(text):
                 return False
             return text == name or text + "=" == name or (text == "new" and name == "initialize")
+        if self.language in ("java", "csharp"):
+            name = scip.descriptor_name(key[1])
+            if name not in ("<init>", ".ctor"):
+                return True
+            owner = key[1][: key[1].rfind("#") + 1]
+            text = self.text(path, occ.line, occ.col, occ.end_col).lstrip("@")
+            return text == scip.descriptor_name(owner)
         if self.language != "kotlin":
             return True
         text = self.text(path, occ.line, occ.col, occ.end_col).strip("`")
@@ -622,9 +647,9 @@ class Oracle:
         return bool(owner) and ("", owner) in self.definitions
 
     def cannot_say(self, path, occ, key):
-        """Is this a reference the Kotlin index is known to get wrong?
+        """Is this a reference the compiler index is known to get wrong?
 
-        Two cases, both checked against the source:
+        Kotlin, two cases, both checked against the source:
 
         - After `super.` the plugin drops the overload number: a call
           `super.add(name)` of the second of four `add`s is recorded as the
@@ -633,8 +658,22 @@ class Oracle:
         - A member an anonymous object inherits is recorded as a local
           symbol that nothing defines.
 
+        C#: scip-dotnet names every reference to a generic method as the
+        first member of its overload family; no reference in its index
+        names a numbered generic member. In YamlDotNet,
+        `overrides.Add(propertyAccessor, attribute)` is recorded as the
+        first `Add`, which takes three arguments, where the compiler calls
+        `Add<TClass>(Expression<…>, Attribute)`. Where a numbered member
+        of the family is generic, a reference to the first names the
+        family and not a function.
+
         Such an occurrence is no evidence for or against a link.
         """
+        if self.language == "csharp":
+            symbol = key[1]
+            if not symbol.endswith("().") or scip.is_local(symbol):
+                return False
+            return symbol[:-3] in self.generic_families()
         if self.language != "kotlin":
             return False
         symbol = key[1]
@@ -650,6 +689,25 @@ class Oracle:
                 k[1][: k[1].rfind("(")] for k in self.definitions if re.search(r"\(\+\d+\)\.$", k[1])
             }
         return symbol[:-3] in self._overloaded
+
+    def generic_families(self):
+        """Overload families (`Type#name`) with a generic numbered member.
+
+        A method is generic where its name, at its definition, is followed
+        by a type parameter list.
+        """
+        if self._generic_families is None:
+            self._generic_families = set()
+            for key, places in self.definitions.items():
+                match = re.match(r"(.*)\(\+\d+\)\.$", key[1])
+                if not match or scip.is_local(key[1]):
+                    continue
+                path, line, col = places[0]
+                name = scip.descriptor_name(key[1])
+                after = self.lines.get(path, [""] * (line + 1))[line][col + len(name) :]
+                if after.lstrip().startswith("<"):
+                    self._generic_families.add(match.group(1))
+        return self._generic_families
 
     def call_position(self, path, occ):
         """Is the occurrence followed by an argument list?"""
@@ -677,7 +735,7 @@ class Oracle:
             if match:
                 end = _balanced(tail, match.end() - 1, "<", ">")
                 return end > 0 and tail[end:].lstrip().startswith("(")
-        elif self.language in ("cpp", "kotlin", "swift"):
+        elif self.language in ("cpp", "kotlin", "swift", "java", "csharp"):
             # `name<T>(…)`; in Kotlin and Swift a trailing closure is a call
             # too: `name { … }`, `name<T> { … }`.
             closure = self.language in ("kotlin", "swift")
@@ -987,8 +1045,8 @@ def constructor_equivalent(oracle_key, ariadne_key):
             rest = ctor[len(cls) :]
             if rest in ("__init__().", "`<constructor>`().", "<constructor>()."):
                 return True
-            # Kotlin: `<init>`, numbered when overloaded.
-            if re.fullmatch(r"`<init>`\((?:\+\d+)?\)\.", rest):
+            # Kotlin and Java: `<init>`, C#: `.ctor`, numbered when overloaded.
+            if re.fullmatch(r"`(?:<init>|\.ctor)`\((?:\+\d+)?\)\.", rest):
                 return True
             # Swift `init` and the C++ constructor, named as its class; the
             # eight hex digits tell overloads apart.

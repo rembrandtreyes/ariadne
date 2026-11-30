@@ -8,7 +8,7 @@ bench/oracle/run.sh --gate     # exit 1 unless every target is met
 bench/oracle/run.sh --lang rust --json report.json
 bench/oracle/run.sh --set holdout   # or: --set blind
 bench/oracle/run.sh --set breadth   # C, C++, Kotlin, Swift; or: --set breadth-holdout
-bench/oracle/run.sh --set breadth-2 # Ruby, PHP, JavaScript, Go; or: --set breadth-2-holdout
+bench/oracle/run.sh --set breadth-2 # Ruby, PHP, JavaScript, Go, Java, C#; or: --set breadth-2-holdout
 bench/oracle/index_time.sh --gate   # index time against the pre-resolver commit
 ```
 
@@ -233,8 +233,93 @@ is ws (JavaScript) and cobra (Go); `breadth-2-holdout` is semver and chi.
 
 ## Repository sets
 
-`repos.json` pins twenty-nine repositories in nine sets. Each was chosen
+`repos.json` pins thirty-three repositories in nine sets. Each was chosen
 before it was measured and none was swapped afterwards.
+
+## Java and C#
+
+Both have an official SCIP indexer, run by a script of this directory:
+
+| Language | Compiler's answer | Script | Needs |
+|---|---|---|---|
+| Java | javac 21 with the `scip-javac` plugin of scip-java 0.13.2, joined by `scip-java aggregate` | `java_index.py` | a JDK 21, `mvn`; jars from Maven Central |
+| C# | scip-dotnet 0.2.16, which loads the project through MSBuild and asks Roslyn; the extent of each method from Roslyn 4.8's parser | `csharp_index.py` | the .NET 8 SDK (`apt-get install dotnet-sdk-8.0` on Ubuntu 24.04); packages from NuGet |
+
+scip-dotnet gives definitions no extent, and without one the harness
+cannot tell which function a call is written in. `csharp_index.py`
+parses each indexed file with Roslyn and gives every method,
+constructor, operator and accessor the span of its declaration, found
+by the position of its name. A project that targets several frameworks
+is indexed for the one MSBuild loads first.
+
+The rules that differ by language:
+
+- **A constructor is counted where its class is named**, `new Foo(…)`.
+  The Java index also records one at an enum constant with arguments,
+  `GET(true)`, where the name written is the constant's; that is not a
+  call site. `this(…)`, `super(…)`, `: base(…)` and C#'s `new(…)` name
+  no constructor either, and an attribute is no call:
+  `[NotNullWhen(true)]` runs the constructor of `NotNullWhenAttribute`
+  only when reflection reads it. The rule leaves out 87 of jsoup's sites
+  (enum constants, `this(…)`, `super(…)`), 15 of gson's (`this(…)`,
+  `super(…)`), 24 of Markdig's (attributes) and none of YamlDotNet's.
+- `name<T>(…)` counts as a call, as in C++.
+- **One thing the C# index gets wrong is set aside**, counted as "oracle
+  sites set aside" and as "unverifiable" links. scip-dotnet names every
+  reference to a generic method as the first member of its overload
+  family: in YamlDotNet's index 154 references name a numbered overload
+  and not one of them a generic overload, though 23 families have a
+  generic numbered member. In YamlDotNet, `overrides.Add(propertyAccessor,
+  attribute)` is recorded as the first `Add`, which takes three
+  arguments, where the compiler calls `Add<TClass>(Expression<…>,
+  Attribute)`. Where a numbered member of a family is generic, a
+  reference to the first member names the family, not a function. The
+  rule sets aside 51 of YamlDotNet's call sites. It was added after the
+  gate repository passed without it, on reading the eleven sites judged
+  wrong: YamlDotNet read 99.3% / 91.9% before it and 100.0% / 93.8%
+  after.
+
+The rule sets aside 31 of Markdig's call sites as well. Both meet
+the targets without it: with the rule turned off, YamlDotNet reads
+99.3% / 92.3% and Markdig 98.8% / 87.6% at the figures below.
+
+The repositories were pinned before any of them was measured:
+`breadth-2` is jsoup and YamlDotNet; `breadth-2-holdout` is gson and
+Markdig. With the resolver that came before, which linked a Java or C#
+call only where scope or a unique name decided it, jsoup read 99.7% /
+19.9% with 2453 unlabelled misses and YamlDotNet 98.6% / 33.6% with 33.
+
+What the first runs on the two holdouts found, each fixed by a rule of
+the language with a failing test first, none by anything named after
+the repository:
+
+- **gson** passed as it stood.
+- **Markdig, 79.9% recall and 170 unlabelled misses.** Part of that was
+  the index: scip-dotnet restores what is in its working directory, and
+  Markdig keeps its solution in `src/`; without a restore the first
+  framework MSBuild loads, .NET Framework 4.6.2, had no reference
+  assemblies, and a quarter of the call sites had no symbol.
+  `csharp_index.py` now restores the project itself and fails on an
+  MSBuild error. Against that index, before any change to Ariadne,
+  Markdig read 99.8% / 79.4% with 200 unlabelled misses. What they were:
+  three files the grammar could not read (branches of an `#if` that each
+  open the head of one loop, and `ref partial struct`), now read again
+  with the directive lines blanked and the braces a later branch leaves
+  open taken out, or without the `ref`; a `protected` override in a
+  subclass hid the base method from a call written in the base class,
+  which may not call the override, and a protected method reached
+  through a value of another class was taken for a candidate (the access
+  rules of C# and Java now apply); a `global using` held in its own file
+  only; iterating a dictionary was read as indexing it; and an element
+  read through a class lost the bound of its type parameter.
+
+The figures in the "Now" column for gson and Markdig were taken after
+those changes, so they are no longer blind.
+
+## Repository sets
+
+`repos.json` pins twenty-two repositories in eight sets. Each was chosen before
+it was measured and none was swapped afterwards.
 
 | Set | Repositories | Role |
 |---|---|---|
@@ -245,10 +330,10 @@ before it was measured and none was swapped afterwards.
 | `bench-hard` | impeccable, tauri, uv | The hard track of the agent benchmark, at the commits it pins; first measured on 2026-11-30, after that benchmark ran, then used to find what the index missed |
 | `breadth` | lua, leveldb, moshi, swift-argument-parser | The targets for C, C++, Kotlin and Swift. Each resolver was developed against its repository |
 | `breadth-holdout` | zlib, ninja, kotlinpoet, Ink | First measured after its language met the targets |
-| `breadth-2` | rack, monolog, ws, cobra | The targets for Ruby, PHP, JavaScript and Go. Each resolver was developed against its repository |
-| `breadth-2-holdout` | liquid, Slim, semver, chi | First measured after its language met the targets |
+| `breadth-2` | rack, monolog, ws, cobra, jsoup, YamlDotNet | The targets for Ruby, PHP, JavaScript, Go, Java and C#. Each resolver was developed against its repository |
+| `breadth-2-holdout` | liquid, Slim, semver, chi, gson, Markdig | First measured after its language met the targets |
 
-Figures from 2026-11-29; for Ruby, PHP, JavaScript and Go, and for just
+Figures from 2026-11-29; for Ruby, PHP, JavaScript, Go, Java and C#, and for just
 and axum, from 2026-11-30, the latter after calls inside `json!` bodies
 and functions passed by name were recorded
 (`bench/oracle/run.sh --set <name>`), precision / recall of edges:
@@ -284,11 +369,10 @@ and functions passed by name were recorded
 | cobra 1.10.2 | Go | 100.0% / 46.8% (673 unlabelled) | 100.0% / 100.0% | 0 |
 | semver 7.8.6 | JavaScript | 100.0% / 99.3% | 100.0% / 99.3% | 0 |
 | chi 5.5.0 | Go | 100.0% / 99.9% (1 unlabelled) | 100.0% / 100.0% | 0 |
-
-| ws 8.23.1 | JavaScript | 83.6% / 59.5% (422 unlabelled) | 100.0% / 92.8% | 0 |
-| cobra 1.10.2 | Go | 100.0% / 46.8% (673 unlabelled) | 100.0% / 100.0% | 0 |
-| semver 7.8.6 | JavaScript | 100.0% / 99.3% | 100.0% / 99.3% | 0 |
-| chi 5.5.0 | Go | 100.0% / 99.9% (1 unlabelled) | 100.0% / 100.0% | 0 |
+| jsoup 1.21.2 | Java | 99.7% / 19.9% (2,453 unlabelled) | 100.0% / 97.9% | 0 |
+| YamlDotNet 16.3.0 | C# | 98.6% / 33.6% (33 unlabelled) | 100.0% / 94.3% | 0 |
+| gson 2.13.2 | Java | 100.0% / 96.9% | 100.0% / 97.4% | 0 |
+| Markdig 0.37.0 | C# | 99.6% / 79.9% (170 unlabelled) | 100.0% / 89.0% | 0 |
 
 The rows for hono, ky, immer and the four repositories above were measured
 again on 2026-11-30, after the JavaScript changes; only hono's moved, its
