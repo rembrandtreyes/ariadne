@@ -476,3 +476,209 @@ fn an_extension_is_not_linked_where_the_library_type_has_a_method_of_that_name()
         "src/A.cs:Polyfills.Shout",
     );
 }
+
+// ---------------------------------------------------------------------------
+// What Markdig's first run found
+// ---------------------------------------------------------------------------
+
+#[test]
+fn a_file_whose_conditional_branches_each_open_a_block_is_still_read() {
+    let calls = index(&[(
+        "src/A.cs",
+        "namespace App\n\
+         {\n\
+         \x20   internal ref partial struct Builder\n\
+         \x20   {\n\
+         \x20       public void Append(char c) { }\n\
+         \x20   }\n\
+         \x20   class Processor\n\
+         \x20   {\n\
+         \x20       public int Position() => 0;\n\
+         \x20       int Run(int[] items)\n\
+         \x20       {\n\
+         \x20           var b = new Builder();\n\
+         \x20           b.Append('a');\n\
+         #if NET\n\
+         \x20           for (int i = 0; i < items.Length; i++)\n\
+         \x20           {\n\
+         #else\n\
+         \x20           for (int i = 0; i < items.Length; i += 1)\n\
+         \x20           {\n\
+         #endif\n\
+         \x20               Position();\n\
+         \x20           }\n\
+         \x20           return Position();\n\
+         \x20       }\n\
+         \x20   }\n\
+         }\n",
+    )]);
+    assert_target(
+        &calls,
+        "src/A.cs",
+        13,
+        "b.Append",
+        "src/A.cs:Builder.Append",
+    );
+    assert_target(
+        &calls,
+        "src/A.cs",
+        21,
+        "Position",
+        "src/A.cs:Processor.Position",
+    );
+    assert_target(
+        &calls,
+        "src/A.cs",
+        23,
+        "Position",
+        "src/A.cs:Processor.Position",
+    );
+}
+
+#[test]
+fn a_protected_override_is_not_reached_from_the_base_class() {
+    let calls = index(&[(
+        "src/A.cs",
+        "class Inline\n\
+         {\n\
+         \x20   protected virtual void OnInsert(Inline child) { }\n\
+         \x20   public void Insert(Container parent) { parent.OnInsert(this); }\n\
+         }\n\
+         class Container : Inline\n\
+         {\n\
+         \x20   protected override void OnInsert(Inline child) { }\n\
+         \x20   public override string ToString() => \"\";\n\
+         \x20   string Name() => this.ToString();\n\
+         }\n",
+    )]);
+    assert_target(
+        &calls,
+        "src/A.cs",
+        4,
+        "parent.OnInsert",
+        "src/A.cs:Inline.OnInsert",
+    );
+    // An override the code may call is the method called.
+    assert_target(
+        &calls,
+        "src/A.cs",
+        10,
+        "this.ToString",
+        "src/A.cs:Container.ToString",
+    );
+}
+
+#[test]
+fn a_protected_method_is_not_called_through_another_class() {
+    let calls = index(&[(
+        "src/A.cs",
+        "abstract class Renderer<T>\n\
+         {\n\
+         \x20   public virtual void Write(object renderer, object obj) { }\n\
+         \x20   protected abstract void Write(string renderer, T obj);\n\
+         }\n\
+         class CodeRenderer : Renderer<int>\n\
+         {\n\
+         \x20   protected override void Write(string renderer, int obj) { }\n\
+         }\n\
+         class Other : Renderer<long>\n\
+         {\n\
+         \x20   private readonly CodeRenderer inner = new CodeRenderer();\n\
+         \x20   protected override void Write(string renderer, long obj) { inner.Write(renderer, 1); }\n\
+         }\n",
+    )]);
+    let c = call(&calls, "src/A.cs", 13, "inner.Write");
+    assert_eq!(
+        c.target.as_deref(),
+        Some("src/A.cs:Renderer.Write"),
+        "{c:?}"
+    );
+    assert_eq!(c.target_line, Some(3), "the public Write: {c:?}");
+}
+
+#[test]
+fn iterating_a_dictionary_gives_its_entries() {
+    let calls = index(&[(
+        "src/A.cs",
+        "using System.Collections.Generic;\n\
+         class Item { public void Show() { } }\n\
+         class Tree\n\
+         {\n\
+         \x20   public void Add(string key, Item value) { }\n\
+         \x20   public void Add(KeyValuePair<string, Item> pair) { }\n\
+         }\n\
+         class Main\n\
+         {\n\
+         \x20   void Run(IDictionary<string, Item> byName, Tree tree)\n\
+         \x20   {\n\
+         \x20       foreach (var pair in byName)\n\
+         \x20       {\n\
+         \x20           tree.Add(pair);\n\
+         \x20           pair.Value.Show();\n\
+         \x20       }\n\
+         \x20   }\n\
+         }\n",
+    )]);
+    let add = call(&calls, "src/A.cs", 14, "tree.Add");
+    assert_eq!(add.target_line, Some(6), "Add(KeyValuePair): {add:?}");
+    assert_target(
+        &calls,
+        "src/A.cs",
+        15,
+        "pair.Value.Show",
+        "src/A.cs:Item.Show",
+    );
+}
+
+#[test]
+fn a_global_using_applies_to_every_file() {
+    let calls = index(&[
+        ("src/Globals.cs", "global using Lib.Text;\n"),
+        (
+            "src/Lib.cs",
+            "namespace Lib.Text\n\
+             {\n\
+             \x20   static class Spans\n\
+             \x20   {\n\
+             \x20       public static bool HasAny(this string s, char c) => false;\n\
+             \x20   }\n\
+             }\n",
+        ),
+        (
+            "src/A.cs",
+            "namespace App\n\
+             {\n\
+             \x20   class A\n\
+             \x20   {\n\
+             \x20       bool Run(string s) => s.HasAny('a');\n\
+             \x20   }\n\
+             }\n",
+        ),
+    ]);
+    assert_target(&calls, "src/A.cs", 5, "s.HasAny", "src/Lib.cs:Spans.HasAny");
+}
+
+#[test]
+fn an_element_of_a_class_keeps_the_bound_of_its_type_parameter() {
+    let calls = index(&[(
+        "src/A.cs",
+        "using System.Collections.Generic;\n\
+         abstract class Parser { public virtual void Initialize() { } }\n\
+         class OrderedList<T> : List<T> { }\n\
+         class ParserList<T> : OrderedList<T> where T : notnull, Parser\n\
+         {\n\
+         \x20   void Run()\n\
+         \x20   {\n\
+         \x20       var parser = this[0];\n\
+         \x20       parser.Initialize();\n\
+         \x20   }\n\
+         }\n",
+    )]);
+    assert_target(
+        &calls,
+        "src/A.cs",
+        9,
+        "parser.Initialize",
+        "src/A.cs:Parser.Initialize",
+    );
+}

@@ -26,7 +26,8 @@
 //! `Item { path: [a, b, c] }`: a field of an enclosing class, a type, or a
 //! package or namespace followed by a type, which only the resolver can
 //! tell apart. `expr.f` is `Field { base, name: f }`, `a[i]` is
-//! `Inner(a)`, `c ? a : b` is `Union [a, b]`.
+//! `Inner(a)`, an element of `for (x : a)` (`foreach`) is
+//! `Named [EACH] [a]`, `c ? a : b` is `Union [a, b]`.
 //!
 //! Markers, all `Named` with a path starting with `#`: [`THIS`] (with the
 //! class name for `Outer.this`), [`SUPER`] (with the interface name for
@@ -76,6 +77,7 @@ pub const LAMBDA: &str = "#lambda";
 pub const METHOD_REF: &str = "#mref";
 pub const AWAIT: &str = "#await";
 pub const CLASS_LITERAL: &str = "#class";
+pub const EACH: &str = "#each";
 pub const LOCAL: &str = "#local";
 pub const STATIC: &str = "#static";
 

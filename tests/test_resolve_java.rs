@@ -552,3 +552,27 @@ fn a_value_of_a_bounded_type_parameter_has_the_members_of_its_bound() {
         "src/app/Box.java:Node.text",
     );
 }
+
+#[test]
+fn a_private_method_of_a_superclass_is_not_a_member() {
+    let calls = index(&[(
+        "src/app/A.java",
+        "package app;\n\
+         class Base {\n\
+         \x20   private void step() {}\n\
+         }\n\
+         class Outer {\n\
+         \x20   void step() {}\n\
+         \x20   class Inner extends Base {\n\
+         \x20       void run() { step(); }\n\
+         \x20   }\n\
+         }\n",
+    )]);
+    assert_target(
+        &calls,
+        "src/app/A.java",
+        8,
+        "step",
+        "src/app/A.java:Outer.step",
+    );
+}

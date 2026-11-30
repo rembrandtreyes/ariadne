@@ -12,8 +12,8 @@ use tree_sitter::Node;
 
 use crate::parse::class_facts::{
     array_of, call_row, call_value, capped, marker, marker_with, operator, path_type,
-    receiver_text, ANONYMOUS, CLASS_LITERAL, CONSTRUCTOR, ENUM_CONSTANT, INT, LAMBDA, METHOD_REF,
-    NULL, STATIC, SUPER, THIS,
+    receiver_text, ANONYMOUS, CLASS_LITERAL, CONSTRUCTOR, EACH, ENUM_CONSTANT, INT, LAMBDA,
+    METHOD_REF, NULL, STATIC, SUPER, THIS,
 };
 use crate::parse::types::{
     BindingKind, CallForm, FieldKind, HeritageKind, Language, ParseResult, ParsedBinding,
@@ -838,7 +838,7 @@ impl<'a> Walker<'a> {
                     let declared = node.child_by_field_name("type");
                     let ty = match declared {
                         Some(t) if self.text(t) != "var" => self.with_dimensions(node, self.ty(t)),
-                        _ => TypeExpr::Inner(Box::new(value)),
+                        _ => marker_with(EACH, vec![value]),
                     };
                     let name = self.text(name).to_string();
                     self.bind(&name, ty);

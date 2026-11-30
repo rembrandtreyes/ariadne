@@ -29,8 +29,8 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 use std::rc::Rc;
 
 use crate::parse::class_facts::{
-    ANONYMOUS, ARRAY, AWAIT, CLASS_LITERAL, CONSTRUCTOR, ENUM_CONSTANT, EXTENSION, INT, LAMBDA,
-    LOCAL, METHOD_REF, NULL, OP, STATIC, SUPER, THIS,
+    ANONYMOUS, ARRAY, AWAIT, CLASS_LITERAL, CONSTRUCTOR, EACH, ENUM_CONSTANT, EXTENSION, INT,
+    LAMBDA, LOCAL, METHOD_REF, NULL, OP, STATIC, SUPER, THIS,
 };
 use crate::parse::types::{BindingKind, CallForm, Language, TypeExpr};
 
@@ -120,6 +120,8 @@ struct Import {
     is_static: bool,
     /// C#: the namespace block it is written in, dotted.
     scope: String,
+    /// C#: `global using`, which holds in every file.
+    global: bool,
 }
 
 /// The supertypes of a class, nearest first.
@@ -209,6 +211,14 @@ enum Choice {
     None,
 }
 
+/// How a method is reached: the label a link gets, and the class of the
+/// value the call goes through, which decides protected access.
+#[derive(Clone, Copy)]
+struct Reach {
+    label: Label,
+    via: Option<SymId>,
+}
+
 /// A call as written.
 struct Site<'a> {
     form: CallForm,
@@ -221,8 +231,9 @@ struct Site<'a> {
 /// Where a type name was written: file, definition, namespace, the name
 /// and the number of type arguments (C#).
 type TypeKey = (FileIdx, Option<SymId>, Rc<str>, String, Option<usize>);
-/// Methods found for a name, shared between lookups.
-type Members = Rc<Vec<SymId>>;
+/// Methods found for a name with the class that declares each, shared
+/// between lookups.
+type Members = Rc<Vec<(SymId, SymId)>>;
 
 pub struct JavaCsResolver<'m> {
     m: &'m Model,
@@ -271,6 +282,9 @@ pub struct JavaCsResolver<'m> {
     /// Parameters of each method as declared, before a receiver's type
     /// arguments are put in.
     param_cache: RefCell<HashMap<SymId, Rc<Vec<Param>>>>,
+    /// Type parameters with their bounds, by declaration and name.
+    type_param_cache: RefCell<HashMap<(SymId, String), Ty>>,
+    params_in_progress: RefCell<HashSet<(SymId, String)>>,
 }
 
 fn is_marker(expr: &TypeExpr, marker: &str) -> bool {
@@ -351,6 +365,8 @@ impl<'m> JavaCsResolver<'m> {
             type_cache: RefCell::new(HashMap::new()),
             method_cache: RefCell::new(HashMap::new()),
             param_cache: RefCell::new(HashMap::new()),
+            type_param_cache: RefCell::new(HashMap::new()),
+            params_in_progress: RefCell::new(HashSet::new()),
         };
         for (file, info) in model.files.iter().enumerate() {
             let Some(lang) = lang_of(info.language) else {
@@ -373,6 +389,7 @@ impl<'m> JavaCsResolver<'m> {
                             glob: binding.kind == BindingKind::Glob,
                             is_static,
                             scope,
+                            global: lang == Lang::CSharp && binding.is_public,
                         });
                     }
                     _ => {}
@@ -435,6 +452,41 @@ impl<'m> JavaCsResolver<'m> {
                         .entry(class)
                         .or_default()
                         .push(heritage.parent.clone());
+                }
+            }
+        }
+        // A `global using` holds in every C# file. Which files make one
+        // compilation is not known here, so it is every C# file of the
+        // repository.
+        let mut globals: Vec<Import> = resolver
+            .imports
+            .values()
+            .flatten()
+            .filter(|i| i.global)
+            .cloned()
+            .collect();
+        globals.sort_by(|a, b| {
+            (&a.target, &a.name, a.is_static).cmp(&(&b.target, &b.name, b.is_static))
+        });
+        globals.dedup_by(|a, b| {
+            a.target == b.target && a.name == b.name && a.is_static == b.is_static
+        });
+        if !globals.is_empty() {
+            for (file, info) in model.files.iter().enumerate() {
+                if lang_of(info.language) != Some(Lang::CSharp) {
+                    continue;
+                }
+                let own = resolver.imports.entry(file).or_default();
+                for global in &globals {
+                    let present = own
+                        .iter()
+                        .any(|i| i.target == global.target && i.name == global.name && i.global);
+                    if !present {
+                        own.push(Import {
+                            scope: String::new(),
+                            ..global.clone()
+                        });
+                    }
                 }
             }
         }
@@ -907,15 +959,7 @@ impl<'m> JavaCsResolver<'m> {
             return match self.simple_type(first, arity, ctx) {
                 Found::Sym(sym, _) => Ty::Inst(sym, targs()),
                 Found::Ext(name) => Ty::Ext(name, targs()),
-                Found::Param(name, bounds, owner) => {
-                    let octx = self.ctx_of(owner).deeper();
-                    let bounds = if ctx.depth > MAX_DEPTH / 2 {
-                        Vec::new()
-                    } else {
-                        bounds.iter().map(|b| self.eval(b, &octx)).collect()
-                    };
-                    Ty::Param(name, bounds)
-                }
+                Found::Param(name, _, owner) => self.param_ty(owner, &name),
                 Found::Unknown => Ty::Unknown,
             };
         }
@@ -1004,8 +1048,37 @@ impl<'m> JavaCsResolver<'m> {
             .facts
             .type_params
             .iter()
-            .map(|(name, _)| Ty::Param(name.clone(), Vec::new()))
+            .map(|(name, _)| self.param_ty(class, name))
             .collect()
+    }
+
+    /// A type parameter of `owner` with its bounds, as the declaration
+    /// that introduces it sees them. A bound naming the parameter itself
+    /// (`T : IComparable<T>`) sees it without bounds.
+    fn param_ty(&self, owner: SymId, name: &str) -> Ty {
+        let key = (owner, name.to_string());
+        if let Some(found) = self.type_param_cache.borrow().get(&key) {
+            return found.clone();
+        }
+        if !self.params_in_progress.borrow_mut().insert(key.clone()) {
+            return Ty::Param(name.to_string(), Vec::new());
+        }
+        let cuts = self.cuts.get();
+        let written: Vec<TypeExpr> = self.m.symbols[owner]
+            .facts
+            .type_params
+            .iter()
+            .find(|(n, _)| n == name)
+            .map(|(_, bounds)| bounds.clone())
+            .unwrap_or_default();
+        let ctx = self.ctx_of(owner);
+        let bounds: Vec<Ty> = written.iter().map(|b| self.eval_type(b, &ctx)).collect();
+        let ty = Ty::Param(name.to_string(), bounds);
+        self.params_in_progress.borrow_mut().remove(&key);
+        if self.cuts.get() == cuts {
+            self.type_param_cache.borrow_mut().insert(key, ty.clone());
+        }
+        ty
     }
 
     fn closure(&self, class: SymId) -> Rc<Closure> {
@@ -1133,22 +1206,14 @@ impl<'m> JavaCsResolver<'m> {
 
     /// Methods named `name` of a class and its supertypes, an override
     /// standing for the methods it overrides.
-    fn member_methods(&self, class: SymId, name: &str) -> Vec<SymId> {
+    /// Methods named `name` of a class and its supertypes, nearest first,
+    /// each with the class whose entry declares it.
+    fn member_methods(&self, class: SymId, name: &str) -> Members {
         let key = (class, name.to_string());
         if let Some(found) = self.method_cache.borrow().get(&key) {
-            return found.as_ref().clone();
+            return found.clone();
         }
         let cuts = self.cuts.get();
-        let found = self.member_methods_uncached(class, name);
-        if self.cuts.get() == cuts {
-            self.method_cache
-                .borrow_mut()
-                .insert(key, Rc::new(found.clone()));
-        }
-        found
-    }
-
-    fn member_methods_uncached(&self, class: SymId, name: &str) -> Vec<SymId> {
         let closure = self.closure(class);
         let mut found: Vec<(SymId, SymId)> = Vec::new();
         for (entry, _, _) in &closure.entries {
@@ -1162,8 +1227,37 @@ impl<'m> JavaCsResolver<'m> {
                 }
             }
         }
+        let found = Rc::new(found);
+        if self.cuts.get() == cuts {
+            self.method_cache.borrow_mut().insert(key, found.clone());
+        }
+        found
+    }
+
+    /// The methods named `name` a call from `ctx` on a value of `class`
+    /// can reach: those it may call, an override standing for the
+    /// methods it overrides. A member the code may not call hides nothing
+    /// (`protected` in a subclass, called from the base class). Where it
+    /// may call none: all of them when `strict` is off, none when on.
+    fn reachable_methods(
+        &self,
+        class: SymId,
+        name: &str,
+        ctx: &Ctx,
+        via: Option<SymId>,
+        strict: bool,
+    ) -> Vec<SymId> {
+        let found = self.member_methods(class, name);
+        let mut usable: Vec<(SymId, SymId)> = found
+            .iter()
+            .copied()
+            .filter(|&(m, _)| self.accessible(m, ctx, via))
+            .collect();
+        if usable.is_empty() && !strict {
+            usable = found.as_ref().clone();
+        }
         let mut kept: Vec<(SymId, SymId)> = Vec::new();
-        for (sym, owner) in found {
+        for (sym, owner) in usable {
             let overridden = kept.iter().any(|&(nearer, nearer_owner)| {
                 nearer_owner != owner
                     && self.is_subclass(nearer_owner, owner)
@@ -1174,6 +1268,96 @@ impl<'m> JavaCsResolver<'m> {
             }
         }
         kept.into_iter().map(|(s, _)| s).collect()
+    }
+
+    /// The outermost class around a declaration.
+    fn top_class(&self, sym: SymId) -> SymId {
+        let mut current = sym;
+        let mut top = sym;
+        let mut guard = 0;
+        while let Some(parent) = self.m.symbols[current].parent {
+            if self.is_type(parent) {
+                top = parent;
+            }
+            current = parent;
+            guard += 1;
+            if guard > 64 {
+                break;
+            }
+        }
+        top
+    }
+
+    /// Can the code at `ctx` call `member`? `via` is the class of the
+    /// value the call goes through, when it names one.
+    ///
+    /// Private members are reached from inside the class (Java: inside
+    /// its top-level class); protected ones from the class and its
+    /// subclasses, through a value of the calling class (Java: also from
+    /// the package); package-private ones (Java) from the package.
+    /// Members of an interface are public.
+    fn accessible(&self, member: SymId, ctx: &Ctx, via: Option<SymId>) -> bool {
+        let Some(owner) = self.m.symbols[member].parent.filter(|&p| self.is_type(p)) else {
+            return true;
+        };
+        if self.is_interface(owner) {
+            return true;
+        }
+        let has = |d: &str| self.has(member, d);
+        let enclosing = self.enclosing_classes(ctx);
+        let inside = |class: SymId| {
+            enclosing
+                .iter()
+                .any(|&e| e == class || self.canonical(e) == self.canonical(class))
+        };
+        let derived = || {
+            enclosing.iter().any(|&e| {
+                self.is_subclass(e, owner)
+                    && via.is_none_or(|v| self.is_subclass(v, e) || has("static"))
+            })
+        };
+        match ctx.lang {
+            Lang::CSharp => {
+                if has("public") || (has("internal") && !has("private")) {
+                    true
+                } else if has("protected") {
+                    inside(owner) || derived()
+                } else {
+                    // `private`, or no modifier: private in a class.
+                    inside(owner)
+                }
+            }
+            Lang::Java => {
+                let same_package =
+                    self.package.get(&ctx.file) == self.package.get(&self.m.symbols[member].file);
+                if has("public") {
+                    true
+                } else if has("private") {
+                    enclosing
+                        .first()
+                        .is_some_and(|&e| self.top_class(e) == self.top_class(owner))
+                } else if has("protected") {
+                    same_package || inside(owner) || derived()
+                } else {
+                    same_package
+                }
+            }
+        }
+    }
+
+    /// The members of `found` the code can call, or all of them where it
+    /// can call none: a rule misread is not to empty the list.
+    fn accessible_or_all(&self, found: Vec<SymId>, ctx: &Ctx, via: Option<SymId>) -> Vec<SymId> {
+        let reachable: Vec<SymId> = found
+            .iter()
+            .copied()
+            .filter(|&m| self.accessible(m, ctx, via))
+            .collect();
+        if reachable.is_empty() {
+            found
+        } else {
+            reachable
+        }
     }
 
     /// Parameter types as written, reduced to what tells overloads apart:
@@ -1424,6 +1608,13 @@ impl<'m> JavaCsResolver<'m> {
                     .map(|a| self.eval_type(a, &ctx.deeper()))
                     .unwrap_or(Ty::Unknown),
             )),
+            EACH => {
+                let collection = args
+                    .first()
+                    .map(|a| self.eval(a, &ctx.deeper()))
+                    .unwrap_or(Ty::Unknown);
+                self.element(&collection, false, ctx)
+            }
             LAMBDA => Ty::Lambda(args.len()),
             METHOD_REF => Ty::MethodRef,
             LOCAL => Ty::Unknown,
@@ -2254,9 +2445,10 @@ impl<'m> JavaCsResolver<'m> {
         site: &Site,
         args: &[Arg],
         ctx: &Ctx,
-        label: Label,
+        reach: Reach,
     ) -> Outcome {
-        let candidates = self.member_methods(class, site.name);
+        let Reach { label, via } = reach;
+        let candidates = self.reachable_methods(class, site.name, ctx, via, false);
         let closure = self.closure(class);
         if candidates.is_empty() {
             if ctx.lang == Lang::CSharp {
@@ -2412,9 +2604,17 @@ impl<'m> JavaCsResolver<'m> {
         let receiver = self.eval(site.receiver, &ctx.deeper());
         let args = self.args_of(site.args, ctx);
         match &receiver {
-            Ty::Inst(class, _) => {
-                self.method_on_class(*class, &receiver, site, &args, ctx, Label::ReceiverType)
-            }
+            Ty::Inst(class, _) => self.method_on_class(
+                *class,
+                &receiver,
+                site,
+                &args,
+                ctx,
+                Reach {
+                    label: Label::ReceiverType,
+                    via: Some(*class),
+                },
+            ),
             Ty::Super(class) => {
                 // The superclass of the class, or its supertypes.
                 let closure = self.closure(*class);
@@ -2430,7 +2630,17 @@ impl<'m> JavaCsResolver<'m> {
                     Some(&parent) => {
                         let args_view = self.view(*class, &self.own_params(*class), parent);
                         let ty = Ty::Inst(parent, args_view);
-                        self.method_on_class(parent, &ty, site, &args, ctx, Label::ReceiverType)
+                        self.method_on_class(
+                            parent,
+                            &ty,
+                            site,
+                            &args,
+                            ctx,
+                            Reach {
+                                label: Label::ReceiverType,
+                                via: None,
+                            },
+                        )
                     }
                     None if closure.unresolved => Outcome::Unknown {
                         candidates: self.same_named(site.name),
@@ -2445,9 +2655,17 @@ impl<'m> JavaCsResolver<'m> {
                     },
                 }
             }
-            Ty::Class(class) => {
-                self.method_on_class(*class, &receiver, site, &args, ctx, Label::Qualified)
-            }
+            Ty::Class(class) => self.method_on_class(
+                *class,
+                &receiver,
+                site,
+                &args,
+                ctx,
+                Reach {
+                    label: Label::Qualified,
+                    via: None,
+                },
+            ),
             Ty::Param(_, bounds) => {
                 for bound in bounds {
                     if let Ty::Inst(class, _) = bound {
@@ -2457,7 +2675,10 @@ impl<'m> JavaCsResolver<'m> {
                             site,
                             &args,
                             ctx,
-                            Label::ReceiverType,
+                            Reach {
+                                label: Label::ReceiverType,
+                                via: Some(*class),
+                            },
                         );
                     }
                 }
@@ -2560,7 +2781,7 @@ impl<'m> JavaCsResolver<'m> {
             } else {
                 self.canonical(class)
             };
-            let candidates = self.member_methods(canonical, site.name);
+            let candidates = self.reachable_methods(canonical, site.name, ctx, None, true);
             let closure = self.closure(canonical);
             if !candidates.is_empty() {
                 let receiver = self.this_type(class);
@@ -2626,7 +2847,7 @@ impl<'m> JavaCsResolver<'m> {
                 };
                 match self.type_at_path(owner_path, None) {
                     Some(owner) => {
-                        statics.extend(self.member_methods(owner, site.name));
+                        statics.extend(self.reachable_methods(owner, site.name, ctx, None, false));
                         static_open |= self.closure(owner).open();
                     }
                     None => static_open = true,
@@ -2703,7 +2924,7 @@ impl<'m> JavaCsResolver<'m> {
                 }
             }
         };
-        let ctors = self.constructors(class);
+        let ctors = self.accessible_or_all(self.constructors(class), ctx, None);
         if ctors.is_empty() {
             return Outcome::Linked {
                 target: class,
@@ -2922,7 +3143,9 @@ fn substitute(ty: Ty, names: &[String], args: &[Ty]) -> Ty {
             Some(i) => match args.get(i) {
                 Some(Ty::Unknown) | None => Ty::Param(name, bounds),
                 // The parameter itself, as the class sees it.
-                Some(Ty::Param(same, _)) if *same == name => Ty::Param(name, bounds),
+                Some(Ty::Param(same, theirs)) if *same == name && theirs.is_empty() => {
+                    Ty::Param(name, bounds)
+                }
                 Some(arg) => arg.clone(),
             },
             None => Ty::Param(name, bounds),

@@ -9,14 +9,15 @@
 //! Both branches of a preprocessor conditional are read: the grammar keeps
 //! the declarations of each.
 
+use std::borrow::Cow;
 use std::collections::HashMap;
 
 use tree_sitter::Node;
 
 use crate::parse::class_facts::{
     array_of, call_row, call_value, capped, marker, marker_with, operator, path_type,
-    receiver_text, AWAIT, CLASS_LITERAL, CONSTRUCTOR, EXTENSION, INT, LAMBDA, LOCAL, METHOD_REF,
-    NULL, STATIC, SUPER, THIS,
+    receiver_text, AWAIT, CLASS_LITERAL, CONSTRUCTOR, EACH, EXTENSION, INT, LAMBDA, LOCAL,
+    METHOD_REF, NULL, STATIC, SUPER, THIS,
 };
 use crate::parse::types::{
     BindingKind, CallForm, FieldKind, HeritageKind, Language, ParseResult, ParsedBinding,
@@ -47,13 +48,35 @@ impl LanguageParser for CSharpParser {
     fn parse_file(&self, source: &str, file_path: &str) -> anyhow::Result<ParseResult> {
         let mut parser = tree_sitter::Parser::new();
         parser.set_language(&tree_sitter_c_sharp::LANGUAGE.into())?;
-        let tree = parser
+        let mut tree = parser
             .parse(source, None)
             .ok_or_else(|| anyhow::anyhow!("Failed to parse {}", file_path))?;
+        let mut text = Cow::Borrowed(source);
+        let mut errors = crate::parse::count_syntax_errors(tree.root_node());
+        // Text the grammar cannot read is read again with what trips it
+        // taken out. No rewrite moves a byte; one is kept when it leaves
+        // fewer syntax errors.
+        for repair in [Repair::Conditionals, Repair::RefPartial] {
+            if errors == 0 {
+                break;
+            }
+            let Some(candidate) = repair.apply(&text) else {
+                continue;
+            };
+            let Some(second) = parser.parse(&candidate, None) else {
+                continue;
+            };
+            let count = crate::parse::count_syntax_errors(second.root_node());
+            if count < errors {
+                errors = count;
+                tree = second;
+                text = Cow::Owned(candidate);
+            }
+        }
         let root = tree.root_node();
         crate::parse::ensure_walkable(root, file_path)?;
         let mut walker = Walker {
-            src: source,
+            src: &text,
             out: ParseResult {
                 syntax_error_count: crate::parse::count_syntax_errors(root),
                 ..ParseResult::default()
@@ -66,6 +89,214 @@ impl LanguageParser for CSharpParser {
         };
         walker.declarations(root);
         Ok(walker.out)
+    }
+}
+
+/// A way of rewriting a file the grammar cannot read.
+#[derive(Clone, Copy)]
+enum Repair {
+    /// The compiler reads one branch of `#if … #else … #endif`; the
+    /// grammar reads the branches as nodes of their own, and fails where
+    /// they do not stand alone (two loop heads that share one body). The
+    /// directive lines are blanked and every branch kept as text, the
+    /// braces each branch after the first leaves open or closes taken out.
+    Conditionals,
+    /// `ref partial struct` is C#; the grammar knows `ref struct` only.
+    RefPartial,
+}
+
+impl Repair {
+    fn apply(self, text: &str) -> Option<String> {
+        match self {
+            Repair::Conditionals => without_conditionals(text),
+            Repair::RefPartial => without_ref_before_partial(text),
+        }
+    }
+}
+
+/// One `#if … #endif`: its directive lines and the text of each branch.
+struct Conditional {
+    directives: Vec<(usize, usize)>,
+    branches: Vec<(usize, usize)>,
+    depth: usize,
+}
+
+fn without_conditionals(source: &str) -> Option<String> {
+    let mut conditionals: Vec<Conditional> = Vec::new();
+    let mut open: Vec<usize> = Vec::new();
+    let mut pos = 0;
+    for line in source.split_inclusive('\n') {
+        let start = pos;
+        let end = pos + line.len();
+        pos = end;
+        let Some(rest) = line.trim_start().strip_prefix('#') else {
+            continue;
+        };
+        let word: String = rest
+            .trim_start()
+            .chars()
+            .take_while(|c| c.is_ascii_alphabetic())
+            .collect();
+        let line_end = start + line.trim_end_matches(['\n', '\r']).len();
+        match word.as_str() {
+            "if" => {
+                conditionals.push(Conditional {
+                    directives: vec![(start, line_end)],
+                    branches: vec![(end, end)],
+                    depth: open.len(),
+                });
+                open.push(conditionals.len() - 1);
+            }
+            "elif" | "else" => {
+                if let Some(&c) = open.last() {
+                    let conditional = &mut conditionals[c];
+                    if let Some(last) = conditional.branches.last_mut() {
+                        last.1 = start;
+                    }
+                    conditional.branches.push((end, end));
+                    conditional.directives.push((start, line_end));
+                }
+            }
+            "endif" => {
+                if let Some(c) = open.pop() {
+                    let conditional = &mut conditionals[c];
+                    if let Some(last) = conditional.branches.last_mut() {
+                        last.1 = start;
+                    }
+                    conditional.directives.push((start, line_end));
+                }
+            }
+            _ => {}
+        }
+    }
+    for c in open {
+        if let Some(last) = conditionals[c].branches.last_mut() {
+            last.1 = source.len();
+        }
+    }
+    if conditionals.is_empty() {
+        return None;
+    }
+    let mut bytes = source.as_bytes().to_vec();
+    // Inner conditionals first, so that an outer branch is measured with
+    // its inner ones already settled.
+    let mut order: Vec<usize> = (0..conditionals.len()).collect();
+    order.sort_by_key(|&c| std::cmp::Reverse(conditionals[c].depth));
+    for c in order {
+        let conditional = &conditionals[c];
+        for &(start, end) in &conditional.directives {
+            for byte in &mut bytes[start..end] {
+                *byte = b' ';
+            }
+        }
+        for &(start, end) in conditional.branches.iter().skip(1) {
+            let (opens, closes) = surplus_braces(&bytes[start..end.max(start)]);
+            for at in opens {
+                bytes[start + at] = b';';
+            }
+            for at in closes {
+                bytes[start + at] = b' ';
+            }
+        }
+    }
+    String::from_utf8(bytes).ok()
+}
+
+/// Braces of a piece of code that it leaves open, and those it closes
+/// without having opened them: their offsets. Braces in strings,
+/// characters and comments do not count.
+fn surplus_braces(code: &[u8]) -> (Vec<usize>, Vec<usize>) {
+    let mut opens: Vec<usize> = Vec::new();
+    let mut closes = Vec::new();
+    let mut i = 0;
+    while i < code.len() {
+        match code[i] {
+            b'/' if code.get(i + 1) == Some(&b'/') => {
+                while i < code.len() && code[i] != b'\n' {
+                    i += 1;
+                }
+            }
+            b'/' if code.get(i + 1) == Some(&b'*') => {
+                i += 2;
+                while i + 1 < code.len() && !(code[i] == b'*' && code[i + 1] == b'/') {
+                    i += 1;
+                }
+                i += 1;
+            }
+            b'"' if code[i..].starts_with(b"\"\"\"") => {
+                let mut quotes = 0;
+                while code.get(i + quotes) == Some(&b'"') {
+                    quotes += 1;
+                }
+                i += quotes;
+                while i < code.len() {
+                    let run = code[i..].iter().take_while(|&&b| b == b'"').count();
+                    if run >= quotes {
+                        i += run - 1;
+                        break;
+                    }
+                    i += run.max(1);
+                }
+            }
+            b'"' => {
+                let verbatim = (i > 0 && code[i - 1] == b'@')
+                    || (i > 1 && code[i - 1] == b'$' && code[i - 2] == b'@');
+                i += 1;
+                while i < code.len() {
+                    match code[i] {
+                        b'\\' if !verbatim => i += 1,
+                        b'"' if verbatim && code.get(i + 1) == Some(&b'"') => i += 1,
+                        b'"' => break,
+                        b'\n' if !verbatim => break,
+                        _ => {}
+                    }
+                    i += 1;
+                }
+            }
+            b'\'' => {
+                i += 1;
+                while i < code.len() && code[i] != b'\'' && code[i] != b'\n' {
+                    if code[i] == b'\\' {
+                        i += 1;
+                    }
+                    i += 1;
+                }
+            }
+            b'{' => opens.push(i),
+            // A `}` with nothing open closes a block opened before.
+            b'}' if opens.pop().is_none() => closes.push(i),
+            _ => {}
+        }
+        i += 1;
+    }
+    (opens, closes)
+}
+
+fn without_ref_before_partial(source: &str) -> Option<String> {
+    let bytes = source.as_bytes();
+    let mut out = bytes.to_vec();
+    let mut changed = false;
+    let word =
+        |at: usize| at < bytes.len() && (bytes[at].is_ascii_alphanumeric() || bytes[at] == b'_');
+    let mut i = 0;
+    while let Some(found) = source[i..].find("ref") {
+        let at = i + found;
+        i = at + 3;
+        if (at > 0 && word(at - 1)) || word(at + 3) {
+            continue;
+        }
+        let rest = source[at + 3..].trim_start();
+        if rest.starts_with("partial") && !word(source.len() - rest.len() + 7) {
+            for byte in &mut out[at..at + 3] {
+                *byte = b' ';
+            }
+            changed = true;
+        }
+    }
+    if changed {
+        String::from_utf8(out).ok()
+    } else {
+        None
     }
 }
 
@@ -374,8 +605,12 @@ impl<'a> Walker<'a> {
                         if let Some(t) = part.child_by_field_name("type") {
                             bounds.push(self.ty(t));
                         } else if let Some(first) = named_children(part).first() {
+                            // `notnull`, `unmanaged` and `default` say what
+                            // kind of type it is, not which.
+                            let keyword =
+                                matches!(self.text(*first), "notnull" | "unmanaged" | "default");
                             let ty = self.ty(*first);
-                            if !ty.is_unknown() {
+                            if !ty.is_unknown() && !keyword {
                                 bounds.push(ty);
                             }
                         }
@@ -439,6 +674,8 @@ impl<'a> Walker<'a> {
         let mut cursor = node.walk();
         let tokens: Vec<Node> = node.children(&mut cursor).collect();
         let is_static = tokens.iter().any(|t| t.kind() == "static");
+        // `global using` holds in every file of the compilation.
+        let is_global = tokens.iter().any(|t| t.kind() == "global");
         let alias = node
             .child_by_field_name("name")
             .map(|n| self.text(n).to_string());
@@ -481,7 +718,7 @@ impl<'a> Walker<'a> {
             name,
             target,
             kind,
-            is_public: false,
+            is_public: is_global,
         });
     }
 
@@ -1105,7 +1342,7 @@ impl<'a> Walker<'a> {
                         Some(t) if t.kind() != "implicit_type" && self.text(t) != "var" => {
                             self.ty(t)
                         }
-                        _ => TypeExpr::Inner(Box::new(value)),
+                        _ => marker_with(EACH, vec![value]),
                     };
                     if left.kind() == "identifier" {
                         let name = self.text(left).to_string();
