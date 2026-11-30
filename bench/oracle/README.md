@@ -242,7 +242,7 @@ before it was measured and none was swapped afterwards.
 | `holdout` | fd, ky, requests | First measured after the gate was met |
 | `blind` | just, immer, httpx | First measured after the holdout fixes |
 | `bench` | axum | The small repository of the agent benchmark (`bench/agent/`), measured last |
-| `bench-hard` | impeccable, tauri, uv | The hard track of the agent benchmark, at the commits it pins; first measured on 2026-11-30, after that benchmark ran |
+| `bench-hard` | impeccable, tauri, uv | The hard track of the agent benchmark, at the commits it pins; first measured on 2026-11-30, after that benchmark ran, then used to find what the index missed |
 | `breadth` | lua, leveldb, moshi, swift-argument-parser | The targets for C, C++, Kotlin and Swift. Each resolver was developed against its repository |
 | `breadth-holdout` | zlib, ninja, kotlinpoet, Ink | First measured after its language met the targets |
 | `breadth-2` | rack, monolog, ws, cobra | The targets for Ruby, PHP, JavaScript and Go. Each resolver was developed against its repository |
@@ -265,9 +265,9 @@ and functions passed by name were recorded
 | immer 11.2.13 | TypeScript | 97.5% / 95.0% | 99.3% / 97.2% | 0 |
 | httpx 0.29.0 | Python | 72.2% / 94.3% | 99.7% / 98.7% | 0 |
 | axum 0.8.9 | Rust | 98.4% / 77.7% | 98.6% / 81.6% | 33 |
-| impeccable 89dd7ea | Rust | 98.6% / 98.3% | 98.6% / 98.3% | 13 |
-| tauri 9379ff1 | Rust | 99.1% / 89.8% | 99.1% / 89.8% | 84 |
-| uv 9bf01be | Rust | 99.4% / 62.9% | 99.6% / 91.1% | 2,412 |
+| impeccable 89dd7ea | Rust | 98.6% / 98.3% (13 unlabelled) | 98.6% / 98.3% | 13 |
+| tauri 9379ff1 | Rust | 99.1% / 89.8% (84 unlabelled) | 99.1% / 91.6% | 16 |
+| uv 9bf01be | Rust | 99.4% / 62.9% (2,400 unlabelled) | 99.6% / 94.4% | 302 |
 | lua 5.4.7 | C | | 100.0% / 99.7% | 0 |
 | leveldb 1.23 | C++ | | 100.0% / 99.8% | 0 |
 | moshi 2.0.0-alpha.1 | Kotlin | | 99.9% / 96.1% | 0 |
@@ -364,6 +364,36 @@ each fixed with a failing test first:
   the builder, so calls on a test response (`.text()`) were `external`
 - a trait of the repository implemented for a tuple (`impl IntoResponse
   for (StatusCode, R)`) was not found from a call on a tuple
+
+**The hard track** (impeccable, tauri, uv) was first measured on
+2026-11-30, after the agent benchmark had used it, and then used to find
+what the index missed; it is a development set now, not a blind one. The
+first run passed precision on all three and failed recall on uv (62.9%),
+and every one failed on unlabelled misses. What it found, each fixed with a
+failing test first:
+
+- **A value made by a macro had no type.** 55% of uv's unresolved method
+  calls start from `let context = uv_test::test_context!(…)`. A
+  `macro_rules!` value now has the type of its expansion: uv's recall rose
+  from 62.9% to 91.1%.
+- **Directories named `build`, `dist` or `vendor` were skipped as output**
+  even inside `src/` or `tests/`: tauri's `src/build/` and `src/vendor/`,
+  uv's `tests/build/`. Inside a source tree they are now read: uv's
+  unlabelled misses fell from 1,358 to 302.
+- **A macro's arguments were lost when one of them is no expression**
+  (`uv_snapshot!(…, @"…")`), or when a `{ … }` body is an argument list
+  (`formatdoc! {"…", x}`).
+- **A method of a trait implemented for every `T: AsRef<Path>` was labelled
+  `external` on a `PathBuf`.** It is linked where the trait is in scope and
+  the receiver is a standard-library type without such a method. A first
+  version also applied to types from other crates and to `impl Trait for
+  &M`; it linked 12 calls in ripgrep wrongly (99.9% to 99.7%) and was
+  narrowed before it was kept.
+
+Still open on the hard track: impeccable 13, tauri 16 and uv 302 unlabelled
+misses, most of them calls labelled `external` whose receiver's type the
+index takes from the wrong place, and call sites with no row inside macro
+bodies.
 
 Still open on axum: 25 misses labelled `external` (trait implementations
 for types defined elsewhere, such as `http::Request`), 8 call sites with no

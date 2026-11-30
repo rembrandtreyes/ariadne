@@ -30,6 +30,18 @@ named on a finished rename. Three things in the index made it possible:
 The compiler gates are unchanged (ripgrep 99.9% / 97.9%, fd 100.0% /
 97.9%); just's recall rose from 97.6% to 97.7% at 100.0% precision.
 
+**Fewer calls missed on large Rust repositories** — measured on the agent
+benchmark's hard track (`bench/oracle/run.sh --set bench-hard`), whose
+first run found the gaps: directories named `build`, `dist` or `vendor`
+inside `src/` or `tests/` are indexed (they were skipped as output); a
+macro's other arguments are read when one is no expression (an inline
+snapshot `@"…"`) or when a `{ … }` body is an argument list
+(`formatdoc! {"…", x}`); and a method of a repository trait implemented for
+every type its bound admits is linked on a standard-library receiver where
+the trait is in scope. Against the compiler, uv now reads 99.6% / 94.4%
+(first run 99.4% / 62.9%), tauri 99.1% / 91.6% (89.8%), impeccable 98.6% /
+98.3%; all three still have unlabelled misses (302, 16, 13).
+
 **A value made by a `macro_rules!` macro has a type** — when every rule of
 a macro expands to one expression of the same description, a call of the
 macro has that expression's type, evaluated where the macro is defined
