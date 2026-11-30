@@ -387,6 +387,38 @@ fn results_of_functions_from_outside_the_repository_are_outside_it() {
 }
 
 #[test]
+fn a_long_receiver_keeps_the_name_of_the_method_called() {
+    // The receiver is a call whose argument is a function literal written
+    // over several lines: the call is still a call of `Handler`.
+    let filler = "x".repeat(90);
+    let source = format!(
+        "package c\n\n\
+         type Chain []func()\n\n\
+         func (c Chain) Handler(x int) int {{ return x }}\n\n\
+         func Build(fs ...func()) Chain {{ return Chain(fs) }}\n\n\
+         func use() {{\n\
+         \tBuild(func() {{\n\
+         \t\tprintln(\"a{filler}\")\n\
+         \t\tprintln(\"b{filler}\")\n\
+         \t\tprintln(\"c{filler}\")\n\
+         \t}}).Handler(1)\n\
+         }}\n"
+    );
+    let calls = index(&[GO_MOD, ("c/c.go", source.as_str())]);
+    let handler: Vec<&common::Call> = calls
+        .iter()
+        .filter(|c| c.file == "c/c.go" && c.line == 14 && c.name.ends_with(".Handler"))
+        .collect();
+    assert_eq!(handler.len(), 1, "{calls:#?}");
+    assert_eq!(
+        handler[0].target.as_deref(),
+        Some("c/c.go:(c Chain).Handler"),
+        "{:?}",
+        handler[0]
+    );
+}
+
+#[test]
 fn a_variable_declared_once_per_platform_is_still_a_variable() {
     let calls = index(&[
         GO_MOD,

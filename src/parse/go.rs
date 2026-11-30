@@ -1438,8 +1438,8 @@ impl<'a> Walker<'a> {
                 };
                 let receiver = self.expr(operand);
                 let name = self.text(field).to_string();
-                let written = compact(self.text(function));
                 let receiver_text = compact(self.text(operand));
+                let written = written_selector(&receiver_text, &name);
                 self.push_call(
                     field,
                     written,
@@ -1662,6 +1662,17 @@ pub fn guess_package_name(path: &str) -> String {
     let last = last.strip_prefix("go-").unwrap_or(last);
     let last = last.strip_suffix("-go").unwrap_or(last);
     last.replace(['-', '.'], "_")
+}
+
+/// `receiver.name` as written, kept under the length limit by shortening
+/// the receiver: the name called must survive.
+fn written_selector(receiver: &str, name: &str) -> String {
+    let full = format!("{receiver}.{name}");
+    if full.len() <= MAX_NAME {
+        return full;
+    }
+    let keep = MAX_NAME.saturating_sub(name.len() + 4);
+    format!("{}....{name}", truncate(receiver, keep))
 }
 
 fn compact(text: &str) -> String {
