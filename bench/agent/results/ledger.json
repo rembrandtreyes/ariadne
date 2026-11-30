@@ -2463,6 +2463,10 @@
   {
    "run": "fresh-2",
    "what": "a task on an unpublished repository"
+  },
+  {
+   "run": "fresh-2",
+   "what": "a task on an unpublished repository"
   }
  ]
 }
