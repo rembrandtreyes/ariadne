@@ -9,6 +9,7 @@
 mod c_family;
 pub(crate) mod ecma;
 pub mod generic;
+mod go;
 mod kotlin;
 mod kotlin_std;
 pub mod macros;
@@ -191,6 +192,8 @@ pub fn resolve_calls(db: &Database) -> anyhow::Result<()> {
         .iter()
         .any(|f| matches!(f.language, Some(Language::C | Language::Cpp)));
     let c_family = has_c_family.then(|| c_family::CFamilyResolver::new(&model));
+    let has_go = model.files.iter().any(|f| f.language == Some(Language::Go));
+    let go = has_go.then(|| go::GoResolver::new(&model));
     let generic = generic::GenericResolver::new(&model);
 
     let mut stmt = conn.prepare(
@@ -225,6 +228,10 @@ pub fn resolve_calls(db: &Database) -> anyhow::Result<()> {
             },
             Some(Language::C | Language::Cpp) if call.structured => match &c_family {
                 Some(c_family) => c_family.resolve(call),
+                None => generic.resolve(call),
+            },
+            Some(Language::Go) if call.structured => match &go {
+                Some(go) => go.resolve(call),
                 None => generic.resolve(call),
             },
             _ => generic.resolve(call),
