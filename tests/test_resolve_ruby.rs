@@ -601,3 +601,58 @@ fn ruby_new_on_a_receiver_of_unknown_class_is_unknown_not_builtin() {
     )]);
     assert_unlinked(&calls, "lib/req.rb", 6, "c.new", "unknown");
 }
+
+#[test]
+fn ruby_constants_are_found_through_included_modules() {
+    let calls = index(&[
+        (
+            "lib/liquid/template.rb",
+            "module Liquid\n\
+             \x20 class Template\n\
+             \x20   def self.parse(source); end\n\
+             \x20 end\n\
+             end\n",
+        ),
+        (
+            "test/template_test.rb",
+            "class TemplateTest < Minitest::Test\n\
+             \x20 include Liquid\n\
+             \x20 def test_parse\n\
+             \x20   Template.parse(\"x\")\n\
+             \x20 end\n\
+             end\n",
+        ),
+    ]);
+    // `Template` is a constant of `Liquid`, which the class includes.
+    assert_target(
+        &calls,
+        "test/template_test.rb",
+        4,
+        "Template.parse",
+        "lib/liquid/template.rb:Liquid::Template.parse",
+    );
+}
+
+#[test]
+fn ruby_singleton_class_of_an_unknown_self_defines_no_methods_of_the_enclosing_class() {
+    let calls = index(&[(
+        "test/strainer_test.rb",
+        "class StrainerTest < Minitest::Test\n\
+         \x20 def test_include\n\
+         \x20   mod = Module.new do\n\
+         \x20     class << self\n\
+         \x20       attr_accessor :include_count\n\
+         \x20       def included(_mod)\n\
+         \x20         self.include_count += 1\n\
+         \x20       end\n\
+         \x20     end\n\
+         \x20   end\n\
+         \x20 end\n\
+         end\n",
+    )]);
+    // The module the block makes is not the test class; its accessor is
+    // a method of the repository all the same.
+    let reader = call(&calls, "test/strainer_test.rb", 7, "self.include_count");
+    assert_eq!(reader.target, None, "{reader:?}");
+    assert_eq!(reader.resolution, "unknown", "{reader:?}");
+}

@@ -333,9 +333,14 @@ impl<'m> RubyResolver<'m> {
                 return Some(candidate);
             }
         }
+        // Then the ancestors of the innermost: its superclasses and the
+        // modules it and they include.
         if let Some(innermost) = nesting.first() {
-            for step in self.class_chain(innermost) {
-                let candidate = format!("{step}::{name}");
+            for step in self.instance_steps(innermost) {
+                let Step::Class(ancestor, _) = step else {
+                    continue;
+                };
+                let candidate = format!("{ancestor}::{name}");
                 if self.known(&candidate) {
                     return Some(candidate);
                 }
@@ -455,20 +460,6 @@ impl<'m> RubyResolver<'m> {
                 .then(|| Some("Minitest::Spec".to_string()));
         }
         self.superclass.get(path).cloned()
-    }
-
-    /// The superclass chain of a class, itself first.
-    fn class_chain(&self, path: &str) -> Vec<String> {
-        let mut out = vec![path.to_string()];
-        let mut current = path.to_string();
-        while let Some(Some(next)) = self.super_of(&current) {
-            if out.contains(&next) || out.len() > 32 {
-                break;
-            }
-            out.push(next.clone());
-            current = next;
-        }
-        out
     }
 
     /// A module and the modules it includes, in lookup order.

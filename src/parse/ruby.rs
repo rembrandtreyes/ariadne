@@ -825,14 +825,20 @@ impl<'s, 't> Walker<'s, 't> {
         let on_self = node
             .child_by_field_name("value")
             .is_some_and(|v| v.kind() == "self");
+        // `class << self` where `self` is the enclosing class opens its
+        // singleton class; anywhere else (in a method, in a block run with
+        // another `self`) the singleton class of some other object.
+        let on_class = on_self && ctx.self_is == SelfIs::Class && !ctx.detached;
         let inner = Ctx {
             singleton: true,
-            detached: ctx.detached || !on_self,
-            self_is: if on_self {
+            detached: !on_class,
+            self_is: if on_class {
                 SelfIs::Class
             } else {
                 SelfIs::Unknown
             },
+            // Its body is a class body, where `attr_*` and the like define.
+            caller: ctx.owner,
             ..ctx.clone()
         };
         let body = node.child_by_field_name("body");
