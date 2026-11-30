@@ -482,6 +482,13 @@ impl<'m> RustResolver<'m> {
                     continue;
                 };
                 let module = self.module_of(file, &s.facts.module);
+                // `impl<T> Trait for T`, written for the bare parameter, not
+                // `impl<M: Trait> Trait for &M`, which is for references.
+                let written_for_bare_param = matches!(
+                    owner,
+                    TypeExpr::Named { path, args } if path.len() == 1 && args.is_empty()
+                        && s.facts.type_params.iter().any(|(name, _)| *name == path[0])
+                );
                 // `impl Trait for &Foo` adds methods callable on a `Foo`.
                 let mut owner = owner;
                 while let TypeExpr::Named { path, args } = owner {
@@ -507,9 +514,12 @@ impl<'m> RustResolver<'m> {
                 if is_param {
                     // Kept by the trait it implements, for calls on types
                     // the repository does not define.
-                    if let Some(TypeExpr::Named {
-                        path: trait_path, ..
-                    }) = &s.facts.implements
+                    if let (
+                        true,
+                        Some(TypeExpr::Named {
+                            path: trait_path, ..
+                        }),
+                    ) = (written_for_bare_param, &s.facts.implements)
                     {
                         let names = self.resolve_path(module, None, trait_path);
                         let traits: Vec<SymId> = names
@@ -1666,7 +1676,7 @@ impl<'m> RustResolver<'m> {
         match form {
             CallForm::Method => match receiver {
                 Some(receiver) => match self.method_lookup(receiver, name, depth) {
-                    Callee::External(why) => self
+                    Callee::External(why) if self.std_lacks(receiver, name, depth) => self
                         .blanket_in_scope(name, ctx)
                         .unwrap_or(Callee::External(why)),
                     found => found,
@@ -1684,6 +1694,35 @@ impl<'m> RustResolver<'m> {
             CallForm::Path | CallForm::Value => self.path_callee(name, qualifier, ctx, depth),
             CallForm::Macro | CallForm::New => Callee::Unknown("not a function call".to_string()),
         }
+    }
+
+    /// Whether `receiver` is a standard-library type, or a reference to one,
+    /// which the standard-library table gives no method called `name`. A
+    /// type from another crate may have a method of any name of its own,
+    /// which Rust would call before a trait's.
+    fn std_lacks(&self, receiver: &Ty, name: &str, depth: u32) -> bool {
+        let mut ty = receiver;
+        while let Ty::External {
+            name: wrapper,
+            args,
+        } = ty
+        {
+            match (wrapper.as_str(), args.first()) {
+                ("&" | "&mut", Some(inner)) => ty = inner,
+                _ => break,
+            }
+        }
+        let Ty::External {
+            name: type_name, ..
+        } = ty
+        else {
+            return false;
+        };
+        let head = type_name.split("::").next().unwrap_or_default();
+        let from_std = matches!(head, "std" | "core" | "alloc")
+            || (!type_name.contains("::") && std_rust::is_prelude_or_std(type_name));
+        from_std
+            && std_rust::method_result(name, ty, &|t| self.payload(t, depth + 1)) == Ty::Unknown
     }
 
     /// A method no type of the call's receiver gives, but a trait of the

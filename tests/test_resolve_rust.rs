@@ -229,7 +229,26 @@ fn blanket_impl_method_is_not_linked_for_unrelated_receivers() {
 #[test]
 fn a_blanket_trait_method_on_an_outside_type_is_linked_where_the_trait_is_in_scope() {
     let calls = index(&[
-        ("src/lib.rs", "pub mod fs;\npub mod app;\npub mod other;\n"),
+        (
+            "src/lib.rs",
+            "pub mod fs;\npub mod app;\npub mod other;\npub mod matcher;\npub mod search;\n",
+        ),
+        (
+            "src/matcher.rs",
+            "pub trait Matcher { fn find_at(&self) -> u32; }\n\
+             impl<'a, M: Matcher + ?Sized> Matcher for &'a M {\n\
+             \x20   fn find_at(&self) -> u32 { (**self).find_at() }\n\
+             }\n",
+        ),
+        (
+            "src/search.rs",
+            "use crate::fs::Simplified;\n\
+             use crate::matcher::Matcher;\n\
+             pub fn go(re: regex::Regex, url: url::Url) -> u32 {\n\
+             \x20   let _ = url.user_display();\n\
+             \x20   re.find_at()\n\
+             }\n",
+        ),
         (
             "src/fs.rs",
             "use std::path::Path;\n\
@@ -271,6 +290,11 @@ fn a_blanket_trait_method_on_an_outside_type_is_linked_where_the_trait_is_in_sco
         "{linked:?}"
     );
     assert_unlinked(&calls, "src/other.rs", 3, "user_display", "external");
+    // A type from another crate may have a method of that name of its own,
+    // which Rust prefers to a trait's; nothing here says it has not.
+    assert_unlinked(&calls, "src/search.rs", 4, "user_display", "external");
+    // `impl Matcher for &M` is for references to matchers, not every type.
+    assert_unlinked(&calls, "src/search.rs", 5, "find_at", "external");
 }
 
 #[test]
