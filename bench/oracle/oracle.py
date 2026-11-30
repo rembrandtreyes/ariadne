@@ -168,6 +168,16 @@ def ensure_scip(repo, checkout):
         import swift_index
 
         swift_index.build(checkout, out, repo["config"])
+    elif indexer.startswith("scip-javac@"):
+        # javac with the SCIP plugin of scip-java; jars come from Maven Central.
+        import java_index
+
+        java_index.build(checkout, out, repo["config"])
+    elif indexer.startswith("scip-dotnet@"):
+        # scip-dotnet on Roslyn, with extents from Roslyn's parser.
+        import csharp_index
+
+        csharp_index.build(checkout, out, repo["config"])
     else:
         sys.exit(f"unknown indexer: {indexer}")
     return out
@@ -196,7 +206,13 @@ EXAMPLE_LIMIT = 40
 NOT_JUDGED = ("unverifiable", "oracle_contradicts_source")
 
 # Indexers that are scripts of this directory rather than installed tools.
-PRODUCERS = {"libclang": "clang_index", "scip-kotlinc": "kotlin_index", "swiftc": "swift_index"}
+PRODUCERS = {
+    "libclang": "clang_index",
+    "scip-kotlinc": "kotlin_index",
+    "swiftc": "swift_index",
+    "scip-javac": "java_index",
+    "scip-dotnet": "csharp_index",
+}
 
 DEFINITION_KEYWORD = re.compile(r"(?:\bdef|\bclass|\bfn|\bfunction\*?)\s+$")
 
@@ -438,7 +454,19 @@ class Oracle:
         call happens: `plus()` at a `+`, `invoke()` at a variable, a getter
         at a property. Those are not calls of a function by its name. A
         constructor is written as its class.
+
+        In Java and C# a constructor is called by name where its class is
+        written (`new Foo(…)`). The Java index also records the constructor
+        at an enum constant with arguments (`GET(true)`), where the name
+        written is the constant's.
         """
+        if self.language in ("java", "csharp"):
+            name = scip.descriptor_name(key[1])
+            if name not in ("<init>", ".ctor"):
+                return True
+            owner = key[1][: key[1].rfind("#") + 1]
+            text = self.text(path, occ.line, occ.col, occ.end_col).lstrip("@")
+            return text == scip.descriptor_name(owner)
         if self.language != "kotlin":
             return True
         text = self.text(path, occ.line, occ.col, occ.end_col).strip("`")
@@ -516,7 +544,7 @@ class Oracle:
             if match:
                 end = _balanced(tail, match.end() - 1, "<", ">")
                 return end > 0 and tail[end:].lstrip().startswith("(")
-        elif self.language in ("cpp", "kotlin", "swift"):
+        elif self.language in ("cpp", "kotlin", "swift", "java", "csharp"):
             # `name<T>(…)`; in Kotlin and Swift a trailing closure is a call
             # too: `name { … }`, `name<T> { … }`.
             closure = self.language in ("kotlin", "swift")
@@ -745,8 +773,8 @@ def constructor_equivalent(oracle_key, ariadne_key):
             rest = ctor[len(cls) :]
             if rest in ("__init__().", "`<constructor>`().", "<constructor>()."):
                 return True
-            # Kotlin: `<init>`, numbered when overloaded.
-            if re.fullmatch(r"`<init>`\((?:\+\d+)?\)\.", rest):
+            # Kotlin and Java: `<init>`, C#: `.ctor`, numbered when overloaded.
+            if re.fullmatch(r"`(?:<init>|\.ctor)`\((?:\+\d+)?\)\.", rest):
                 return True
             # Swift `init` and the C++ constructor, named as its class; the
             # eight hex digits tell overloads apart.
@@ -1006,7 +1034,9 @@ def main():
     parser.add_argument("--binary", required=True, help="path to the ariadne binary under test")
     parser.add_argument("--lang", help="comma-separated languages (default: all in the set)")
     parser.add_argument(
-        "--set", default="gate", help="repository set: gate, holdout, blind, bench, breadth or breadth-holdout"
+        "--set",
+        default="gate",
+        help="repository set: gate, holdout, blind, bench, breadth, breadth-holdout, breadth-2 or breadth-2-holdout",
     )
     parser.add_argument("--gate", action="store_true", help="exit 1 unless every target is met")
     parser.add_argument("--json", help="write the full report, with examples, to this file")
