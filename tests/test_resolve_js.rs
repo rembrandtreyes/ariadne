@@ -240,3 +240,42 @@ fn a_field_assigned_in_a_method_keeps_the_type_it_is_given() {
         "lib/sender.js:Sender.close",
     );
 }
+
+#[test]
+fn a_field_assigned_two_classes_is_either() {
+    // Each assignment adds a type the field can hold; the first one seen
+    // is not the field's type.
+    let calls = index(&[(
+        "lib/pool.js",
+        "class Fast {\n\
+         \x20 run() {}\n\
+         }\n\
+         class Slow {\n\
+         \x20 run() {}\n\
+         }\n\
+         class Pool {\n\
+         \x20 quick() { this.worker = new Fast(); }\n\
+         \x20 careful() { this.worker = new Slow(); }\n\
+         \x20 go() { this.worker.run(); }\n\
+         }\n",
+    )]);
+    assert_unlinked(&calls, "lib/pool.js", 10, "this.worker.run", "ambiguous");
+}
+
+#[test]
+fn a_field_also_given_a_value_of_unknown_type_is_unknown() {
+    // The constructor stores whatever it was passed: after it, the field
+    // may hold anything, not only what `reset` stores.
+    let calls = index(&[(
+        "lib/pool.js",
+        "class Fast {\n\
+         \x20 run() {}\n\
+         }\n\
+         class Pool {\n\
+         \x20 constructor(worker) { this.worker = worker; }\n\
+         \x20 reset() { this.worker = new Fast(); }\n\
+         \x20 go() { this.worker.run(); }\n\
+         }\n",
+    )]);
+    assert_unlinked(&calls, "lib/pool.js", 7, "this.worker.run", "unknown");
+}

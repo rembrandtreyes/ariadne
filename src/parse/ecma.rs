@@ -69,8 +69,17 @@ pub fn analyze(root: Node, source: &str, out: &mut ParseResult) {
         returns: Vec::new(),
         generics: Vec::new(),
         return_types: Vec::new(),
+        unknown_fields: Vec::new(),
     };
     walker.children(root);
+    // A field also assigned a value of unknown type may hold anything.
+    let unknown = std::mem::take(&mut walker.unknown_fields);
+    out.fields.retain(|f| {
+        f.kind != FieldKind::Inferred
+            || !f
+                .owner_index
+                .is_some_and(|owner| unknown.iter().any(|(o, n)| *o == owner && *n == f.name))
+    });
 }
 
 struct Walker<'a, 'r> {
@@ -87,6 +96,9 @@ struct Walker<'a, 'r> {
     generics: Vec<Vec<(String, Vec<TypeExpr>)>>,
     /// Declared return type of each enclosing function, when annotated.
     return_types: Vec<Option<TypeExpr>>,
+    /// Fields of a class (by symbol index) assigned a value whose type is
+    /// not known.
+    unknown_fields: Vec<(usize, String)>,
 }
 
 impl<'a, 'r> Walker<'a, 'r> {
@@ -427,6 +439,23 @@ impl<'a, 'r> Walker<'a, 'r> {
             if existing.kind == FieldKind::Inferred && declared {
                 existing.ty = ty;
                 existing.kind = kind;
+            } else if existing.kind == FieldKind::Inferred
+                && !existing.ty.is_unknown()
+                && existing.ty != ty
+            {
+                // Each assignment adds a type the field can hold.
+                let mut members = match std::mem::replace(&mut existing.ty, TypeExpr::Unknown) {
+                    TypeExpr::Union(members) => members,
+                    other => vec![other],
+                };
+                if !members.contains(&ty) {
+                    members.push(ty);
+                }
+                existing.ty = if members.len() > 8 {
+                    TypeExpr::Unknown
+                } else {
+                    TypeExpr::Union(members)
+                };
             }
             return;
         }
@@ -1936,7 +1965,18 @@ impl<'a, 'r> Walker<'a, 'r> {
                         {
                             if object.kind() == "this" {
                                 let name = self.text(property).to_string();
-                                self.record_field(class, name, value.clone(), false);
+                                let nothing = node
+                                    .child_by_field_name("right")
+                                    .map(unwrap)
+                                    .is_some_and(|r| matches!(r.kind(), "null" | "undefined"));
+                                if nothing {
+                                    // `null` or `undefined` until set says
+                                    // nothing about what is stored later.
+                                } else if value.is_unknown() {
+                                    self.unknown_fields.push((class, name));
+                                } else {
+                                    self.record_field(class, name, value.clone(), false);
+                                }
                             } else {
                                 self.expr(object);
                             }
