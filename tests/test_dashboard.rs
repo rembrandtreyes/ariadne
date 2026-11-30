@@ -1318,7 +1318,7 @@ mod v3 {
     #[tokio::test]
     async fn files_endpoint() {
         let s = build_synthetic();
-        let out = v3::files(State(s.state.clone()), scope_q("prod"))
+        let out = v3::files_handler(State(s.state.clone()), scope_q("prod"))
             .await
             .unwrap()
             .0;
@@ -1362,7 +1362,7 @@ mod v3 {
             .unwrap();
         assert_eq!((g.callers_prod, g.risk), (3, 0.5));
 
-        let all = v3::files(State(s.state.clone()), scope_q("all"))
+        let all = v3::files_handler(State(s.state.clone()), scope_q("all"))
             .await
             .unwrap()
             .0;
@@ -1370,13 +1370,13 @@ mod v3 {
         assert!(all.files.iter().any(|f| f.scope == Scope::Test));
         assert!(all.files.iter().all(|f| f.scope != Scope::Fixture));
 
-        let default = v3::files(State(s.state.clone()), ApiQuery(ScopeQuery::default()))
+        let default = v3::files_handler(State(s.state.clone()), ApiQuery(ScopeQuery::default()))
             .await
             .unwrap()
             .0;
         assert_eq!(default.files.len(), 5, "scope defaults to prod");
 
-        let bad = v3::files(State(s.state), scope_q("everything"))
+        let bad = v3::files_handler(State(s.state), scope_q("everything"))
             .await
             .unwrap_err();
         assert_eq!(status_of(bad), StatusCode::BAD_REQUEST);
@@ -1385,7 +1385,7 @@ mod v3 {
     #[tokio::test]
     async fn overview_endpoint() {
         let s = build_synthetic();
-        let o = v3::overview(State(s.state.clone()), scope_q("prod"))
+        let o = v3::overview_handler(State(s.state.clone()), scope_q("prod"))
             .await
             .unwrap()
             .0;
@@ -1475,7 +1475,7 @@ mod v3 {
         assert_eq!(o.health.grade, shared.grade);
         assert_eq!(o.health.summary, shared.summary);
 
-        let all = v3::overview(State(s.state.clone()), scope_q("all"))
+        let all = v3::overview_handler(State(s.state.clone()), scope_q("all"))
             .await
             .unwrap()
             .0;
@@ -1499,7 +1499,7 @@ mod v3 {
         let path = dir.path().join("empty.db");
         drop(Database::open(&path).unwrap());
         let state: DbState = Arc::new(path);
-        let o = v3::overview(State(state), ApiQuery(ScopeQuery::default()))
+        let o = v3::overview_handler(State(state), ApiQuery(ScopeQuery::default()))
             .await
             .unwrap()
             .0;
@@ -1539,7 +1539,7 @@ mod v3 {
     #[tokio::test]
     async fn architecture_endpoint() {
         let s = build_synthetic();
-        let a = v3::architecture(State(s.state.clone()), scope_q("prod"))
+        let a = v3::architecture_handler(State(s.state.clone()), scope_q("prod"))
             .await
             .unwrap()
             .0;
@@ -1598,7 +1598,7 @@ mod v3 {
         );
         assert!(a.test_edges.is_empty(), "scope=prod has no test edges");
 
-        let all = v3::architecture(State(s.state), scope_q("all"))
+        let all = v3::architecture_handler(State(s.state), scope_q("all"))
             .await
             .unwrap()
             .0;
@@ -1617,7 +1617,7 @@ mod v3 {
     async fn symbol_endpoint() {
         let s = build_synthetic();
         let id = s.ids["conn"];
-        let p = v3::symbol(
+        let p = v3::symbol_handler(
             State(s.state.clone()),
             ApiQuery(SymbolQuery { id: Some(id) }),
         )
@@ -1685,7 +1685,7 @@ mod v3 {
         assert_eq!(callees, ["conn", "build"]);
         assert_eq!(qa.metrics.last_modified, None, "no history → null");
 
-        let missing = v3::symbol(
+        let missing = v3::symbol_handler(
             State(s.state.clone()),
             ApiQuery(SymbolQuery { id: Some(999_999) }),
         )
@@ -1694,7 +1694,7 @@ mod v3 {
         assert_eq!(missing.code, "not_found");
         assert_eq!(status_of(missing), StatusCode::NOT_FOUND);
 
-        let no_id = v3::symbol(State(s.state), ApiQuery(SymbolQuery { id: None }))
+        let no_id = v3::symbol_handler(State(s.state), ApiQuery(SymbolQuery { id: None }))
             .await
             .unwrap_err();
         assert_eq!(status_of(no_id), StatusCode::BAD_REQUEST);
@@ -1711,7 +1711,7 @@ mod v3 {
             })
         };
 
-        let b = v3::blast_radius(State(s.state.clone()), q(None))
+        let b = v3::blast_radius_handler(State(s.state.clone()), q(None))
             .await
             .unwrap()
             .0;
@@ -1738,7 +1738,7 @@ mod v3 {
         );
         assert!(b.items.iter().all(|i| i.scope != Scope::Fixture));
 
-        let shallow = v3::blast_radius(State(s.state.clone()), q(Some(1)))
+        let shallow = v3::blast_radius_handler(State(s.state.clone()), q(Some(1)))
             .await
             .unwrap()
             .0;
@@ -1746,18 +1746,18 @@ mod v3 {
         assert!(shallow.items.iter().all(|i| i.depth == 1));
 
         // Clamped to 1..=6.
-        let clamped_low = v3::blast_radius(State(s.state.clone()), q(Some(-3)))
+        let clamped_low = v3::blast_radius_handler(State(s.state.clone()), q(Some(-3)))
             .await
             .unwrap()
             .0;
         assert_eq!(clamped_low.max_depth, 1);
-        let clamped_high = v3::blast_radius(State(s.state.clone()), q(Some(99)))
+        let clamped_high = v3::blast_radius_handler(State(s.state.clone()), q(Some(99)))
             .await
             .unwrap()
             .0;
         assert_eq!(clamped_high.total, 6);
 
-        let missing = v3::blast_radius(
+        let missing = v3::blast_radius_handler(
             State(s.state),
             ApiQuery(BlastQuery {
                 id: Some(424_242),
@@ -1802,7 +1802,7 @@ mod v3 {
                 call(&db, c, Some(target), f, 1);
             }
         }
-        let b = v3::blast_radius(
+        let b = v3::blast_radius_handler(
             State(Arc::new(path)),
             ApiQuery(BlastQuery {
                 id: Some(target),
@@ -1826,7 +1826,7 @@ mod v3 {
             })
         };
 
-        let page = v3::file(State(s.state.clone()), q("src/db/mod.rs"))
+        let page = v3::file_handler(State(s.state.clone()), q("src/db/mod.rs"))
             .await
             .unwrap()
             .0;
@@ -1860,7 +1860,7 @@ mod v3 {
             ]
         );
 
-        let query_rs = v3::file(State(s.state.clone()), q("src/db/query.rs"))
+        let query_rs = v3::file_handler(State(s.state.clone()), q("src/db/query.rs"))
             .await
             .unwrap()
             .0;
@@ -1872,18 +1872,18 @@ mod v3 {
         assert!(b.is_dead);
 
         // Fixture paths are allowed here.
-        let fixture = v3::file(State(s.state.clone()), q("tests/fixtures/repo/app.py"))
+        let fixture = v3::file_handler(State(s.state.clone()), q("tests/fixtures/repo/app.py"))
             .await
             .unwrap()
             .0;
         assert_eq!(fixture.file.scope, Scope::Fixture);
         assert_eq!(fixture.symbols.len(), 3);
 
-        let missing = v3::file(State(s.state.clone()), q("src/nope.rs"))
+        let missing = v3::file_handler(State(s.state.clone()), q("src/nope.rs"))
             .await
             .unwrap_err();
         assert_eq!(status_of(missing), StatusCode::NOT_FOUND);
-        let no_path = v3::file(State(s.state), ApiQuery(FileQuery { path: None }))
+        let no_path = v3::file_handler(State(s.state), ApiQuery(FileQuery { path: None }))
             .await
             .unwrap_err();
         assert_eq!(status_of(no_path), StatusCode::BAD_REQUEST);
@@ -1899,7 +1899,7 @@ mod v3 {
             })
         };
 
-        let db = v3::module(State(s.state.clone()), q("db", None))
+        let db = v3::module_handler(State(s.state.clone()), q("db", None))
             .await
             .unwrap()
             .0;
@@ -1941,7 +1941,7 @@ mod v3 {
             .collect();
         assert_eq!(used_by, [("commands", 2), ("graph", 2)]);
 
-        let db_all = v3::module(State(s.state.clone()), q("db", Some("all")))
+        let db_all = v3::module_handler(State(s.state.clone()), q("db", Some("all")))
             .await
             .unwrap()
             .0;
@@ -1953,11 +1953,11 @@ mod v3 {
         assert_eq!(used_by_all, [("tests", 4), ("commands", 2), ("graph", 2)]);
 
         // The tests module exists only under scope=all, as a minimal module.
-        let err = v3::module(State(s.state.clone()), q("tests", Some("prod")))
+        let err = v3::module_handler(State(s.state.clone()), q("tests", Some("prod")))
             .await
             .unwrap_err();
         assert_eq!(status_of(err), StatusCode::NOT_FOUND);
-        let tests = v3::module(State(s.state.clone()), q("tests", Some("all")))
+        let tests = v3::module_handler(State(s.state.clone()), q("tests", Some("all")))
             .await
             .unwrap()
             .0;
@@ -1978,11 +1978,11 @@ mod v3 {
         let json = serde_json::to_value(&tests).unwrap();
         assert!(json["module"]["layer"].is_null());
 
-        let unknown = v3::module(State(s.state.clone()), q("nope", None))
+        let unknown = v3::module_handler(State(s.state.clone()), q("nope", None))
             .await
             .unwrap_err();
         assert_eq!(status_of(unknown), StatusCode::NOT_FOUND);
-        let bad_scope = v3::module(State(s.state), q("db", Some("x")))
+        let bad_scope = v3::module_handler(State(s.state), q("db", Some("x")))
             .await
             .unwrap_err();
         assert_eq!(status_of(bad_scope), StatusCode::BAD_REQUEST);
@@ -2183,7 +2183,7 @@ mod v3 {
         use rmcp::ServerHandler;
 
         let s = build_synthetic();
-        let o = v3::overview(State(s.state.clone()), ApiQuery(ScopeQuery::default()))
+        let o = v3::overview_handler(State(s.state.clone()), ApiQuery(ScopeQuery::default()))
             .await
             .unwrap()
             .0;

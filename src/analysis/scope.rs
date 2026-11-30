@@ -32,7 +32,7 @@ pub enum Scope {
 }
 
 impl Scope {
-    pub fn as_str(self) -> &'static str {
+    pub fn label(self) -> &'static str {
         match self {
             Scope::Prod => "prod",
             Scope::Test => "test",
@@ -55,7 +55,7 @@ pub enum ScopeFilter {
 impl ScopeFilter {
     /// Parse the `scope` query value. `None` means the default (`prod`);
     /// an unknown value yields `None`.
-    pub fn parse(value: Option<&str>) -> Option<Self> {
+    pub fn from_query(value: Option<&str>) -> Option<Self> {
         match value {
             None | Some("prod") => Some(ScopeFilter::Prod),
             Some("all") => Some(ScopeFilter::All),
@@ -169,9 +169,9 @@ mod tests {
 
     #[test]
     fn scope_filter_parse() {
-        assert_eq!(ScopeFilter::parse(None), Some(ScopeFilter::Prod));
-        assert_eq!(ScopeFilter::parse(Some("all")), Some(ScopeFilter::All));
-        assert_eq!(ScopeFilter::parse(Some("tests")), None);
+        assert_eq!(ScopeFilter::from_query(None), Some(ScopeFilter::Prod));
+        assert_eq!(ScopeFilter::from_query(Some("all")), Some(ScopeFilter::All));
+        assert_eq!(ScopeFilter::from_query(Some("tests")), None);
         assert!(!ScopeFilter::All.includes(Scope::Fixture));
     }
 }

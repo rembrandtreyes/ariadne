@@ -36,7 +36,7 @@ pub fn router(state: api::DbState, port: u16) -> anyhow::Result<axum::Router> {
         .allow_methods([axum::http::Method::GET])
         .allow_headers([axum::http::header::CONTENT_TYPE]);
 
-    let allowlist = Arc::new(assets::HostAllowlist::new(port));
+    let allowlist = Arc::new(assets::HostAllowlist::for_port(port));
 
     Ok(axum::Router::new()
         .route("/api/health", get(api::health))
@@ -54,13 +54,13 @@ pub fn router(state: api::DbState, port: u16) -> anyhow::Result<axum::Router> {
         .route("/api/god_objects", get(api::god_objects))
         .route("/api/dependency_path", get(api::dependency_path))
         .route("/api/propose_edit_plan", get(api::propose_edit_plan))
-        .route("/api/files", get(v3::files))
-        .route("/api/overview", get(v3::overview))
-        .route("/api/architecture", get(v3::architecture))
-        .route("/api/symbol", get(v3::symbol))
-        .route("/api/blast_radius", get(v3::blast_radius))
-        .route("/api/file", get(v3::file))
-        .route("/api/module", get(v3::module))
+        .route("/api/files", get(v3::files_handler))
+        .route("/api/overview", get(v3::overview_handler))
+        .route("/api/architecture", get(v3::architecture_handler))
+        .route("/api/symbol", get(v3::symbol_handler))
+        .route("/api/blast_radius", get(v3::blast_radius_handler))
+        .route("/api/file", get(v3::file_handler))
+        .route("/api/module", get(v3::module_handler))
         .fallback(get(assets::static_handler))
         .layer(cors)
         // Outermost: the Host check and security headers cover every

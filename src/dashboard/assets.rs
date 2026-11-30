@@ -145,7 +145,7 @@ pub struct HostAllowlist {
 }
 
 impl HostAllowlist {
-    pub fn new(port: u16) -> Self {
+    pub fn for_port(port: u16) -> Self {
         Self {
             allowed: [format!("127.0.0.1:{port}"), format!("localhost:{port}")],
         }

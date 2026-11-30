@@ -38,7 +38,7 @@ const BLAST_ITEM_CAP: usize = 600;
 const MODULE_TOP_SYMBOLS: usize = 15;
 
 fn parse_scope(value: Option<&str>) -> Result<ScopeFilter, ApiError> {
-    ScopeFilter::parse(value)
+    ScopeFilter::from_query(value)
         .ok_or_else(|| ApiError::bad_request("`scope` must be `prod` or `all`."))
 }
 
@@ -69,7 +69,7 @@ pub fn build_files(db: &Database, filter: ScopeFilter) -> anyhow::Result<FilesRe
     })
 }
 
-pub async fn files(
+pub async fn files_handler(
     State(db_path): State<DbState>,
     ApiQuery(q): ApiQuery<ScopeQuery>,
 ) -> Result<Json<FilesResponse>, ApiError> {
@@ -451,7 +451,7 @@ pub fn build_overview(db: &Database, filter: ScopeFilter) -> anyhow::Result<Over
     })
 }
 
-pub async fn overview(
+pub async fn overview_handler(
     State(db_path): State<DbState>,
     ApiQuery(q): ApiQuery<ScopeQuery>,
 ) -> Result<Json<OverviewResponse>, ApiError> {
@@ -555,7 +555,7 @@ pub fn build_architecture(
     })
 }
 
-pub async fn architecture(
+pub async fn architecture_handler(
     State(db_path): State<DbState>,
     ApiQuery(q): ApiQuery<ScopeQuery>,
 ) -> Result<Json<ArchitectureResponse>, ApiError> {
@@ -715,7 +715,7 @@ pub fn build_blast_radius(
     }))
 }
 
-pub async fn blast_radius(
+pub async fn blast_radius_handler(
     State(db_path): State<DbState>,
     ApiQuery(q): ApiQuery<BlastQuery>,
 ) -> Result<Json<BlastResponse>, ApiError> {
@@ -897,7 +897,7 @@ pub fn build_symbol_page(db: &Database, id: i64) -> anyhow::Result<Option<Symbol
     }))
 }
 
-pub async fn symbol(
+pub async fn symbol_handler(
     State(db_path): State<DbState>,
     ApiQuery(q): ApiQuery<SymbolQuery>,
 ) -> Result<Json<SymbolPage>, ApiError> {
@@ -977,7 +977,7 @@ pub fn build_file_page(db: &Database, path: &str) -> anyhow::Result<Option<FileP
     }))
 }
 
-pub async fn file(
+pub async fn file_handler(
     State(db_path): State<DbState>,
     ApiQuery(q): ApiQuery<FileQuery>,
 ) -> Result<Json<FilePage>, ApiError> {
@@ -1133,7 +1133,7 @@ pub fn build_module_page(
     }))
 }
 
-pub async fn module(
+pub async fn module_handler(
     State(db_path): State<DbState>,
     ApiQuery(q): ApiQuery<ModuleQuery>,
 ) -> Result<Json<ModulePage>, ApiError> {
