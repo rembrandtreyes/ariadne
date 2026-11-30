@@ -46,8 +46,9 @@ fn test_path_filter_rejects_build_artifact_dirs() {
     }
 }
 
-/// `build` and `dist` are build output at the top of a project, and source
-/// inside `src/`: `src/build/mod.rs` is a module.
+/// `build`, `dist` and `vendor` are build output or dependencies at the top
+/// of a project, and source inside `src/` or `tests/`: `src/build/mod.rs`
+/// is a module, `tests/build/extract.rs` a test.
 #[test]
 fn a_build_directory_inside_src_is_source() {
     let root = Path::new("/repo");
@@ -55,16 +56,22 @@ fn a_build_directory_inside_src_is_source() {
     for path in [
         "/repo/crates/plugin/src/build/mod.rs",
         "/repo/src/dist/index.ts",
+        "/repo/crates/codegen/src/vendor/blake3.rs",
+        "/repo/crates/uv/tests/build/extract.rs",
     ] {
         assert!(
             filter.indexable_language(Path::new(path)).is_some(),
             "{path} is source"
         );
     }
-    for path in ["/repo/build/gen.rs", "/repo/packages/web/dist/index.js"] {
+    for path in [
+        "/repo/build/gen.rs",
+        "/repo/packages/web/dist/index.js",
+        "/repo/vendor/github.com/pkg/errors/errors.go",
+    ] {
         assert!(
             filter.indexable_language(Path::new(path)).is_none(),
-            "{path} is build output"
+            "{path} is build output or a dependency"
         );
     }
 

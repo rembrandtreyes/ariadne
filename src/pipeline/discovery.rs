@@ -48,9 +48,13 @@ const EXCLUDED_DIRS: &[&str] = &[
     ".cache",
 ];
 
-/// Names of build output at the top of a project that are ordinary source
-/// directories inside `src/` (`src/build/mod.rs` is a module).
-const OUTPUT_DIRS_OUTSIDE_SRC: &[&str] = &["build", "dist"];
+/// Names of build output and dependencies at the top of a project that are
+/// ordinary source directories inside a source tree: `src/build/mod.rs` is
+/// a module, `tests/build/extract.rs` a test.
+const OUTPUT_DIRS_OUTSIDE_SRC: &[&str] = &["build", "dist", "vendor"];
+
+/// Directories whose contents are source, whatever their names.
+const SOURCE_TREES: &[&str] = &["src", "tests"];
 
 /// Path-acceptance filter shared by full discovery and watch mode, so the
 /// two ingestion paths cannot disagree about what belongs in the index.
@@ -184,8 +188,9 @@ impl PathFilter {
     }
 
     /// `is_excluded_component` for a directory or file at `path`, except
-    /// that a built-in `build` or `dist` inside a `src/` directory is source,
-    /// not output. A name the configuration excludes is excluded anywhere.
+    /// that a built-in `build`, `dist` or `vendor` inside a `src/` or
+    /// `tests/` directory is source. A name the configuration excludes is
+    /// excluded anywhere.
     fn excludes(&self, path: &Path) -> bool {
         let relative = path.strip_prefix(&self.root).unwrap_or(path);
         let mut in_src = false;
@@ -197,7 +202,7 @@ impl PathFilter {
             if built_in || self.extra_names.iter().any(|pat| pat.as_str() == name) {
                 return true;
             }
-            in_src |= name == "src";
+            in_src |= SOURCE_TREES.contains(&name);
         }
         false
     }
