@@ -658,6 +658,58 @@ fn macro_arguments_beside_one_that_is_no_expression_are_read() {
     );
 }
 
+/// A macro in braces that takes an argument list, as `formatdoc! {"…", x}`
+/// does, has its arguments read like one in parentheses.
+#[test]
+fn arguments_of_a_macro_in_braces_are_read() {
+    let calls = index(&[(
+        "src/lib.rs",
+        "pub struct Url;\n\
+         impl Url { pub fn from_path(_p: &str) -> Url { Url } pub fn as_str(&self) -> &str { \"\" } }\n\
+         pub fn doc() -> String {\n\
+         \x20   formatdoc! {r#\"\n\
+         \x20       <!DOCTYPE html>\n\
+         \x20       <html>\n\
+         \x20         <head>\n\
+         \x20           <meta name=\"pypi:repository-version\" content=\"1.1\" />\n\
+         \x20         </head>\n\
+         \x20         <body>\n\
+         \x20           <h1>Links for basic-package</h1>\n\
+         \x20           <a\n\
+         \x20             href=\"{}#sha256=7b6229db79b5800e4e98a351b5628c1c8a944533a2d428aeeaa7275a30d4ea82\"\n\
+         \x20           >\n\
+         \x20             basic_package-0.1.0-py3-none-any.whl\n\
+         \x20           </a>\n\
+         \x20           <a\n\
+         \x20             href=\"{}#sha256=af478ff91ec60856c99a540b8df13d756513bebb65bc301fb27e0d1f974532b4\"\n\
+         \x20           >\n\
+         \x20             basic_package-0.1.0.tar.gz\n\
+         \x20           </a>\n\
+         \x20         </body>\n\
+         \x20       </html>\n\
+         \x20   \"#,\n\
+         \x20       Url::from_path(\"a\").as_str(),\n\
+         \x20       Url::from_path(\"b\").as_str(),\n\
+         \x20   }\n\
+         }\n",
+    )]);
+    assert_target(
+        &calls,
+        "src/lib.rs",
+        25,
+        "from_path",
+        "src/lib.rs:Url::from_path",
+    );
+    assert_target(&calls, "src/lib.rs", 25, "as_str", "src/lib.rs:Url::as_str");
+    assert_target(
+        &calls,
+        "src/lib.rs",
+        26,
+        "from_path",
+        "src/lib.rs:Url::from_path",
+    );
+}
+
 /// `json!` takes JSON with Rust expressions for values: `{ "key": value }`
 /// is no Rust expression, so the values are read one by one, in objects
 /// and arrays nested to any depth.
