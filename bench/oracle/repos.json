@@ -288,6 +288,64 @@
           }
         ]
       }
+    },
+    {
+      "name": "ws",
+      "set": "breadth-2",
+      "language": "javascript",
+      "url": "https://github.com/websockets/ws",
+      "ref": "8.23.1",
+      "commit": "321d47c8ff234a400b55ec606b8aed589328e24b",
+      "indexer": "@sourcegraph/scip-typescript@0.6.2",
+      "project": "tsconfig.oracle.json",
+      "write": {
+        "tsconfig.oracle.json": "{\"compilerOptions\": {\"allowJs\": true, \"checkJs\": false, \"noEmit\": true, \"target\": \"es2022\", \"module\": \"commonjs\", \"moduleResolution\": \"node\"}, \"include\": [\"**/*.js\"], \"exclude\": [\"node_modules\"]}\n"
+      }
+    },
+    {
+      "name": "cobra",
+      "set": "breadth-2",
+      "language": "go",
+      "url": "https://github.com/spf13/cobra",
+      "ref": "v1.10.2",
+      "commit": "88b30ab89da2d0d0abb153818746c5a2d30eccec",
+      "indexer": "scip-go@0.1.26",
+      "prepare": [
+        [
+          "go",
+          "mod",
+          "download"
+        ]
+      ]
+    },
+    {
+      "name": "semver",
+      "set": "breadth-2-holdout",
+      "language": "javascript",
+      "url": "https://github.com/npm/node-semver",
+      "ref": "v7.8.6",
+      "commit": "b37b033b585ad5e575afeccadb426ea41bc6cea4",
+      "indexer": "@sourcegraph/scip-typescript@0.6.2",
+      "project": "tsconfig.oracle.json",
+      "write": {
+        "tsconfig.oracle.json": "{\"compilerOptions\": {\"allowJs\": true, \"checkJs\": false, \"noEmit\": true, \"target\": \"es2022\", \"module\": \"commonjs\", \"moduleResolution\": \"node\"}, \"include\": [\"**/*.js\"], \"exclude\": [\"node_modules\"]}\n"
+      }
+    },
+    {
+      "name": "chi",
+      "set": "breadth-2-holdout",
+      "language": "go",
+      "url": "https://github.com/go-chi/chi",
+      "ref": "v5.5.0",
+      "commit": "3a33ba578e0dd93444e0ff386cc26e665d92e31e",
+      "indexer": "scip-go@0.1.26",
+      "prepare": [
+        [
+          "go",
+          "mod",
+          "download"
+        ]
+      ]
     }
   ]
 }

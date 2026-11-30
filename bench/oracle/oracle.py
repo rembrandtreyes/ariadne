@@ -100,6 +100,18 @@ def ensure_node_tool(package):
     return binary
 
 
+def ensure_go_tool(package):
+    """`go install` a tool at a pinned version, through the Go module proxy."""
+    module, version = package.rsplit("@", 1)
+    name = module.rsplit("/", 1)[-1]
+    prefix = os.path.join(CACHE, "tools", "go", f"{name}-{version}")
+    binary = os.path.join(prefix, name)
+    if not os.path.exists(binary):
+        os.makedirs(prefix, exist_ok=True)
+        run(["go", "install", package], env=dict(os.environ, GOBIN=prefix))
+    return binary
+
+
 def ensure_scip(repo, checkout):
     """Build the SCIP index once per pinned commit and indexer version."""
     setup = json.dumps(
@@ -144,6 +156,15 @@ def ensure_scip(repo, checkout):
             [binary, "index", ".", "--project-name", repo["name"], "--output", out],
             cwd=checkout,
             env=env,
+        )
+    elif indexer.startswith("scip-go@"):
+        # go/packages and the type checker, over every package of the module
+        # and its tests. The module version is the pinned commit, so the
+        # index does not depend on the state of the checkout's git metadata.
+        binary = ensure_go_tool("github.com/sourcegraph/scip-go/cmd/scip-go@v" + indexer.split("@")[1])
+        run(
+            [binary, "--quiet", "--output", out, "--module-version", repo["commit"][:12]],
+            cwd=checkout,
         )
     elif indexer.startswith("libclang@"):
         # clang's own semantic analysis, read through libclang.
@@ -197,6 +218,10 @@ NOT_JUDGED = ("unverifiable", "oracle_contradicts_source")
 
 # Indexers that are scripts of this directory rather than installed tools.
 PRODUCERS = {"libclang": "clang_index", "scip-kotlinc": "kotlin_index", "swiftc": "swift_index"}
+
+# Languages scip-typescript indexes. It records both the same way, so the
+# harness reads both the same way.
+ECMA = ("typescript", "javascript")
 
 DEFINITION_KEYWORD = re.compile(r"(?:\bdef|\bclass|\bfn|\bfunction\*?)\s+$")
 
@@ -304,12 +329,49 @@ class Oracle:
                     self.defs_by_path[doc.path].append(
                         (occ.line, occ.col, occ.end_col, key, occ.enclosing)
                     )
+        if language == "go":
+            self._add_go_extents(checkout)
         for defs in self.defs_by_path.values():
             defs.sort(key=lambda d: (d[0], d[1]))
         self._function_like = {}
         self._ranges = {}
         self._defined_names = None
         self._overloaded = None
+
+    def _add_go_extents(self, checkout):
+        """Give each Go function and method definition its extent.
+
+        scip-go records no enclosing range, so without one no call has an
+        enclosing function. Go's own parser supplies it (`go_extents.go`),
+        matched to the definition by the position of its name.
+        """
+        paths = sorted(p for p in self.docs if p.endswith(".go"))
+        if not paths:
+            return
+        output = run(["go", "run", os.path.join(HERE, "go_extents.go"), checkout, *paths])
+        extents = {}
+        for line in output.splitlines():
+            if not line.startswith("{"):
+                continue
+            record = json.loads(line)
+            lines = self.lines[record["path"]]
+
+            def chars(row, col):
+                return char_index(lines[row], col, "utf-8") if row < len(lines) else col
+
+            name_row, name_col = record["name"]
+            sl, sc, el, ec = record["extent"]
+            extents[(record["path"], name_row, chars(name_row, name_col))] = (
+                sl,
+                chars(sl, sc),
+                el,
+                chars(el, ec),
+            )
+        for path, defs in self.defs_by_path.items():
+            for i, (line, col, end_col, key, enclosing) in enumerate(defs):
+                found = extents.get((path, line, col))
+                if enclosing is None and found is not None:
+                    defs[i] = (line, col, end_col, key, found)
 
     def _to_char_columns(self, doc):
         """Rewrite occurrence columns as character indexes.
@@ -416,7 +478,7 @@ class Oracle:
                 result = False
             elif scip.is_callable(symbol):
                 result = True
-            elif self.language == "typescript" and symbol.endswith("."):
+            elif self.language in ECMA and symbol.endswith("."):
                 # `const f = () => …` and `f = function …` define functions,
                 # but SCIP records them as plain terms.
                 for path, line, col in self.definitions[key]:
@@ -499,7 +561,7 @@ class Oracle:
         tail = self.after(path, occ.end_line, occ.end_col, 200)
         stripped = tail.lstrip(" \t")
         if stripped.startswith("("):
-            if self.language == "typescript":
+            if self.language in ECMA:
                 # `name(params) { … }` in an object literal defines a method;
                 # the compiler reports it as a reference to the interface
                 # member it implements.
@@ -527,7 +589,13 @@ class Oracle:
                 if stripped.startswith("("):
                     return True
             return closure and stripped.startswith("{")
-        elif self.language == "typescript":
+        elif self.language == "go":
+            # `name[T](…)`: a generic function instantiated explicitly.
+            if stripped.startswith("["):
+                offset = len(tail) - len(stripped)
+                end = _balanced(tail, offset, "[", "]")
+                return end > 0 and tail[end:].lstrip(" \t").startswith("(")
+        elif self.language in ECMA:
             if stripped.startswith("?.(") or stripped.startswith("!("):
                 return True
             if stripped.startswith("<"):
@@ -627,7 +695,7 @@ class Oracle:
                 break
             if not self.function_like(key):
                 continue
-            if enclosing is None and self.language == "typescript":
+            if enclosing is None and self.language in ECMA:
                 cache = self._ranges.setdefault(path, {})
                 if (dline, dcol) not in cache:
                     lines = self.lines.get(path, ())
@@ -1006,7 +1074,9 @@ def main():
     parser.add_argument("--binary", required=True, help="path to the ariadne binary under test")
     parser.add_argument("--lang", help="comma-separated languages (default: all in the set)")
     parser.add_argument(
-        "--set", default="gate", help="repository set: gate, holdout, blind, bench, breadth or breadth-holdout"
+        "--set",
+        default="gate",
+        help="repository set: gate, holdout, blind, bench, breadth, breadth-holdout, breadth-2 or breadth-2-holdout",
     )
     parser.add_argument("--gate", action="store_true", help="exit 1 unless every target is met")
     parser.add_argument("--json", help="write the full report, with examples, to this file")
