@@ -337,6 +337,62 @@ class Oracle:
         self._ranges = {}
         self._defined_names = None
         self._overloaded = None
+        self.aliases = {}
+        if language in ECMA:
+            self.aliases = self._property_aliases()
+
+    def _property_aliases(self):
+        """Object-literal properties that only name a function or class.
+
+        In `module.exports = { parse, mask: _mask }` scip-typescript defines
+        a property for each entry, and a call `extension.parse(…)` from
+        another file references the property `parse`, not the function. The
+        index itself records what the property holds: a reference to the
+        function at the property's own range (`{ parse }`) or at the name
+        after its colon (`mask: _mask`). A property defined once whose value
+        is so recorded stands for that function or class; the map goes from
+        the property's key to the definition's. scip-typescript names a
+        property of an object literal with a meta descriptor (`parse0:`),
+        which tells it from a member of a type (`Route#handler.`) or a
+        parameter, whose colon introduces a type.
+        """
+        aliases = {}
+        for path, doc in self.docs.items():
+            at = collections.defaultdict(list)
+            for occ in doc.occurrences:
+                if occ.symbol and not occ.is_definition:
+                    at[(occ.line, occ.col)].append((occ.end_col, self.key(path, occ.symbol)))
+            lines = self.lines[path]
+            for occ in doc.occurrences:
+                if not occ.is_definition or not occ.symbol or scip.is_local(occ.symbol):
+                    continue
+                prop = self.key(path, occ.symbol)
+                if not occ.symbol.endswith(":") or len(self.definitions[prop]) != 1:
+                    continue
+                values = [k for end, k in at.get((occ.line, occ.col), ()) if end == occ.end_col]
+                if not values and occ.line < len(lines):
+                    match = re.match(r"\s*:\s*([A-Za-z_$][\w$]*)\s*(?:[,}]|$)", lines[occ.line][occ.end_col :])
+                    if match:
+                        col = occ.end_col + match.start(1)
+                        values = [k for end, k in at.get((occ.line, col), ()) if end == col + len(match.group(1))]
+                values = [k for k in values if k != prop and k in self.definitions]
+                if len(values) == 1:
+                    aliases[prop] = values[0]
+        # A property may name another such property.
+        for prop in list(aliases):
+            target, hops = aliases[prop], 0
+            while target in aliases and hops < 8:
+                target, hops = aliases[target], hops + 1
+            aliases[prop] = target
+        return {
+            prop: target
+            for prop, target in aliases.items()
+            if scip.is_callable(target[1]) or target[1].endswith("#") or self.function_like(target)
+        }
+
+    def alias(self, key):
+        """The definition a key stands for (see `_property_aliases`)."""
+        return self.aliases.get(key, key)
 
     def _add_go_extents(self, checkout):
         """Give each Go function and method definition its extent.
@@ -845,7 +901,12 @@ def compare(oracle, ariadne):
             if occ.is_definition or not occ.symbol:
                 continue
             refs[(path, occ.line)].append(
-                (occ.col, oracle.key(path, occ.symbol), oracle.text(path, occ.line, occ.col, occ.end_col), occ)
+                (
+                    occ.col,
+                    oracle.alias(oracle.key(path, occ.symbol)),
+                    oracle.text(path, occ.line, occ.col, occ.end_col),
+                    occ,
+                )
             )
 
     # Ariadne records columns in UTF-8 bytes; compare in characters.
@@ -873,6 +934,7 @@ def compare(oracle, ariadne):
     linked_sites = {}  # (path, line, col) -> verdict, for recall bookkeeping
     examples = collections.defaultdict(list)
     tie_break = 0
+    through_property = 0  # linked sites judged through a property that names a function
     linked_total = 0
     in_scope_calls = 0
     rows_at = collections.defaultdict(list)  # (path, line) -> calls, for miss labels
@@ -904,6 +966,8 @@ def compare(oracle, ariadne):
         target_key = sym_to_key.get(call["callee"])
         edge = (call["caller"], call["callee"])
         edges_judged.add(edge)
+        if any(oracle.key(call["path"], occ.symbol) in oracle.aliases for _c, _k, _t, occ in candidates):
+            through_property += 1
         verdict = None
         for col, key, _text, occ in candidates:
             if target_key is not None and (key == target_key or constructor_equivalent(key, target_key)):
@@ -936,6 +1000,7 @@ def compare(oracle, ariadne):
 
     # Oracle call sites and edges.
     oracle_sites = 0
+    oracle_through_property = 0
     contradictions = 0
     oracle_hits = 0
     oracle_edges = set()
@@ -946,7 +1011,8 @@ def compare(oracle, ariadne):
         for occ in doc.occurrences:
             if occ.is_definition or not occ.symbol or occ.roles & scip.ROLE_IMPORT:
                 continue
-            key = oracle.key(path, occ.symbol)
+            written_key = oracle.key(path, occ.symbol)
+            key = oracle.alias(written_key)
             if not oracle.function_like(key) or not oracle.call_position(path, occ):
                 continue
             if not oracle.written_as_itself(path, occ, key):
@@ -958,6 +1024,8 @@ def compare(oracle, ariadne):
                 contradictions += 1
                 continue
             oracle_sites += 1
+            if written_key != key:
+                oracle_through_property += 1
             edge = (oracle.enclosing_function(path, occ.line, occ.col), key)
             oracle_edges.add(edge)
             if (path, occ.line, occ.col) in correct_sites:
@@ -992,6 +1060,8 @@ def compare(oracle, ariadne):
         "site_recall": ratio(oracle_hits, oracle_sites),
         "oracle_call_sites": oracle_sites,
         "oracle_sites_contradicting_source": contradictions,
+        "oracle_sites_through_property": oracle_through_property,
+        "linked_sites_through_property": through_property,
         "ariadne_edges_judged": len(edges_judged),
         "ariadne_edges_supported": len(edges_supported),
         "oracle_edges": len(oracle_edges),
@@ -1047,6 +1117,11 @@ def print_report(name, language, report, seconds):
     print(f"  site precision / recall        {pct(report['site_precision'])} / {pct(report['site_recall'])}")
     print(f"  site verdicts                  {report['site_verdicts']}")
     print(f"  oracle sites set aside         {report['oracle_sites_contradicting_source']}   (the compiler's symbol cannot be what is written there)")
+    if report["oracle_sites_through_property"] or report["linked_sites_through_property"]:
+        print(
+            f"  read through a property        {report['oracle_sites_through_property']} oracle sites, "
+            f"{report['linked_sites_through_property']} linked sites   (`{{ parse }}` names the function `parse`)"
+        )
     print("  linked sites by resolution:")
     for label, counts in report["by_resolution"].items():
         judged = sum(n for verdict, n in counts.items() if verdict not in NOT_JUDGED)

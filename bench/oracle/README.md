@@ -234,6 +234,19 @@ blind estimates.
   identifier written, the repository defines the written name, and the file
   has no alias (`as post`, `post = …`) that would explain it. The report
   prints how many sites were set aside. Python only.
+- **A property that names a function stands for it** (JavaScript and
+  TypeScript). In `module.exports = { parse, mask: _mask }` scip-typescript
+  defines a property for each entry, and a call `extension.parse(…)` in
+  another file references the property, not the function the call runs.
+  The index records the property's value itself: a reference to `parse`
+  at `{ parse }`, or to `_mask` after `mask:`. A property of an object
+  literal (a `name0:` symbol), defined once, whose value is so recorded is
+  read as that function, both where Ariadne links a call and where the
+  oracle counts one. Added after ws's first run, where all 62 links judged
+  wrong were such calls; it reads 75 oracle sites and 62 linked sites of ws
+  through a property, and 39 oracle sites of hono, none of them linked.
+  With the first-run binary it moved ws from 83.6% / 59.5% to
+  100.0% / 62.6%, and hono's recall from 85.7% to 85.4%.
 - **Indexer errors left counted against Ariadne.** scip-python records a
   class or method that shadows a built-in (`class ConnectionError`,
   `def set`) under the built-in's symbol, and treats `if sys.platform ==
