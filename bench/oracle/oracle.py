@@ -904,14 +904,29 @@ def compare(oracle, ariadne):
 
     def oracle_refs_at(call):
         """Oracle occurrences that could be the callee name of this call."""
-        names = {call["name"]}
-        if oracle.language == "ruby" and len(call["name"]) > 1 and call["name"].endswith("="):
-            # A writer, `x.size = 1`, is written without its `=`.
-            names.add(call["name"][:-1])
-        here = [r for r in refs.get((call["path"], call["line"]), ()) if r[2] in names]
+        name = call["name"]
+
+        def written_here(ref):
+            if ref[2] == name:
+                return True
+            # A Ruby writer, `x.size = 1`, is written without its `=`; the
+            # occurrence there must be of the writer, not of a reader or a
+            # variable of that name.
+            return (
+                oracle.language == "ruby"
+                and len(name) > 1
+                and name.endswith("=")
+                and ref[2] == name[:-1]
+                and _ruby_name(ref[1][1]) == name
+            )
+
+        here = [r for r in refs.get((call["path"], call["line"]), ()) if written_here(r)]
         if call["col"] is not None:
             exact = [r for r in here if r[0] == call["col"]]
-            if exact:
+            # In Ruby and PHP the index and Ariadne both place a call at its
+            # name, and a keyword argument or a variable on the same line can
+            # share the name: only the occurrence at the call is the call.
+            if exact or oracle.language in ("ruby", "php"):
                 return exact
         return here
 
