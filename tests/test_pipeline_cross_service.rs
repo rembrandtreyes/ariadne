@@ -125,3 +125,26 @@ fn test_pipeline_detects_dead_code() {
         );
     }
 }
+
+/// A root can be written in more than one way: `a/./b`, or on Windows with
+/// `/` where the walk adds `\`. Every phase must find each file by the same
+/// key, or files are stored but never parsed.
+#[test]
+fn a_root_written_with_a_dot_inside_indexes_the_same() {
+    let count = |root: &Path| {
+        let db = Database::open_in_memory().unwrap();
+        let stats = run_full_pipeline(&db, root, &RepoConfig::default()).unwrap();
+        let symbols: i64 = db
+            .conn()
+            .query_row("SELECT COUNT(*) FROM symbols", [], |row| row.get(0))
+            .unwrap();
+        (stats.files_scanned, symbols)
+    };
+    let plain = count(Path::new("tests/fixtures/python_repo"));
+    let dotted = count(Path::new("tests/fixtures/./python_repo"));
+    assert!(plain.1 > 0, "precondition: the fixture has symbols");
+    assert_eq!(
+        dotted, plain,
+        "(files, symbols) indexed from `tests/fixtures/./python_repo`"
+    );
+}

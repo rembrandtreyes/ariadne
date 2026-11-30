@@ -325,7 +325,7 @@ pub fn parse_all(db: &Database, discovery: &DiscoveryResult, root: &Path) -> any
     let mut errors = Vec::<String>::new();
 
     for (path, mut result) in results {
-        let abs_path = path.to_string_lossy().to_string();
+        let abs_path = super::absolute_key(&path);
 
         // Look up file_id by absolute_path
         let file_id: Option<i64> = db

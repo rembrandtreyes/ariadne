@@ -153,7 +153,7 @@ fn parse_openapi(conn: &rusqlite::Connection, path: &Path, service_id: i64) -> a
     let file_id: Option<i64> = conn
         .query_row(
             "SELECT id FROM files WHERE absolute_path = ?1",
-            params![path.to_string_lossy().to_string()],
+            params![super::absolute_key(path)],
             |row| row.get(0),
         )
         .ok();
@@ -279,7 +279,7 @@ fn parse_proto(conn: &rusqlite::Connection, path: &Path, service_id: i64) -> any
     let file_id: Option<i64> = conn
         .query_row(
             "SELECT id FROM files WHERE absolute_path = ?1",
-            params![path.to_string_lossy().to_string()],
+            params![super::absolute_key(path)],
             |row| row.get(0),
         )
         .ok();

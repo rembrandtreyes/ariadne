@@ -92,7 +92,7 @@ pub fn pre_edit(root: &Path, input: &str) -> Option<String> {
     let (file_id, path): (i64, String) = conn
         .query_row(
             "SELECT id, path FROM files WHERE absolute_path = ?1 OR path = ?2 LIMIT 1",
-            rusqlite::params![canonical.to_string_lossy(), relative],
+            rusqlite::params![crate::pipeline::absolute_key(&canonical), relative],
             |row| Ok((row.get(0)?, row.get(1)?)),
         )
         .ok()?;
