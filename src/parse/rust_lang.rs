@@ -1567,15 +1567,14 @@ impl Walker {
             // A `{ … }` body that is no block but a list, as `formatdoc!
             // {"…", x}` takes, is an argument list too.
             let groups = token_groups(token_tree);
-            if open != b'{' || groups.len() > 1 {
+            let arms = groups.iter().flatten().any(|t| t.kind() == "=>");
+            if open != b'{' || groups.len() > 1 || arms {
                 // One argument that is no expression, such as an inline
                 // snapshot (`@"…"`), spoils the list as a whole: read each
                 // argument on its own, so what is not one stays in its place.
                 self.macro_depth += 1;
                 for group in groups {
-                    if let (Some(&first), Some(&last)) = (group.first(), group.last()) {
-                        self.reparsed_expression(first, last, src);
-                    }
+                    self.macro_argument(&group, src);
                 }
                 self.macro_depth -= 1;
                 return TypeExpr::Unknown;
@@ -1658,6 +1657,43 @@ impl Walker {
             }
         }
         self.reparsed_expression(first, last, src);
+    }
+
+    /// One argument of a macro, read on its own. Arms written
+    /// `pattern = future => handler`, as `select!` takes them, hold two
+    /// expressions each; a handler in braces ends its arm, and the next may
+    /// follow without a comma.
+    fn macro_argument(&mut self, group: &[Node], src: &Src) {
+        let mut rest = group;
+        if !rest.iter().any(|t| t.kind() == "=>") {
+            self.reparsed_tokens(rest, src);
+            return;
+        }
+        while let Some(arrow) = rest.iter().position(|t| t.kind() == "=>") {
+            let head = &rest[..arrow];
+            let after = &rest[arrow + 1..];
+            if let Some(eq) = head.iter().position(|t| t.kind() == "=") {
+                self.reparsed_tokens(&head[eq + 1..], src);
+            }
+            let handler = match after.first() {
+                Some(first)
+                    if after.len() > 1
+                        && first.kind() == "token_tree"
+                        && opener(*first, src) == b'{' =>
+                {
+                    1
+                }
+                _ => after.len(),
+            };
+            self.reparsed_tokens(&after[..handler], src);
+            rest = &after[handler..];
+        }
+    }
+
+    fn reparsed_tokens(&mut self, tokens: &[Node], src: &Src) {
+        if let (Some(&first), Some(&last)) = (tokens.first(), tokens.last()) {
+            self.reparsed_expression(first, last, src);
+        }
     }
 
     /// Re-parse the tokens from `first` to `last` as one expression and

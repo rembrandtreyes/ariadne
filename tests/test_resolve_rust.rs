@@ -458,6 +458,85 @@ fn paths_resolve_through_modules_uses_and_reexports() {
     );
 }
 
+/// A trait implemented for an alias of an outside type is implemented for
+/// that type: `impl RequestExt for Request`, with `Request` an alias of
+/// `http::Request<Body>`, gives `extract` to every such request.
+#[test]
+fn methods_implemented_for_an_alias_of_an_outside_type_are_found() {
+    let calls = index(&[(
+        "src/lib.rs",
+        "pub type Request<T = u8> = http::Request<T>;\n\
+         pub trait RequestExt { fn extract(self) -> u32; }\n\
+         impl RequestExt for Request { fn extract(self) -> u32 { 1 } }\n\
+         pub fn handle(req: Request) -> u32 {\n\
+         \x20   req.extract()\n\
+         }\n\
+         pub fn direct(req: http::Request<u8>) -> u32 {\n\
+         \x20   req.extract()\n\
+         }\n",
+    )]);
+    for line in [5, 8] {
+        let c = call(&calls, "src/lib.rs", line, "extract");
+        assert!(
+            c.target
+                .as_deref()
+                .is_some_and(|t| t.starts_with("src/lib.rs:") && t.ends_with("extract")),
+            "line {line}: {c:?}"
+        );
+    }
+}
+
+/// A glob re-export (`pub use module::*`) passes on what the module makes
+/// public, not what it imports for its own use: a private
+/// `use pep::Requirement;` in one module does not make `crate::Requirement`
+/// that type. A child module's `use super::*` still sees its parent's
+/// private imports.
+#[test]
+fn a_glob_re_export_passes_on_public_names_not_private_imports() {
+    let calls = index(&[
+        (
+            "src/lib.rs",
+            "pub mod pep;\nmod metadata;\nmod requirement;\npub use crate::metadata::*;\npub use crate::requirement::*;\npub mod lock;\n",
+        ),
+        (
+            "src/pep.rs",
+            "pub struct Requirement;\nimpl Requirement { pub fn parse(&self) -> u32 { 0 } }\n",
+        ),
+        (
+            "src/requirement.rs",
+            "pub struct Requirement;\nimpl Requirement { pub fn relative_to(&self) -> u32 { 1 } }\n",
+        ),
+        (
+            "src/metadata.rs",
+            "use crate::pep::Requirement;\n\
+             pub fn first(r: &Requirement) -> u32 { r.parse() }\n\
+             #[cfg(test)]\n\
+             mod tests {\n\
+             \x20   use super::*;\n\
+             \x20   fn check(r: Requirement) -> u32 { r.parse() }\n\
+             }\n",
+        ),
+        (
+            "src/lock.rs",
+            "use crate::Requirement;\npub fn go(r: Requirement) -> u32 {\n    r.relative_to()\n}\n",
+        ),
+    ]);
+    assert_target(
+        &calls,
+        "src/lock.rs",
+        3,
+        "relative_to",
+        "src/requirement.rs:Requirement::relative_to",
+    );
+    assert_target(
+        &calls,
+        "src/metadata.rs",
+        6,
+        "parse",
+        "src/pep.rs:Requirement::parse",
+    );
+}
+
 #[test]
 fn test_module_sees_parent_items_through_a_glob() {
     let calls = index(&[(
@@ -656,6 +735,30 @@ fn macro_arguments_beside_one_that_is_no_expression_are_read() {
         calls.iter().all(|c| c.line == 4 || c.line == 5),
         "no call outside the arguments: {calls:#?}"
     );
+}
+
+/// Arms of `select!` (`pattern = future => handler`) hold two expressions,
+/// the future and the handler, and the calls in both are read.
+#[test]
+fn calls_in_the_arms_of_a_select_are_read() {
+    let calls = index(&[(
+        "src/lib.rs",
+        "pub struct Socket;\n\
+         impl Socket { pub async fn recv(&mut self) -> u32 { 1 } pub async fn send(&mut self, _m: u32) {} }\n\
+         pub fn handle(_m: u32) {}\n\
+         pub async fn pump(ws: &mut Socket, other: &mut Socket) {\n\
+         \x20   tokio::select! {\n\
+         \x20       res = ws.recv() => {\n\
+         \x20           handle(res);\n\
+         \x20       }\n\
+         \x20       msg = other.recv() => ws.send(msg).await,\n\
+         \x20   }\n\
+         }\n",
+    )]);
+    assert_target(&calls, "src/lib.rs", 6, "recv", "src/lib.rs:Socket::recv");
+    assert_target(&calls, "src/lib.rs", 7, "handle", "src/lib.rs:handle");
+    assert_target(&calls, "src/lib.rs", 9, "recv", "src/lib.rs:Socket::recv");
+    assert_target(&calls, "src/lib.rs", 9, "send", "src/lib.rs:Socket::send");
 }
 
 /// A macro in braces that takes an argument list, as `formatdoc! {"…", x}`

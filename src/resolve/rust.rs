@@ -546,6 +546,16 @@ impl<'m> RustResolver<'m> {
                         .entry(s.name.clone())
                         .or_default()
                         .push(sym);
+                    // An alias of an outside type (`type Request = http::Request`)
+                    // is that type: its values are known by the outside name.
+                    if let Some(external) = self.alias_target_outside(ty) {
+                        ext_members
+                            .entry(external)
+                            .or_default()
+                            .entry(s.name.clone())
+                            .or_default()
+                            .push(sym);
+                    }
                 } else {
                     let key = names.external.clone().unwrap_or_else(|| path.join("::"));
                     ext_members
@@ -654,6 +664,25 @@ impl<'m> RustResolver<'m> {
         out
     }
 
+    /// The outside type a type alias of the repository stands for, as an
+    /// outside type is named: `http::Request` for
+    /// `type Request<T> = http::Request<T>`.
+    fn alias_target_outside(&self, sym: SymId) -> Option<String> {
+        let s = &self.m.symbols[sym];
+        if s.kind != Kind::TypeAlias {
+            return None;
+        }
+        let Some(TypeExpr::Named { path, .. }) = &s.facts.declared_type else {
+            return None;
+        };
+        let module = self.module_of(s.file, &s.facts.module);
+        let names = self.resolve_path(module, None, path);
+        if !names.syms.is_empty() {
+            return None;
+        }
+        names.external
+    }
+
     /// A type alias stands for its target when the target is a repository type.
     fn follow_alias(&self, sym: SymId, depth: u32) -> Option<SymId> {
         let s = &self.m.symbols[sym];
@@ -692,13 +721,46 @@ impl<'m> RustResolver<'m> {
 
     /// Names a module defines or imports. `visited` guards glob cycles.
     fn lookup_scope(&self, module: ModId, name: &str, visited: &mut HashSet<ModId>) -> Names {
+        self.lookup_scope_from(module, name, visited, module)
+    }
+
+    /// Whether `viewer` sees the private items and imports of `module`: it
+    /// is that module or one inside it.
+    fn sees_private(&self, viewer: ModId, module: ModId) -> bool {
+        let mut at = Some(viewer);
+        while let Some(m) = at {
+            if m == module {
+                return true;
+            }
+            at = self.modules[m].parent;
+        }
+        false
+    }
+
+    /// Names `module` defines or imports, as `viewer` sees them through a
+    /// glob: everything when it is the module or one inside it, otherwise
+    /// only what is public. `pub use a::*` passes on `a`'s public names,
+    /// not the names `a` imports for its own use.
+    fn lookup_scope_from(
+        &self,
+        module: ModId,
+        name: &str,
+        visited: &mut HashSet<ModId>,
+        viewer: ModId,
+    ) -> Names {
         let mut out = Names::default();
         if !visited.insert(module) {
             return out;
         }
+        let private_ok = self.sees_private(viewer, module);
         let m = &self.modules[module];
         if let Some(items) = m.items.get(name) {
-            out.syms.extend(items.iter().copied());
+            out.syms.extend(
+                items
+                    .iter()
+                    .copied()
+                    .filter(|&s| private_ok || self.m.symbols[s].exported),
+            );
         }
         if let Some(&child) = m.children.get(name) {
             out.module = Some(child);
@@ -706,18 +768,23 @@ impl<'m> RustResolver<'m> {
         let bindings = &self.m.files[m.file].bindings;
         for &index in &m.bindings {
             let binding = &bindings[index];
-            if binding.kind != BindingKind::Glob && binding.name == name {
+            if binding.kind != BindingKind::Glob
+                && binding.name == name
+                && (private_ok || binding.is_public)
+            {
                 out.merge(self.resolve_binding(module, index));
             }
         }
         if out.is_empty() {
             for &index in &m.bindings {
-                if bindings[index].kind != BindingKind::Glob {
+                if bindings[index].kind != BindingKind::Glob
+                    || !(private_ok || bindings[index].is_public)
+                {
                     continue;
                 }
                 let target = self.resolve_binding(module, index);
                 if let Some(glob_module) = target.module {
-                    out.merge(self.lookup_scope(glob_module, name, visited));
+                    out.merge(self.lookup_scope_from(glob_module, name, visited, module));
                 }
                 for &ty in &self.type_syms(&target) {
                     if self.variants.get(&ty).is_some_and(|v| v.contains(name)) {
