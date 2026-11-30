@@ -127,14 +127,47 @@ The rules that differ by language:
   wrong: YamlDotNet read 99.3% / 91.9% before it and 100.0% / 93.8%
   after.
 
+The rule sets aside 31 of Markdig's call sites as well. Both meet
+the targets without it: with the rule turned off, YamlDotNet reads
+99.3% / 92.3% and Markdig 98.8% / 87.6% at the figures below.
+
 The repositories were pinned before any of them was measured:
 `breadth-2` is jsoup and YamlDotNet; `breadth-2-holdout` is gson and
-Markdig.
+Markdig. With the resolver that came before, which linked a Java or C#
+call only where scope or a unique name decided it, jsoup read 99.7% /
+19.9% with 2453 unlabelled misses and YamlDotNet 98.6% / 33.6% with 33.
+
+What the first runs on the two holdouts found, each fixed by a rule of
+the language with a failing test first, none by anything named after
+the repository:
+
+- **gson** passed as it stood.
+- **Markdig, 79.9% recall and 170 unlabelled misses.** Part of that was
+  the index: scip-dotnet restores what is in its working directory, and
+  Markdig keeps its solution in `src/`; without a restore the first
+  framework MSBuild loads, .NET Framework 4.6.2, had no reference
+  assemblies, and a quarter of the call sites had no symbol.
+  `csharp_index.py` now restores the project itself and fails on an
+  MSBuild error. Against that index, before any change to Ariadne,
+  Markdig read 99.8% / 79.4% with 200 unlabelled misses. What they were:
+  three files the grammar could not read (branches of an `#if` that each
+  open the head of one loop, and `ref partial struct`), now read again
+  with the directive lines blanked and the braces a later branch leaves
+  open taken out, or without the `ref`; a `protected` override in a
+  subclass hid the base method from a call written in the base class,
+  which may not call the override, and a protected method reached
+  through a value of another class was taken for a candidate (the access
+  rules of C# and Java now apply); a `global using` held in its own file
+  only; iterating a dictionary was read as indexing it; and an element
+  read through a class lost the bound of its type parameter.
+
+The figures in the "Now" column for gson and Markdig were taken after
+those changes, so they are no longer blind.
 
 ## Repository sets
 
-`repos.json` pins eighteen repositories in six sets. Each was chosen before it
-was measured and none was swapped afterwards.
+`repos.json` pins twenty-two repositories in eight sets. Each was chosen before
+it was measured and none was swapped afterwards.
 
 | Set | Repositories | Role |
 |---|---|---|
@@ -144,9 +177,11 @@ was measured and none was swapped afterwards.
 | `bench` | axum | The small repository of the agent benchmark (`bench/agent/`), measured last |
 | `breadth` | lua, leveldb, moshi, swift-argument-parser | The targets for C, C++, Kotlin and Swift. Each resolver was developed against its repository |
 | `breadth-holdout` | zlib, ninja, kotlinpoet, Ink | First measured after its language met the targets |
+| `breadth-2` | jsoup, YamlDotNet | The targets for Java and C#. The resolver was developed against them |
+| `breadth-2-holdout` | gson, Markdig | First measured after both languages met the targets |
 
-Figures from 2026-11-29 (`bench/oracle/run.sh --set <name>`), precision /
-recall of edges:
+Figures from 2026-11-29, and for the `breadth-2` sets from 2026-11-30
+(`bench/oracle/run.sh --set <name>`), precision / recall of edges:
 
 | Repository | Language | First run | Now | Unlabelled misses now |
 |---|---|---|---|---|
@@ -168,10 +203,14 @@ recall of edges:
 | ninja 1.12.1 | C++ | 99.1% / 88.8% (7 unlabelled) | 100.0% / 91.8% | 0 |
 | kotlinpoet 2.4.0 | Kotlin | 95.9% / 90.5% (1 unlabelled) | 99.8% / 95.2% | 0 |
 | Ink 0.6.0 | Swift | 100.0% / 99.0% | 100.0% / 99.0% | 0 |
+| jsoup 1.21.2 | Java | | 100.0% / 97.9% | 0 |
+| YamlDotNet 16.3.0 | C# | | 100.0% / 94.3% | 0 |
+| gson 2.13.2 | Java | 100.0% / 96.9% | 100.0% / 97.4% | 0 |
+| Markdig 0.37.0 | C# | 99.6% / 79.9% (170 unlabelled) | 100.0% / 89.0% | 0 |
 
-What the first runs on the four new holdouts found, each fixed by a rule
-of the language with a failing test first, none by anything named after
-the repository:
+What the first runs on the four `breadth-holdout` repositories found,
+each fixed by a rule of the language with a failing test first, none by
+anything named after the repository:
 
 - **zlib, 95.4% precision.** Twelve calls in a test program were linked to
   functions it defines for itself under an `#ifdef` that does not hold
