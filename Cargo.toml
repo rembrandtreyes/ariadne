@@ -3,7 +3,7 @@
 # unrelated diagnostics library. The library and the binary keep the name
 # `ariadne`.
 name = "ariadne-graph"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2021"
 description = "The thread through the labyrinth — universal dependency graph for AI agents"
 license = "MIT OR Apache-2.0"

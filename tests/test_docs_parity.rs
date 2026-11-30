@@ -131,6 +131,30 @@ fn test_agent_guide_exists_and_nonempty() {
     }
 }
 
+/// The notes of the release that ships what is on this branch: the
+/// `[Unreleased]` section while it has entries, and the newest release's
+/// once a release has been cut from them.
+fn current_release_notes(changelog: &str) -> &str {
+    let start = changelog
+        .find("## [Unreleased]")
+        .expect("CHANGELOG should contain '## [Unreleased]' section");
+    let section = |from: usize| -> (&str, usize) {
+        let rest = &changelog[from..];
+        let end = rest[3..].find("\n## ").map(|i| i + 3).unwrap_or(rest.len());
+        (&rest[..end], from + end)
+    };
+    let (unreleased, next) = section(start);
+    let has_entries = unreleased
+        .lines()
+        .skip(1)
+        .any(|line| !line.trim().is_empty());
+    if has_entries || next >= changelog.len() {
+        unreleased
+    } else {
+        section(next + 1).0
+    }
+}
+
 #[test]
 fn test_changelog_unreleased_mentions_current_tool_count() {
     // CHANGELOG.md is the third count-bearing doc on the front door (after
@@ -139,15 +163,7 @@ fn test_changelog_unreleased_mentions_current_tool_count() {
     // [Unreleased] section names the current EXPECTED_TOOL_COUNT either as a
     // running total or as a `(N tools)` parenthetical.
     let changelog = read_repo_file("CHANGELOG.md");
-    let start = changelog
-        .find("## [Unreleased]")
-        .expect("CHANGELOG should contain '## [Unreleased]' section");
-    let section_after = &changelog[start..];
-    let end = section_after[3..]
-        .find("\n## ")
-        .map(|i| i + 3)
-        .unwrap_or(section_after.len());
-    let unreleased = &section_after[..end];
+    let unreleased = current_release_notes(&changelog);
 
     for tool in default_tool_names() {
         assert!(
@@ -186,15 +202,7 @@ fn test_changelog_unreleased_documents_recent_features() {
     // fails, add the tool to CHANGELOG.md [Unreleased]/Added in the same
     // commit that ships the tool.
     let changelog = read_repo_file("CHANGELOG.md");
-    let start = changelog
-        .find("## [Unreleased]")
-        .expect("CHANGELOG should contain '## [Unreleased]' section");
-    let section_after = &changelog[start..];
-    let end = section_after[3..]
-        .find("\n## ")
-        .map(|i| i + 3)
-        .unwrap_or(section_after.len());
-    let unreleased = &section_after[..end];
+    let unreleased = current_release_notes(&changelog);
 
     // Recent shipped MCP tools (verified against `all_tools()`). Extend this
     // slice when new tools ship that need a CHANGELOG-truth gate.
@@ -310,15 +318,7 @@ fn test_changelog_rest_parity_lists_all_mirrors() {
     // REST mirror appears in the [Unreleased] section so the next release
     // notes don't go out as a shipped lie.
     let changelog = read_repo_file("CHANGELOG.md");
-    let start = changelog
-        .find("## [Unreleased]")
-        .expect("CHANGELOG should contain '## [Unreleased]' section");
-    let section_after = &changelog[start..];
-    let end = section_after[3..]
-        .find("\n## ")
-        .map(|i| i + 3)
-        .unwrap_or(section_after.len());
-    let unreleased = &section_after[..end];
+    let unreleased = current_release_notes(&changelog);
 
     for route in REST_MIRRORS {
         assert!(

@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.2.0] — 2026-11-30
+
 ### Changed
 
 **`ariadne check` sees what a rename leaves behind besides calls** —
@@ -68,7 +70,11 @@ snapshot `@"…"`) or when a `{ … }` body is an argument list
 every type its bound admits is linked on a standard-library receiver where
 the trait is in scope. Against the compiler, uv now reads 99.6% / 94.4%
 (first run 99.4% / 62.9%), tauri 99.1% / 91.6% (89.8%), impeccable 98.6% /
-98.3%; all three still have unlabelled misses (302, 16, 13).
+98.3%; all three still have unlabelled misses (289, 16, 13). A glob
+re-export passes on only public names; methods implemented for an alias of
+an outside type are found on that type; the arms of `select!` are read;
+axum's unlabelled misses fell from 33 to 9. The flow phase walks the call
+graph in memory: jsoup indexes in 2.2 s instead of 4.3 s.
 
 **A value made by a `macro_rules!` macro has a type** — when every rule of
 a macro expands to one expression of the same description, a call of the
@@ -799,4 +805,6 @@ Initial open source release.
 - Multi-platform CI (Linux, macOS, Windows)
 - GitHub Action for CI integration
 
+[Unreleased]: https://github.com/rembrandtreyes/ariadne/compare/v0.2.0...HEAD
+[0.2.0]: https://github.com/rembrandtreyes/ariadne/releases/tag/v0.2.0
 [0.1.0]: https://github.com/rembrandtreyes/ariadne/releases/tag/v0.1.0

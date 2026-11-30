@@ -1,0 +1,150 @@
+{
+  "ariadne": "ariadne 0.2.0",
+  "runs_per_repository": 3,
+  "repositories": [
+    {
+      "repository": "axum",
+      "ref": "axum-v0.8.9",
+      "commit": "31872e2e543b9cbb0e671ca7d678448b38cfb4c7",
+      "size": "small",
+      "tracked_files": 490,
+      "cold_index": {
+        "runs": [
+          0.665,
+          0.634,
+          0.65
+        ],
+        "median_seconds": 0.65,
+        "peak_rss_mb": 49
+      },
+      "files_indexed": 301,
+      "symbols": 2889,
+      "call_sites": 13530,
+      "linked_calls": 3978,
+      "database_mb": 5.6,
+      "query_latency": {
+        "server_startup_seconds": 0.006,
+        "calls": 180,
+        "errors": 0,
+        "p50_ms": 0.74,
+        "p95_ms": 3.6,
+        "max_ms": 46.6,
+        "by_tool": {
+          "explore": {
+            "p50_ms": 0.61,
+            "p95_ms": 1.13
+          },
+          "impact": {
+            "p50_ms": 1.11,
+            "p95_ms": 3.91
+          },
+          "trace": {
+            "p50_ms": 0.71,
+            "p95_ms": 1.28
+          }
+        }
+      },
+      "incremental": {
+        "edited_file": "axum-core/src/response/into_response.rs",
+        "reindex_seconds": 0.165,
+        "edit_to_done_seconds": 0.666
+      }
+    },
+    {
+      "repository": "django",
+      "ref": "6.1.3",
+      "commit": "8896844298b244d5bf156c47366f65bb79b2b731",
+      "size": "medium",
+      "tracked_files": 7085,
+      "cold_index": {
+        "runs": [
+          11.159,
+          10.732,
+          11.868
+        ],
+        "median_seconds": 11.159,
+        "peak_rss_mb": 306
+      },
+      "files_indexed": 2969,
+      "symbols": 44973,
+      "call_sites": 188361,
+      "linked_calls": 78508,
+      "database_mb": 86.0,
+      "query_latency": {
+        "server_startup_seconds": 0.006,
+        "calls": 180,
+        "errors": 0,
+        "p50_ms": 0.79,
+        "p95_ms": 40.0,
+        "max_ms": 239.21,
+        "by_tool": {
+          "explore": {
+            "p50_ms": 0.67,
+            "p95_ms": 1.32
+          },
+          "impact": {
+            "p50_ms": 31.45,
+            "p95_ms": 44.44
+          },
+          "trace": {
+            "p50_ms": 0.8,
+            "p95_ms": 1.5
+          }
+        }
+      },
+      "incremental": {
+        "edited_file": "tests/many_to_many/tests.py",
+        "reindex_seconds": 4.732,
+        "edit_to_done_seconds": 5.234
+      }
+    },
+    {
+      "repository": "rust",
+      "ref": "1.100.1",
+      "commit": "cb66036c61403d002f3e093b9952d660eab7892c",
+      "size": "large",
+      "tracked_files": 63255,
+      "cold_index": {
+        "runs": [
+          65.368,
+          64.043,
+          68.056
+        ],
+        "median_seconds": 65.368,
+        "peak_rss_mb": 2166
+      },
+      "files_indexed": 38217,
+      "symbols": 300446,
+      "call_sites": 1046536,
+      "linked_calls": 443720,
+      "database_mb": 433.7,
+      "query_latency": {
+        "server_startup_seconds": 0.004,
+        "calls": 180,
+        "errors": 0,
+        "p50_ms": 1.09,
+        "p95_ms": 184.79,
+        "max_ms": 1706.44,
+        "by_tool": {
+          "explore": {
+            "p50_ms": 1.05,
+            "p95_ms": 46.2
+          },
+          "impact": {
+            "p50_ms": 8.09,
+            "p95_ms": 233.86
+          },
+          "trace": {
+            "p50_ms": 0.91,
+            "p95_ms": 52.65
+          }
+        }
+      },
+      "incremental": {
+        "edited_file": "library/stdarch/crates/core_arch/src/arm_shared/neon/generated.rs",
+        "reindex_seconds": 26.432,
+        "edit_to_done_seconds": 26.933
+      }
+    }
+  ]
+}

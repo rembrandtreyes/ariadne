@@ -30,7 +30,7 @@ Shared with the agent benchmark (`bench/agent/repos.json`).
 | Database | Size of `.ariadne.db` after a WAL checkpoint |
 | One-file re-index | `ariadne watch` running; one source file gets a blank line appended. Time from the watcher picking the change up to the index being consistent again. The debounce delay (500 ms by default) is not included |
 | Server start | `ariadne serve` spawned until it answers `initialize` |
-| Query p50, p95 | 300 `tools/call` requests over stdio to one server: `search_symbol`, `get_context`, `get_dependents`, `blast_radius` and `get_call_chain` for each of 60 functions sampled evenly from the index (`--samples`). Nearest-rank percentiles over all 300. The first call includes whatever the server loads lazily |
+| Query p50, p95 | 180 `tools/call` requests over stdio to one server, with the tools it offers by default: `explore` and `impact` for each of 60 functions sampled evenly from the index (`--samples`), and `trace` from each to the next. Nearest-rank percentiles over all 180. The first call includes whatever the server loads lazily. A call that fails, or a tool that answers with an error, stops the run |
 
 The JSON report adds per-tool percentiles, the maximum, the edited file, and
 the counts of files, symbols and call sites indexed.

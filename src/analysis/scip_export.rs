@@ -168,7 +168,7 @@ pub fn export_scip(db: &Database, output_path: &Path, project_root: &Path) -> an
             version: 1,
             tool_info: ToolInfo {
                 name: "ariadne".to_string(),
-                version: "0.1.0".to_string(),
+                version: env!("CARGO_PKG_VERSION").to_string(),
             },
             project_root: format!("file://{}", project_root.display()),
         },

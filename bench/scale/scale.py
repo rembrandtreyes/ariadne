@@ -22,7 +22,12 @@ import common  # noqa: E402
 
 DB = ".ariadne.db"
 # One call per sampled symbol for each of these tools.
-SYMBOL_TOOLS = ["search_symbol", "get_context", "get_dependents", "blast_radius", "get_call_chain"]
+# The tools `ariadne serve` offers by default. `audit` answers for the whole
+# repository rather than a function, so it is not sampled per function.
+SYMBOL_TOOLS = ["explore", "impact", "trace"]
+
+# The three repositories the README's table is about, one per size.
+DEFAULT_REPOS = ["axum", "django", "rust"]
 SOURCE_SUFFIX = {"rust": ".rs", "python": ".py", "typescript": ".ts"}
 
 
@@ -137,9 +142,13 @@ class McpServer:
                 return reply
 
     def call(self, tool, arguments):
+        """Seconds the call took, and whether it failed: a protocol error, or
+        a tool that answered with an error, as an unknown tool does."""
         start = time.perf_counter()
         reply = self.request("tools/call", {"name": tool, "arguments": arguments})
-        return time.perf_counter() - start, "error" in reply
+        seconds = time.perf_counter() - start
+        failed = "error" in reply or bool(reply.get("result", {}).get("isError"))
+        return seconds, failed
 
     def close(self):
         self.proc.stdin.close()
@@ -154,19 +163,27 @@ def query_latency(binary, checkout, symbols):
     per_tool = {tool: [] for tool in SYMBOL_TOOLS}
     errors = 0
     try:
-        for name, _path in symbols:
+        for i, (name, _path) in enumerate(symbols):
+            following = symbols[(i + 1) % len(symbols)][0]
             for tool in SYMBOL_TOOLS:
-                arguments = {"query": name} if tool == "search_symbol" else {"symbol": name}
+                arguments = {
+                    "explore": {"query": name},
+                    "impact": {"symbol": name},
+                    "trace": {"from": name, "to": following},
+                }[tool]
                 seconds, failed = server.call(tool, arguments)
                 per_tool[tool].append(seconds * 1000)
                 errors += failed
     finally:
         server.close()
+    if errors:
+        # A latency of calls that failed measures nothing.
+        sys.exit(f"{errors} of {len(symbols) * len(SYMBOL_TOOLS)} tool calls failed")
     every = [ms for values in per_tool.values() for ms in values]
     summary = {
         "server_startup_seconds": round(server.startup_seconds, 3),
         "calls": len(every),
-        "protocol_errors": errors,
+        "errors": errors,
         "p50_ms": round(percentile(every, 50), 2),
         "p95_ms": round(percentile(every, 95), 2),
         "max_ms": round(max(every), 2),
@@ -266,14 +283,14 @@ def table(reports):
 def main():
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--binary", required=True, help="path to the ariadne binary under test")
-    parser.add_argument("--repos", help="comma-separated names or sizes (default: all three)")
+    parser.add_argument("--repos", help="comma-separated names or sizes (default: axum, django, rust)")
     parser.add_argument("--runs", type=int, default=3, help="cold index runs per repository")
     parser.add_argument("--samples", type=int, default=60, help="symbols sampled for query latency")
     parser.add_argument("--json", help="write the full report to this file")
     args = parser.parse_args()
 
     binary = os.path.abspath(args.binary)
-    repos = common.load_repos(args.repos.split(",") if args.repos else None)
+    repos = common.load_repos(args.repos.split(",") if args.repos else DEFAULT_REPOS)
     reports = []
     for repo in repos:
         print(f"== {repo['name']} ({repo['size']}) ==", file=sys.stderr, flush=True)

@@ -349,10 +349,10 @@ and functions passed by name were recorded
 | just 1.59.0 | Rust | 99.9% / 97.3% | 100.0% / 97.7% | 6 |
 | immer 11.2.13 | TypeScript | 97.5% / 95.0% | 99.3% / 97.2% | 0 |
 | httpx 0.29.0 | Python | 72.2% / 94.3% | 99.7% / 98.7% | 0 |
-| axum 0.8.9 | Rust | 98.4% / 77.7% | 98.6% / 81.6% | 33 |
+| axum 0.8.9 | Rust | 98.4% / 77.7% | 98.6% / 82.2% | 9 |
 | impeccable 89dd7ea | Rust | 98.6% / 98.3% (13 unlabelled) | 98.6% / 98.3% | 13 |
 | tauri 9379ff1 | Rust | 99.1% / 89.8% (84 unlabelled) | 99.1% / 91.6% | 16 |
-| uv 9bf01be | Rust | 99.4% / 62.9% (2,400 unlabelled) | 99.6% / 94.4% | 302 |
+| uv 9bf01be | Rust | 99.4% / 62.9% (2,400 unlabelled) | 99.6% / 94.5% | 289 |
 | lua 5.4.7 | C | | 100.0% / 99.7% | 0 |
 | leveldb 1.23 | C++ | | 100.0% / 99.8% | 0 |
 | moshi 2.0.0-alpha.1 | Kotlin | | 99.9% / 96.1% | 0 |
@@ -474,15 +474,23 @@ failing test first:
   &M`; it linked 12 calls in ripgrep wrongly (99.9% to 99.7%) and was
   narrowed before it was kept.
 
-Still open on the hard track: impeccable 13, tauri 16 and uv 302 unlabelled
-misses, most of them calls labelled `external` whose receiver's type the
-index takes from the wrong place, and call sites with no row inside macro
-bodies.
+- **A glob re-export passed on private imports** (`pub use crate::m::*`
+  carried what `m` imports for its own use), so a name could stand for two
+  types and the first was taken; **methods implemented for an alias of an
+  outside type** (`impl RequestExt for Request`, `Request` being
+  `http::Request<Body>`) were not found on values of that type; and the
+  **arms of `select!`** were not read. axum's unlabelled misses fell from 33
+  to 9.
 
-Still open on axum: 25 misses labelled `external` (trait implementations
-for types defined elsewhere, such as `http::Request`), 8 call sites with no
-row, and 407 `ambiguous` misses, where several definitions fit and nothing
-at the call picks one.
+Still open on the hard track: impeccable 13, tauri 16 and uv 289 unlabelled
+misses. Most are calls labelled `external` on a repository type the
+resolver gives no method of that name (uv: 165), and call sites with no row
+inside macro bodies (uv: 124).
+
+Still open on axum: 9 misses labelled `external` (methods of repository
+traits that derive macros implement, such as `TypedPath`), and 407
+`ambiguous` misses, where several definitions fit and nothing at the call
+picks one.
 
 The first run on a new repository is the honest estimate of how the resolver
 does on code it has not seen; five of the six fell short somewhere. What

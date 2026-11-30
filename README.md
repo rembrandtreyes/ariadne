@@ -452,7 +452,7 @@ language = "typescript"
 
 ## Performance
 
-Measured on this repository's own `src/` directory by a committed script. The figures below are from one run of a release build on a 4-core Linux VM on 2026-11-29; rerun the command for your machine.
+Measured on this repository's own `src/` directory by a committed script. The figures below are from one run of a release build on a 4-core Linux VM on 2026-11-30, with the four tools the server offers by default; rerun the command for your machine. `src/` grew with six languages' parsers and resolvers since the figures of 2026-11-29 (cold index 0.51 s, search p50 0.4 ms, impact p50 8.1 ms), so there is more to index and more to traverse.
 
 ```bash
 bench/baseline.sh --release
@@ -460,16 +460,16 @@ bench/baseline.sh --release
 
 | Operation | Result | JSON field |
 |---|---|---|
-| Cold index, median of 3 runs | 0.51 s | `timing.cold_index_seconds_median` |
-| Symbol search over MCP, resident server | p50 0.4 ms, p95 0.6 ms | `timing.mcp.search` |
-| Blast radius over MCP, resident server | p50 8.1 ms, p95 11.9 ms | `timing.mcp.impact` |
-| Symbol search from the CLI, including process start | median 5 ms | `timing.cli_search_ms_median` |
+| Cold index, median of 3 runs | 0.89 s | `timing.cold_index_seconds_median` |
+| Symbol search over MCP (`explore`), resident server | p50 1.4 ms, p95 1.7 ms | `timing.mcp.search` |
+| What a change reaches over MCP (`impact`), resident server | p50 17.0 ms, p95 22.9 ms | `timing.mcp.impact` |
+| Symbol search from the CLI, including process start | median 6 ms | `timing.cli_search_ms_median` |
 
 The same script reports how call sites were resolved and the size of the MCP tool surface.
 
 ### At three repository sizes
 
-A second script measures three pinned open-source repositories. One run of a release build on the same 4-core, 15 GB Linux VM, 2026-11-29:
+A second script measures three pinned open-source repositories. One run of a release build on the same 4-core, 15 GB Linux VM, 2026-11-30:
 
 ```bash
 bench/scale/run.sh
@@ -477,11 +477,11 @@ bench/scale/run.sh
 
 | Repository | Tracked files | Cold index | Peak memory | Database | One-file re-index | MCP query p50 | MCP query p95 |
 |---|---|---|---|---|---|---|---|
-| axum 0.8.9 | 490 | 0.8 s | 46 MB | 5.5 MB | 0.2 s | 0.6 ms | 3.2 ms |
-| django 6.1.3 | 7,085 | 14.8 s | 296 MB | 85.2 MB | 8.4 s | 2.5 ms | 64.6 ms |
-| rust-lang/rust 1.100.1 | 63,255 | 83.2 s | 2,212 MB | 424.9 MB | 36.6 s | 8.8 ms | 361.6 ms |
+| axum 0.8.9 | 490 | 0.7 s | 49 MB | 5.6 MB | 0.2 s | 0.7 ms | 3.6 ms |
+| django 6.1.3 | 7,085 | 11.2 s | 306 MB | 86.0 MB | 4.7 s | 0.8 ms | 40.0 ms |
+| rust-lang/rust 1.100.1 | 63,255 | 65.4 s | 2,166 MB | 433.7 MB | 26.4 s | 1.1 ms | 184.8 ms |
 
-Cold index is the median of three runs. The re-index column is the time `ariadne watch` takes to absorb an edit to one file; it re-resolves every call in the repository, so it grows with the repository and not with the edit. Query latency is over 300 `tools/call` requests to one `ariadne serve` process, five tools on each of 60 sampled functions. [`bench/scale/README.md`](bench/scale/README.md) has the details.
+Cold index is the median of three runs. The re-index column is the time `ariadne watch` takes to absorb an edit to one file; it re-resolves every call in the repository, so it grows with the repository and not with the edit. Query latency is over 180 `tools/call` requests to one `ariadne serve` process, with the tools it offers by default: `explore` and `impact` on each of 60 sampled functions, and `trace` from each to the next; the run stops if any call fails. (The figures of 2026-11-29 were taken with the 32 tools the server offered then.) [`bench/scale/README.md`](bench/scale/README.md) has the details.
 
 Queries are fast after indexing because:
 - Symbols, calls, and imports are pre-resolved into SQLite rows
@@ -516,7 +516,7 @@ bench/oracle/run.sh --gate --set breadth-2   # JavaScript, Go, Java, C#, Ruby, P
 
 Precision is the share of Ariadne's call edges the compiler agrees with. Recall is the share of the compiler's call edges between repository functions that Ariadne links. The targets are 98% and 80%, with every miss labelled. [`bench/oracle/README.md`](bench/oracle/README.md) defines the terms and lists the choices behind them. Two of those choices move figures here, and it says so beside them: for JavaScript a property of an object literal that names a function stands for it (without that rule ws reads 89.3% precision), and for Ruby and PHP the analysers record a target only where they know the receiver's class, so those figures cover the calls a type checker can decide without annotations and say nothing of the others.
 
-Each resolver was developed against the repository in its row. Twenty more repositories were measured afterwards (`bench/oracle/run.sh --set holdout`, `blind`, `bench`, `bench-hard`, `breadth-holdout` and `breadth-2-holdout`), and the first run on most of them found gaps. Of the six holdouts of the newest languages, liquid (Ruby), Markdig (C#) and chi (Go) failed their first run and pass now; gson, Slim and semver passed as they stood. Every repository now meets the precision and recall targets. Five still have misses without a label: just (6), axum (33), and the agent benchmark's three hard-track repositories, impeccable (13), tauri (16) and uv (302). That README lists every first-run figure beside the figure now, and what was fixed in between.
+Each resolver was developed against the repository in its row. Twenty more repositories were measured afterwards (`bench/oracle/run.sh --set holdout`, `blind`, `bench`, `bench-hard`, `breadth-holdout` and `breadth-2-holdout`), and the first run on most of them found gaps. Of the six holdouts of the newest languages, liquid (Ruby), Markdig (C#) and chi (Go) failed their first run and pass now; gson, Slim and semver passed as they stood. Every repository now meets the precision and recall targets. Five still have misses without a label: just (6), axum (9), and the agent benchmark's three hard-track repositories, impeccable (13), tauri (16) and uv (289). That README lists every first-run figure beside the figure now, and what was fixed in between.
 
 Every row of the `calls` table says how it was decided: [`docs/RESOLUTION.md`](docs/RESOLUTION.md).
 

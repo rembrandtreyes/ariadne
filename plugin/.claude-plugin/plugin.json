@@ -1,6 +1,6 @@
 {
   "name": "ariadne",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "A call graph of your repository: who calls a function, what a change breaks, which tests reach it, how one function reaches another.",
   "author": {
     "name": "Ariadne contributors"
