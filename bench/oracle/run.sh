@@ -2,7 +2,8 @@
 # Score Ariadne's call edges against compiler-grade SCIP indexes.
 #
 # Usage: bench/oracle/run.sh [--gate] [--lang rust,typescript,python]
-#                            [--set gate|holdout|blind|bench|bench-hard|breadth|breadth-holdout]
+#                            [--set gate|holdout|blind|bench|bench-hard|breadth|breadth-holdout
+#                                   |breadth-2|breadth-2-holdout]
 #                            [--json FILE] [--debug]
 #
 #   --gate    exit 1 unless every repository meets every target
@@ -12,7 +13,8 @@
 #   --debug   use a debug build of ariadne (default: release)
 #
 # Needs cargo, git, python3, node/npm and rust-analyzer
-# (`rustup component add rust-analyzer`). Checkouts, indexers and SCIP
+# (`rustup component add rust-analyzer`); the sets of other languages need
+# their toolchains (bench/oracle/README.md). Checkouts, indexers and SCIP
 # indexes are cached under bench/oracle/.cache/.
 set -euo pipefail
 
@@ -22,7 +24,7 @@ ARGS=()
 while [ $# -gt 0 ]; do
     case "$1" in
         --debug) PROFILE="debug" ;;
-        -h|--help) sed -n '2,16p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit 0 ;;
+        -h|--help) sed -n '2,18p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit 0 ;;
         *) ARGS+=("$1") ;;
     esac
     shift

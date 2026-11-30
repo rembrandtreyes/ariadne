@@ -338,6 +338,16 @@ pub enum HeritageKind {
     Extends,
     /// An interface or trait implementation.
     Implements,
+    /// A module whose methods the class gains as its own instance methods,
+    /// looked up after the class's own: Ruby `include`, a PHP `use` of a
+    /// trait.
+    Mixin,
+    /// Ruby `prepend`: a mixin looked up before the class's own methods.
+    Prepend,
+    /// Ruby `extend`: the module's instance methods become methods of the
+    /// object itself, which for a class are class methods.
+    #[serde(rename = "singleton_mixin")]
+    SingletonMixin,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

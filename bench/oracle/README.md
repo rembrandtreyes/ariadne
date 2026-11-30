@@ -8,11 +8,13 @@ bench/oracle/run.sh --gate     # exit 1 unless every target is met
 bench/oracle/run.sh --lang rust --json report.json
 bench/oracle/run.sh --set holdout   # or: --set blind
 bench/oracle/run.sh --set breadth   # C, C++, Kotlin, Swift; or: --set breadth-holdout
+bench/oracle/run.sh --set breadth-2 # Ruby, PHP; or: --set breadth-2-holdout
 bench/oracle/index_time.sh --gate   # index time against the pre-resolver commit
 ```
 
 Needs `cargo`, `git`, `python3`, `node`/`npm` and `rust-analyzer`
-(`rustup component add rust-analyzer`). The first run clones the pinned
+(`rustup component add rust-analyzer`); the other languages' sets need
+what their sections below list. The first run clones the pinned
 repositories and builds their compiler indexes; everything is cached under
 `bench/oracle/.cache/`.
 
@@ -21,8 +23,9 @@ repositories and builds their compiler indexes; everything is cached under
 For each repository in `repos.json`, pinned to a commit:
 
 1. A compiler-backed indexer builds a [SCIP](https://github.com/sourcegraph/scip)
-   index: `rust-analyzer scip`, `scip-typescript` or `scip-python`. This is
-   the oracle.
+   index: `rust-analyzer scip`, `scip-typescript` or `scip-python`, or for
+   the other languages one of the indexers or scripts described below.
+   This is the oracle.
 2. The `ariadne` binary under test indexes the same checkout.
 3. `oracle.py` compares the two, restricted to files the compiler indexed.
 
@@ -87,10 +90,108 @@ The repositories of the two sets were pinned before any of them was
 measured: `breadth` is lua, leveldb, moshi and swift-argument-parser;
 `breadth-holdout` is zlib, ninja, kotlinpoet and Ink.
 
+## Ruby and PHP
+
+| Language | The analyser's answer | Script | Needs |
+|---|---|---|---|
+| Ruby | Sorbet's, through `scip-ruby` 0.5.1, the gem from RubyGems | `ruby_index.py` | `ruby`, `gem` |
+| PHP | `scip-php` at commit `71a5b117ec4c` (Packagist `davidrjenni/scip-php`), installed from source with its locked dependencies | `php_index.py` | `php` 8.3, `composer` |
+
+`php_index.py` installs the repository's runtime dependencies at the
+versions `repos.json` pins and fails if Composer installs anything else.
+scip-php writes no extents, so the script adds to every function and
+method the extent nikic/php-parser gives it, the parser scip-php runs on.
+
+**What these indexes can vouch for.** Neither language says before it
+runs what a method call will run, and neither indexer guesses: each
+records a target only where its analysis knows the receiver's class.
+Sorbet, on Ruby without type signatures, knows `self` (written or not),
+a constant (`Rack::Utils.escape`, `Foo.new`), and a local variable
+assigned from `Foo.new`; it does not know what a method returns, nor an
+instance variable or a parameter. scip-php knows `$this`, `self::`,
+`static::`, `parent::`, a named class, a declared property type and a
+declared return type; it does not follow local variables or parameters.
+Where an index records nothing, the call is no oracle call site, and a
+link Ariadne makes there is counted "unverifiable", outside precision.
+So these figures say how Ariadne does on the calls a type checker can
+decide without annotations, and nothing about the others. On monolog
+1,175 of Ariadne's 3,735 linked sites are unverifiable, nearly all calls
+on typed parameters and local variables; on rack, 74 of 3,452; on Slim
+561 of 1,419; on liquid, 10 of 2,079.
+
+The rules that differ:
+
+- **Ruby: a method is called wherever its name is written**, with or
+  without parentheses (`obj.size`, `helper arg`), so every reference by
+  name is a call site. `Foo.new(…)` is a call of the `initialize` Sorbet
+  names there, and `x.size = 1` a call of the writer `size=`. An
+  operator, `[]`, and a call written by an alias (Sorbet names the
+  original: `merge!` is recorded as `update`) are not counted.
+- **One Ruby declaration can define several methods at one place**:
+  `attr_accessor :size` defines `size` and `size=`, and a method after
+  `module_function` is an instance method and a singleton method, which
+  Sorbet writes as two symbols at the `def`. A symbol is matched to the
+  definition of its own name, and the two symbols of a module function
+  are one definition.
+- **Minitest's spec DSL defines classes and methods**: Sorbet reads a
+  `describe` block as a class and `it`, `before`, `after` and `let`
+  blocks as its methods, named `<it 'description'>` and so on. A symbol is
+  matched to such a method by the description, because the position
+  Sorbet gives one is not always the string's (an `it` whose description
+  contains `::` is placed inside it).
+- **PHP's `new Foo`** is a reference to the class, judged like any link,
+  but no oracle call site, since a class is not a function.
+- **Three errors of the harness itself were found on first runs and
+  fixed**, none of them in the indexes:
+  - a trailing `!` was stripped from every callee name, as for a Rust
+    macro, so Ruby calls of `reload!` or `cache!` had no row (22 of
+    rack's first-run misses);
+  - a name written after `function` counted as a definition, as it
+    should after `def` in Python, so `use function json_decode;` made
+    PHP's `json_decode` a function of the repository (30 of monolog's
+    first-run call sites, of `json_decode`, `stripos` and `headers_list`);
+  - where no occurrence was at a call's column, the call was compared
+    with any occurrence of the same name on its line. In Ruby that can be
+    a variable or a keyword argument: Sorbet records nothing at the
+    writer in `ret.tags = tags`, only the parameter `tags` after it, and
+    in `load(parse_context: parse_context)` only the keyword. Six of
+    liquid's first-run links were judged against such references, or
+    against the reader where Ariadne recorded the writer of
+    `e.line_number ||= …`, and counted wrong. A Ruby or PHP call is now
+    compared only with the occurrence at its own column, and a writer
+    only with an occurrence of the writer; those six are unverifiable,
+    and so are eight of rack's links that had been counted correct by
+    the same fallback.
+
+`breadth-2` is rack and monolog, `breadth-2-holdout` liquid and Slim, all
+pinned before any was measured. What the first runs found, each fixed by
+a rule of the language with a failing test first:
+
+- **rack, 95.2% / 5.4%, monolog 98.7% / 31.4%**, measured with the
+  name-only resolver both languages had before. Ruby calls without
+  parentheses, and calls inside blocks and arguments, were not recorded
+  at all (3,189 of rack's 3,191 unlabelled misses had no row); a PHP
+  call inside another call's arguments had no row either (672 of
+  monolog's 762), and a call on an imported class was `external` (66).
+  The resolvers now follow constants, ancestors and receivers as
+  `docs/RESOLUTION.md` describes. Along the way rack showed that
+  Minitest's `it` blocks are methods (rack has 812) and see the local
+  variables of their `describe` block, that variables of sibling blocks
+  are separate, and that a class written in a `describe` block is named
+  where the block is.
+- **liquid, 99.6% / 74.9% (1 unlabelled)**. Its tests `include Liquid`
+  and then write `Template.parse`: a constant is looked up in the
+  ancestors of the class, modules included, which the resolver did for
+  superclasses only. The unlabelled miss was an accessor defined in
+  `class << self` inside a `Module.new` block, which made no method. The
+  six wrong links were the harness's (above). Its "Now" figure was taken
+  after these fixes, so it is no longer blind.
+- **Slim** passed as it stood: 100.0% / 100.0%.
+
 ## Repository sets
 
-`repos.json` pins eighteen repositories in six sets. Each was chosen before it
-was measured and none was swapped afterwards.
+`repos.json` pins twenty-two repositories in eight sets. Each was chosen
+before it was measured and none was swapped afterwards.
 
 | Set | Repositories | Role |
 |---|---|---|
@@ -101,9 +202,12 @@ was measured and none was swapped afterwards.
 | `bench-hard` | impeccable, tauri, uv | The hard track of the agent benchmark, at the commits it pins; first measured on 2026-11-30, after that benchmark ran |
 | `breadth` | lua, leveldb, moshi, swift-argument-parser | The targets for C, C++, Kotlin and Swift. Each resolver was developed against its repository |
 | `breadth-holdout` | zlib, ninja, kotlinpoet, Ink | First measured after its language met the targets |
+| `breadth-2` | rack, monolog | The targets for Ruby and PHP. Each resolver was developed against its repository |
+| `breadth-2-holdout` | liquid, Slim | First measured after both languages met the targets |
 
-Figures from 2026-11-29, and for just and axum from 2026-11-30, after
-calls inside `json!` bodies and functions passed by name were recorded
+Figures from 2026-11-29; for Ruby and PHP, and for just and axum, from
+2026-11-30, the latter after calls inside `json!` bodies and functions
+passed by name were recorded
 (`bench/oracle/run.sh --set <name>`), precision / recall of edges:
 
 | Repository | Language | First run | Now | Unlabelled misses now |
@@ -129,6 +233,10 @@ calls inside `json!` bodies and functions passed by name were recorded
 | ninja 1.12.1 | C++ | 99.1% / 88.8% (7 unlabelled) | 100.0% / 91.8% | 0 |
 | kotlinpoet 2.4.0 | Kotlin | 95.9% / 90.5% (1 unlabelled) | 99.8% / 95.2% | 0 |
 | Ink 0.6.0 | Swift | 100.0% / 99.0% | 100.0% / 99.0% | 0 |
+| rack 3.2.9 | Ruby | 95.2% / 5.4% (3,191 unlabelled) | 100.0% / 97.1% | 0 |
+| monolog 3.13.0 | PHP | 98.7% / 31.4% (762 unlabelled) | 100.0% / 100.0% | 0 |
+| liquid 5.14.0 | Ruby | 99.6% / 74.9% (1 unlabelled) | 100.0% / 98.9% | 0 |
+| Slim 4.16.0 | PHP | 100.0% / 100.0% | 100.0% / 100.0% | 0 |
 
 What the first runs on the four new holdouts found, each fixed by a rule
 of the language with a failing test first, none by anything named after

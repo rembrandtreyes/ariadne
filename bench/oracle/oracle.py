@@ -172,6 +172,19 @@ def ensure_scip(repo, checkout):
         import swift_index
 
         swift_index.build(checkout, out, repo["config"])
+    elif indexer.startswith("scip-ruby@"):
+        # Sorbet's resolution, through Sourcegraph's scip-ruby.
+        import ruby_index
+
+        if indexer != f"scip-ruby@{ruby_index.SCIP_RUBY_VERSION}":
+            sys.exit(f"{repo['name']}: ruby_index.py pins scip-ruby {ruby_index.SCIP_RUBY_VERSION}, not {indexer}")
+        ruby_index.build(checkout, out, repo["name"], repo["ref"].lstrip("v"))
+    elif indexer.startswith("scip-php@"):
+        import php_index
+
+        if not php_index.SCIP_PHP_COMMIT.startswith(indexer.split("@", 1)[1]):
+            sys.exit(f"{repo['name']}: php_index.py pins scip-php {php_index.SCIP_PHP_COMMIT}, not {indexer}")
+        php_index.build(checkout, out, repo)
     else:
         sys.exit(f"unknown indexer: {indexer}")
     return out
@@ -200,12 +213,21 @@ EXAMPLE_LIMIT = 40
 NOT_JUDGED = ("unverifiable", "oracle_contradicts_source")
 
 # Indexers that are scripts of this directory rather than installed tools.
-PRODUCERS = {"libclang": "clang_index", "scip-kotlinc": "kotlin_index", "swiftc": "swift_index"}
+PRODUCERS = {
+    "libclang": "clang_index",
+    "scip-kotlinc": "kotlin_index",
+    "swiftc": "swift_index",
+    "scip-ruby": "ruby_index",
+    "scip-php": "php_index",
+}
 
 DEFINITION_KEYWORD = re.compile(r"(?:\bdef|\bclass|\bfn|\bfunction\*?)\s+$")
 
 # `Type#property.get().`, `pkg/property.set().`: an accessor hangs off a term.
 _KOTLIN_ACCESSOR = re.compile(r"\.(?:get|set)\(\)\.$")
+
+# A Ruby method name as a call writes it; operators and `[]` are not names.
+_RUBY_METHOD_NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]*[?!]?")
 
 _TS_FUNCTION_INIT = re.compile(
     r"""^\s*(?::[^=]*?)?=\s*          # optional type annotation, then `=`
@@ -296,9 +318,13 @@ class Oracle:
                     continue
                 # Some indexers flag only the first of several definitions of
                 # one symbol (overload stubs, property setters). A name that
-                # follows `def` or `class` is a definition either way.
-                written_as_definition = occ.line < len(lines) and bool(
-                    DEFINITION_KEYWORD.search(lines[occ.line][: occ.col])
+                # follows `def` or `class` is a definition either way. Not in
+                # PHP, where scip-php flags every definition and a name after
+                # `use function` is imported.
+                written_as_definition = (
+                    language != "php"
+                    and occ.line < len(lines)
+                    and bool(DEFINITION_KEYWORD.search(lines[occ.line][: occ.col]))
                 )
                 if written_as_definition:
                     occ.roles |= scip.ROLE_DEFINITION
@@ -443,6 +469,15 @@ class Oracle:
         at a property. Those are not calls of a function by its name. A
         constructor is written as its class.
         """
+        if self.language == "ruby":
+            # Sorbet records the method a `+`, a `[]` or an alias runs at the
+            # text written there; only a name counts. `Foo.new(…)` runs
+            # `initialize`, and `x.size = 1` runs the writer `size=`.
+            text = self.text(path, occ.line, occ.col, occ.end_col)
+            name = scip.descriptor_name(key[1])
+            if not _RUBY_METHOD_NAME.fullmatch(text):
+                return False
+            return text == name or text + "=" == name or (text == "new" and name == "initialize")
         if self.language != "kotlin":
             return True
         text = self.text(path, occ.line, occ.col, occ.end_col).strip("`")
@@ -500,6 +535,10 @@ class Oracle:
 
     def call_position(self, path, occ):
         """Is the occurrence followed by an argument list?"""
+        if self.language == "ruby":
+            # A method is called wherever its name is written, with or
+            # without parentheses: `obj.size`, `helper arg`.
+            return True
         tail = self.after(path, occ.end_line, occ.end_col, 200)
         stripped = tail.lstrip(" \t")
         if stripped.startswith("("):
@@ -664,7 +703,7 @@ def char_index(line, offset, codec):
 
 
 class Ariadne:
-    def __init__(self, db_path):
+    def __init__(self, db_path, language=None):
         conn = sqlite3.connect(db_path)
         call_cols = {row[1] for row in conn.execute("PRAGMA table_info(calls)")}
         self.has_col = "col" in call_cols
@@ -692,7 +731,7 @@ class Ariadne:
                     "path": row[1],
                     "line": row[2] - 1,
                     "col": row[3],
-                    "name": last_segment(row[4]),
+                    "name": last_segment(row[4], language),
                     "caller": row[5],
                     "callee": row[6],
                     "resolution": row[7],
@@ -702,8 +741,9 @@ class Ariadne:
         conn.close()
 
 
-def last_segment(callee_name):
-    name = callee_name.rstrip("!")
+def last_segment(callee_name, language=None):
+    # A trailing `!` marks a Rust macro; in Ruby it is part of the name.
+    name = callee_name if language == "ruby" else callee_name.rstrip("!")
     for sep in ("::", ".", "->"):
         if sep in name:
             name = name.rsplit(sep, 1)[-1]
@@ -725,6 +765,11 @@ def map_symbols(oracle, ariadne):
         def_lines = [d[0] for d in defs]
         for record in records:
             lo = bisect.bisect_left(def_lines, record["start"] - 1)
+            if oracle.language == "ruby":
+                key = _ruby_definition(oracle, path, defs, lo, record)
+                if key is not None:
+                    sym_to_key[record["id"]] = key
+                continue
             for i in range(lo, len(defs)):
                 dline, dcol, dend, key, _enclosing = defs[i]
                 if dline > record["end"] - 1:
@@ -739,6 +784,75 @@ def map_symbols(oracle, ariadne):
                     sym_to_key[record["id"]] = key
                     break
     return sym_to_key
+
+
+def _ruby_definition(oracle, path, defs, lo, record):
+    """The SCIP definition a Ruby symbol of Ariadne's stands for.
+
+    One declaration can define several methods at the same position:
+    `attr_accessor :size` defines `size` and `size=`. The symbol's own name
+    decides between them. A definition may also be written as a literal:
+    `let(:name) { … }`, `it "does x" do … end`; its name is the literal's
+    content.
+    """
+    written_match = None
+    for i in range(lo, len(defs)):
+        dline, dcol, dend, key, _enclosing = defs[i]
+        if dline > record["end"] - 1:
+            break
+        if _ruby_name(key[1]) == record["name"]:
+            return key
+        written = _unquote(oracle.text(path, dline, dcol, dend))
+        if written_match is None and written == record["name"]:
+            written_match = key
+    return written_match
+
+
+def _unquote(text):
+    """`:name` → `name`, `"a b"` → `a b`."""
+    text = text[1:] if text.startswith(":") else text
+    if len(text) >= 2 and text[0] == text[-1] and text[0] in "'\"":
+        return text[1:-1]
+    return text
+
+
+def _ruby_name(symbol):
+    """The name a Ruby symbol's last descriptor gives its definition.
+
+    Sorbet names the methods Minitest's DSL defines after the block:
+    `<it 'does x'>`, `<before>`; the name is the description. A name with
+    spaces is written in backticks, so it is read up to the backtick that
+    opens it, not to the last space.
+    """
+    tail = symbol.rstrip(".#").removesuffix("()")
+    if tail.endswith("`"):
+        start = len(tail) - 1
+        while True:
+            start = tail.rfind("`", 0, start)
+            if start <= 0 or tail[start - 1] != "`":
+                break
+            start -= 1
+        name = tail[start + 1 : -1].replace("``", "`")
+    else:
+        name = scip.descriptor_name(symbol)
+    match = re.fullmatch(r"<(?:it|describe) '(.*)'>", name, re.S)
+    if match:
+        return match.group(1)
+    if name in ("<before>", "<after>"):
+        return name[1:-1]
+    return name
+
+
+def same_definition(oracle, key_a, key_b):
+    """Two symbols the index defines at one position, under one name.
+
+    Ruby's `module_function` makes a module's method both an instance
+    method and a singleton method; Sorbet writes both at the `def`.
+    """
+    if oracle.language != "ruby" or scip.descriptor_name(key_a[1]) != scip.descriptor_name(key_b[1]):
+        return False
+    places = oracle.definitions.get(key_a, ())
+    return bool(places) and any(place in places for place in oracle.definitions.get(key_b, ()))
 
 
 def constructor_equivalent(oracle_key, ariadne_key):
@@ -794,10 +908,29 @@ def compare(oracle, ariadne):
 
     def oracle_refs_at(call):
         """Oracle occurrences that could be the callee name of this call."""
-        here = [r for r in refs.get((call["path"], call["line"]), ()) if r[2] == call["name"]]
+        name = call["name"]
+
+        def written_here(ref):
+            if ref[2] == name:
+                return True
+            # A Ruby writer, `x.size = 1`, is written without its `=`; the
+            # occurrence there must be of the writer, not of a reader or a
+            # variable of that name.
+            return (
+                oracle.language == "ruby"
+                and len(name) > 1
+                and name.endswith("=")
+                and ref[2] == name[:-1]
+                and _ruby_name(ref[1][1]) == name
+            )
+
+        here = [r for r in refs.get((call["path"], call["line"]), ()) if written_here(r)]
         if call["col"] is not None:
             exact = [r for r in here if r[0] == call["col"]]
-            if exact:
+            # In Ruby and PHP the index and Ariadne both place a call at its
+            # name, and a keyword argument or a variable on the same line can
+            # share the name: only the occurrence at the call is the call.
+            if exact or oracle.language in ("ruby", "php"):
                 return exact
         return here
 
@@ -842,7 +975,9 @@ def compare(oracle, ariadne):
         edges_judged.add(edge)
         verdict = None
         for col, key, _text, occ in candidates:
-            if target_key is not None and (key == target_key or constructor_equivalent(key, target_key)):
+            if target_key is not None and (
+                key == target_key or constructor_equivalent(key, target_key) or same_definition(oracle, key, target_key)
+            ):
                 expected_caller = oracle.enclosing_function(call["path"], occ.line, occ.col)
                 if caller_key(call) == expected_caller:
                     verdict = "correct"
@@ -905,7 +1040,11 @@ def compare(oracle, ariadne):
             if verdict is not None:
                 label = f"linked:{verdict}"
             else:
-                rows = [r for r in rows_at.get((path, occ.line), ()) if r["name"] == name]
+                rows = [
+                    r
+                    for r in rows_at.get((path, occ.line), ())
+                    if r["name"] == name or (oracle.language == "ruby" and r["name"] == name + "=")
+                ]
                 exact = [r for r in rows if r["col"] == occ.col]
                 rows = exact or rows
                 label = rows[0]["resolution"] if rows else "no_row"
@@ -1010,7 +1149,10 @@ def main():
     parser.add_argument("--binary", required=True, help="path to the ariadne binary under test")
     parser.add_argument("--lang", help="comma-separated languages (default: all in the set)")
     parser.add_argument(
-        "--set", default="gate", help="repository set: gate, holdout, blind, bench, bench-hard, breadth or breadth-holdout"
+        "--set",
+        default="gate",
+        help="repository set: gate, holdout, blind, bench, bench-hard, breadth, breadth-holdout, "
+        "breadth-2 or breadth-2-holdout",
     )
     parser.add_argument("--gate", action="store_true", help="exit 1 unless every target is met")
     parser.add_argument("--json", help="write the full report, with examples, to this file")
@@ -1034,7 +1176,7 @@ def main():
         scip_path = ensure_scip(repo, checkout)
         db_path, seconds = run_ariadne(binary, checkout)
         oracle = Oracle(checkout, scip_path, repo["language"])
-        ariadne = Ariadne(db_path)
+        ariadne = Ariadne(db_path, repo["language"])
         report = compare(oracle, ariadne)
         if report["tie_break_links"] is None:
             report["tie_break_links"] = legacy_tie_breaks(db_path)
