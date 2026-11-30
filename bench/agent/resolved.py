@@ -15,6 +15,7 @@ harness's SCIP model. No tool under test takes part.
 import argparse
 import json
 import os
+import re
 import subprocess
 import sys
 
@@ -27,6 +28,11 @@ import oracle as oracle_module  # noqa: E402
 import scip  # noqa: E402
 
 INDEXERS = {"rust": ["rust-analyzer", "scip", "."]}
+# The compiler check's own TypeScript indexer and version (bench/oracle).
+TYPESCRIPT_INDEXER = "@sourcegraph/scip-typescript@0.6.2"
+# Languages the text reader of keys.py reads. For the others, what text
+# search finds is measured on the source directly (`TextSearch`).
+TEXT_READ = ("rust", "python")
 
 
 def scip_path(repo):
@@ -38,11 +44,31 @@ def ensure_scip(repo):
     path = scip_path(repo)
     if os.path.exists(path):
         return path
-    command = INDEXERS.get(repo["language"])
+    checkout = common.ensure_checkout(repo)
+    if repo["language"] in oracle_module.ECMA:
+        # The type checker needs the repository's packages installed.
+        for step in repo.get("prepare", []):
+            subprocess.run(step, cwd=checkout, check=True)
+        binary = oracle_module.ensure_node_tool(TYPESCRIPT_INDEXER)
+        command = [binary, "index", repo.get("project", "tsconfig.json"), "--output", "index.scip"]
+    else:
+        command = INDEXERS.get(repo["language"])
     if command is None:
         sys.exit(f"no compiler indexer configured for {repo['language']}")
-    checkout = common.ensure_checkout(repo)
-    subprocess.run(command, cwd=checkout, check=True)
+    # Files the indexer needs that the repository does not ship, such as a
+    # project that also covers its scripts. Gone again before any agent
+    # reads the checkout.
+    written = []
+    for name, content in repo.get("write", {}).items():
+        target = os.path.join(checkout, name)
+        with open(target, "w") as handle:
+            handle.write(content)
+        written.append(target)
+    try:
+        subprocess.run(command, cwd=checkout, check=True)
+    finally:
+        for target in written:
+            os.remove(target)
     os.makedirs(os.path.dirname(path), exist_ok=True)
     os.replace(os.path.join(checkout, "index.scip"), path)
     return path
@@ -61,6 +87,9 @@ class Compiler:
                 if self.oracle.function_like(key):
                     self.where.setdefault(key, (path, self.oracle.text(path, line, col, end), line + 1))
         self.callers = {}
+        # Calls written outside any named function: at the top of a file, or
+        # in an anonymous callback such as a test's `it(…, () => …)`.
+        self.unplaced = {}
         for path, doc in self.oracle.docs.items():
             for occ in doc.occurrences:
                 if occ.is_definition or not occ.symbol or occ.roles & scip.ROLE_IMPORT:
@@ -71,6 +100,8 @@ class Compiler:
                 caller = self.oracle.enclosing_function(path, occ.line, occ.col)
                 if caller in self.where and caller != key:
                     self.callers.setdefault(key, set()).add(caller)
+                elif caller not in self.where:
+                    self.unplaced.setdefault(key, []).append(path)
 
     def ambiguous(self):
         """Function symbols the compiler index defines in more than one place.
@@ -122,22 +153,91 @@ class Compiler:
 
 
 def test_functions(repo):
-    """(path, name, line) of every test function, from the text reader."""
+    """(path, name, line) of every test function, from the text reader.
+
+    A language the reader does not read has none: its tests are not asked
+    about.
+    """
+    if repo["language"] not in TEXT_READ:
+        return set()
     index = keys.load_index(repo)
     return {(f.path, f.name, f.start) for f in index.functions if f.is_test}
+
+
+# Strings and comments of JavaScript and TypeScript, blanked before calls
+# are searched for. Template literals stay: their `${…}` holds code.
+_ECMA_SKIP = re.compile(r'"(?:\\.|[^"\\\n])*"|\'(?:\\.|[^\'\\\n])*\'|//[^\n]*|/\*.*?\*/', re.S)
+
+
+class TextSearch:
+    """What text search sees, for a language the text reader does not read.
+
+    `by_name` counts the compiler's own function definitions of each name.
+    `callers(name)` is every function in which the name is written as a
+    call, `name(` or `.name(`, whatever it resolves to.
+    """
+
+    def __init__(self, repo, compiler):
+        self.compiler = compiler
+        self.by_name = {}
+        for symbol, (_path, name, _line) in compiler.where.items():
+            self.by_name.setdefault(name, []).append(symbol)
+        self.sources = {}
+        checkout = common.checkout_path(repo)
+        for path in compiler.oracle.docs:
+            try:
+                with open(os.path.join(checkout, path), encoding="utf-8") as handle:
+                    text = handle.read()
+            except (OSError, UnicodeDecodeError):
+                continue
+            blank = lambda m: re.sub(r"[^\n]", " ", m.group(0))  # noqa: E731
+            self.sources[path] = _ECMA_SKIP.sub(blank, text)
+        self._callers = {}
+
+    def callers(self, name):
+        if name not in self._callers:
+            pattern = re.compile(r"(?<![\w$])" + re.escape(name) + r"\s*(?:<[^<>()]*>)?\(")
+            found = set()
+            for path, text in self.sources.items():
+                for match in pattern.finditer(text):
+                    line = text.count("\n", 0, match.start())
+                    col = match.start() - (text.rfind("\n", 0, match.start()) + 1)
+                    caller = self.compiler.oracle.enclosing_function(path, line, col)
+                    if caller in self.compiler.where:
+                        found.add(caller)
+            self._callers[name] = found
+        return self._callers[name]
 
 
 def is_test(compiler, tests, symbol):
     return compiler.where[symbol] in tests
 
 
+def ecma_test_path(path):
+    """A test file or directory of a JavaScript or TypeScript repository."""
+    base = os.path.basename(path)
+    wrapped = "/" + path
+    return (
+        ".test." in base
+        or ".spec." in base
+        or "/__tests__/" in wrapped
+        or "/e2e/" in wrapped
+        or "/tests/" in wrapped
+        or "/test/" in wrapped
+    )
+
+
 def compute_key(compiler, task, tests):
     target = compiler.key_at(task["file"], task["target"], task.get("line"))
     kind = task["type"]
+    if task.get("scope") == "outside-tests":
+        kept = lambda symbols: {s for s in symbols if not ecma_test_path(compiler.where[s][0])}  # noqa: E731
+    else:
+        kept = lambda symbols: symbols  # noqa: E731
     if kind == "callers":
-        return compiler.describe(compiler.callers_of(target))
+        return compiler.describe(kept(compiler.callers_of(target)))
     if kind == "impact":
-        return compiler.describe(compiler.within(target, task.get("hops")))
+        return compiler.describe(kept(compiler.within(target, task.get("hops"))))
     if kind == "tests":
         reached = compiler.within(target, 2)
         return compiler.describe({s for s in reached if is_test(compiler, tests, s)})
@@ -156,8 +256,8 @@ def names_called_in_macros(repo):
     definition to the functions that macro generates, so a target reached
     that way would have callers the key cannot list.
     """
-    import re
-
+    if repo["language"] != "rust":
+        return set()
     checkout = common.checkout_path(repo)
     found = set()
     for path in common.tracked_files(checkout):
@@ -183,17 +283,23 @@ def names_called_in_macros(repo):
     return found
 
 
-def plain_symbol(symbol):
+def plain_symbol(symbol, language="rust"):
     """An inherent method or a free function: not a trait's or a trait impl's.
 
     `…/impl#[Type]name().` is inherent, `…/impl#[Type][Trait]name().` is a
     trait implementation, `…/Trait#name().` a trait's own method. Calls
     through a trait resolve to the trait, so those have no caller list a
     reader would agree on.
+
+    In JavaScript and TypeScript, a function of a module only: a call
+    through an interface resolves to the interface's member, not to the
+    class method that implements it.
     """
     descriptors = symbol.split(" ", 4)[-1]
     if "#" not in descriptors:
         return True
+    if language in oracle_module.ECMA:
+        return False
     return "impl#[" in descriptors and "][" not in descriptors
 
 
@@ -268,7 +374,13 @@ def propose_hard(repo):
     in its hash order; `chosen` takes the first few of each.
     """
     compiler = Compiler(repo)
-    index = keys.load_index(repo)
+    language = repo["language"]
+    if language in TEXT_READ:
+        index = keys.load_index(repo)
+        by_text = lambda name: text_callers(index, name)  # noqa: E731
+    else:
+        index = TextSearch(repo, compiler)
+        by_text = index.callers
     tests = test_functions(repo)
     in_macros = names_called_in_macros(repo)
 
@@ -276,16 +388,30 @@ def propose_hard(repo):
         return not any(compiler.where[s][1] in in_macros for s in symbols)
 
     ambiguous = compiler.ambiguous()
+    ecma = language in oracle_module.ECMA
 
     def placed(symbols):
-        """Every one of these functions has a single definition site."""
-        return not (set(symbols) & ambiguous)
+        """Every one of these functions has a single definition site.
+
+        In JavaScript and TypeScript, also: every call to it is written
+        inside a named function, so the key can list every caller.
+        """
+        symbols = set(symbols)
+        if ecma and any(compiler.unplaced.get(s) for s in symbols):
+            return False
+        return not (symbols & ambiguous)
+
+    def in_tests(path):
+        base = os.path.basename(path)
+        if "/tests/" in "/" + path or "test" in base:
+            return True
+        return ecma and (".spec." in base or "/e2e/" in "/" + path or "/__tests__/" in path)
 
     colliding = []
     for symbol, (path, name, _line) in compiler.where.items():
-        if scip.is_local(symbol[1]) or not plain_symbol(symbol[1]):
+        if scip.is_local(symbol[1]) or not plain_symbol(symbol[1], language):
             continue
-        if is_test(compiler, tests, symbol) or "/tests/" in "/" + path or "test" in os.path.basename(path):
+        if is_test(compiler, tests, symbol) or in_tests(path):
             continue
         if len(index.by_name.get(name, ())) >= HARD_MIN_DEFINITIONS:
             colliding.append(symbol)
@@ -297,11 +423,11 @@ def propose_hard(repo):
     for symbol in ordered("callers"):
         name = compiler.where[symbol][1]
         callers = compiler.callers_of(symbol)
-        by_text = len(text_callers(index, name))
+        written = len(by_text(name))
         files = len({compiler.where[s][0] for s in callers})
-        sized = 10 <= len(callers) <= 40 and files >= 4 and by_text >= 2 * len(callers)
+        sized = 10 <= len(callers) <= 40 and files >= 4 and written >= 2 * len(callers)
         if sized and clear_of_macros({symbol}) and placed({symbol} | callers):
-            out["callers"].append((symbol, {"callers": len(callers), "files": files, "by_text": by_text}))
+            out["callers"].append((symbol, {"callers": len(callers), "files": files, "by_text": written}))
     for symbol in ordered("impact"):
         direct = compiler.callers_of(symbol)
         if not 3 <= len(direct) <= 15:
@@ -364,17 +490,143 @@ def hard_tasks(repo, skip=()):
     return tasks, {kind: len(rows) for kind, rows in proposed.items()}
 
 
+# --------------------------------------------------------------------------
+# Fresh code: a repository no model has read
+# --------------------------------------------------------------------------
+
+# Fixed before any agent ran on such a repository. An application has
+# fewer and smaller call trees than the libraries of the hard track, and its
+# tests call from anonymous callbacks (`it("…", () => …)`) that have no name
+# to list. So the questions are about callers outside tests, and the sizes
+# are an application's.
+FRESH_PER_KIND = (("callers", 4), ("impact", 2))
+
+
+def propose_fresh(repo):
+    """Targets of a JavaScript or TypeScript application, by fixed criteria.
+
+    Every candidate is a function of a module outside the tests, defined
+    once, and every call to it outside the tests is written inside a named
+    function. Candidates come in their hash order.
+    """
+    compiler = Compiler(repo)
+    language = repo["language"]
+    if language not in oracle_module.ECMA:
+        sys.exit("the fresh-code criteria are for JavaScript and TypeScript")
+    text = TextSearch(repo, compiler)
+    ambiguous = compiler.ambiguous()
+
+    def outside(symbols):
+        return {s for s in symbols if not ecma_test_path(compiler.where[s][0])}
+
+    def placed(symbols):
+        for symbol in symbols:
+            if symbol in ambiguous:
+                return False
+            if any(not ecma_test_path(path) for path in compiler.unplaced.get(symbol, ())):
+                return False
+        return True
+
+    pool = [
+        symbol
+        for symbol, (path, _name, _line) in compiler.where.items()
+        if not scip.is_local(symbol[1])
+        and plain_symbol(symbol[1], language)
+        and not ecma_test_path(path)
+    ]
+
+    def ordered(kind):
+        return sorted(pool, key=lambda s: keys.rank(repo["name"], f"fresh-{kind}", s[1]))
+
+    def facts(symbol, callers):
+        name = compiler.where[symbol][1]
+        written = outside(text.callers(name))
+        return {
+            "definitions_of_the_name": len(text.by_name.get(name, ())),
+            "written_as_a_call_in": len(written),
+        }
+
+    out = {"callers": [], "impact": []}
+    for symbol in ordered("callers"):
+        callers = outside(compiler.callers_of(symbol))
+        files = len({compiler.where[s][0] for s in callers})
+        if 6 <= len(callers) <= 30 and files >= 3 and placed({symbol} | callers):
+            out["callers"].append((symbol, {"callers": len(callers), "files": files, **facts(symbol, callers)}))
+    for symbol in ordered("impact"):
+        direct = outside(compiler.callers_of(symbol))
+        if not 3 <= len(direct) <= 15:
+            continue
+        everything = outside(compiler.within(symbol, None))
+        two = outside(compiler.within(symbol, 2))
+        sized = 10 <= len(everything) <= 60 and len(everything) > len(two)
+        if sized and placed({symbol} | everything):
+            out["impact"].append(
+                (symbol, {"direct": len(direct), "two": len(two), "all": len(everything), **facts(symbol, direct)})
+            )
+    return compiler, out
+
+
+def fresh_tasks(repo):
+    """The fresh-code tasks of one repository, with their compiler keys."""
+    compiler, proposed = propose_fresh(repo)
+    used, tasks = set(), []
+    for kind, wanted in FRESH_PER_KIND:
+        taken = 0
+        for symbol, facts in proposed[kind]:
+            if taken >= wanted:
+                break
+            if symbol in used:
+                continue
+            used.add(symbol)
+            taken += 1
+            path, name, line = compiler.where[symbol]
+            task = {
+                "id": f"{repo['name']}-{kind}-fresh-{taken}",
+                "repo": repo["name"],
+                "type": kind,
+                "track": "fresh",
+                "keyed_by": "compiler",
+                "scope": "outside-tests",
+                "target": name,
+                "file": path,
+                "review": facts,
+            }
+            if facts.get("definitions_of_the_name", 1) > 1:
+                task["line"] = line
+            if kind == "impact":
+                task["hops"] = None
+            task["key"] = compute_key(compiler, task, set())
+            tasks.append(task)
+    return tasks, {kind: len(rows) for kind, rows in proposed.items()}
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     sub = parser.add_subparsers(dest="command", required=True)
     p = sub.add_parser("propose", help="list candidate targets in their fixed order")
     p.add_argument("--repo", required=True)
     p.add_argument("--hard", action="store_true", help="the hard track's criteria")
+    p.add_argument("--fresh", action="store_true", help="the fresh-code criteria, written to tasks.json")
     p = sub.add_parser("key", help="print the key of one task")
     p.add_argument("--task", required=True)
     sub.add_parser("check", help="recompute every compiler-keyed key and compare")
     args = parser.parse_args()
 
+    if args.command == "propose" and args.fresh:
+        (repo,) = common.load_repos([args.repo])
+        tasks, counts = fresh_tasks(repo)
+        print(f"candidates: {counts}")
+        for task in tasks:
+            print(f"  {task['id']:<28} {task['review']}  key: {len(task['key'])}")
+        path = os.path.join(common.HOME, "tasks.json")
+        with open(path) as handle:
+            existing = json.load(handle)
+        kept = [t for t in existing["tasks"] if t["repo"] != repo["name"] or t.get("track") != "fresh"]
+        with open(path, "w") as handle:
+            json.dump({"tasks": kept + tasks}, handle, indent=1)
+            handle.write("\n")
+        print(f"written to {path}")
+        return
     if args.command == "propose" and args.hard:
         (repo,) = common.load_repos([args.repo])
         tasks, counts = hard_tasks(repo)
@@ -390,7 +642,7 @@ def main():
                 print("  ", row)
         return
 
-    with open(os.path.join(HERE, "tasks.json")) as handle:
+    with open(os.path.join(common.HOME, "tasks.json")) as handle:
         tasks = [t for t in json.load(handle)["tasks"] if t.get("keyed_by") == "compiler"]
     repos = {repo["name"]: repo for repo in common.load_repos()}
     compilers, test_sets = {}, {}

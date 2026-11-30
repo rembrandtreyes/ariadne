@@ -726,6 +726,52 @@ tests, before the figures above were taken:
 Limits: renames only, Rust only, six references per rename, and a
 reference left behind alone, which is the easiest case to see.
 
+## Fresh code: repositories no model has read
+
+Every repository above is public, and a model may have read it in
+training. The fresh-code track asks the same questions of code that is not
+published, so no answer can come from memory. Its results belong to the
+repository's owner and are not published here; what is published is how
+the tasks are drawn, so a run can be repeated on any repository.
+
+**Running it on an unpublished repository.** Point `ARIADNE_BENCH_HOME` at
+a directory of its own holding a `repos.json` (the repository, with a
+`url` that may be a local path, its pinned `commit`, and `prepare` steps
+that install its packages for the type checker) and a `tasks.json`. The
+checkouts, compiler indexes, results and agent transcripts all stay in
+that directory. Runs are still counted in this directory's ledger, under
+the shared budget, with the repository and task left out of the entry.
+
+    export ARIADNE_BENCH_HOME=/path/to/private-bench
+    python3 bench/agent/resolved.py propose --repo NAME --fresh   # writes tasks.json
+    python3 bench/agent/harness.py prepare --repos NAME --arms grep ariadne
+    python3 bench/agent/harness.py run --run-id fresh-1 --arms grep ariadne
+
+**How the tasks are drawn** (JavaScript and TypeScript; fixed before the
+first run of the track). An application has fewer and smaller call trees
+than the libraries of the hard track, and its tests call from anonymous
+callbacks (`it("…", () => …)`) that have no name to list, so:
+
+- The pool is the functions of a module (not members of a class or an
+  interface: a call through an interface resolves to the interface),
+  outside test code, defined once in the compiler index, with every call
+  to them outside the tests written inside a named function.
+- Test code is files named `*.test.*` or `*.spec.*` and anything under a
+  `__tests__`, `e2e`, `test` or `tests` directory. The question says so,
+  and asks for callers outside it; the key leaves it out.
+- Four callers tasks: 6 to 30 callers in 3 or more files. Two impact tasks,
+  any chain: 3 to 15 direct callers, 10 to 60 in all, more than within two
+  calls. Candidates are taken in the hash order of `keys.rank`.
+- Keys come from scip-typescript, the compiler check's indexer and version.
+  A `write` entry in `repos.json` adds files the indexer needs, such as a
+  project that also covers the repository's scripts; they are removed
+  before any agent reads the checkout. Code outside the type checker's
+  project (Deno functions, for one) is not in the key, so check by text
+  search that no key function is called from there.
+
+`test_resolved.py` checks the drawing and the keys without a compiler
+index.
+
 ## What these runs do not call for
 
 Three things other tools in this field have, which Ariadne does not, were

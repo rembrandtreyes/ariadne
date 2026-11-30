@@ -718,18 +718,7 @@ class Oracle:
         tail = self.after(path, occ.end_line, occ.end_col, 200)
         stripped = tail.lstrip(" \t")
         if stripped.startswith("("):
-            if self.language in ECMA:
-                # `name(params) { … }` in an object literal defines a method;
-                # the compiler reports it as a reference to the interface
-                # member it implements.
-                long_tail = self.after(path, occ.end_line, occ.end_col, 2000)
-                start = long_tail.index("(")
-                end = _balanced(long_tail, start, "(", ")")
-                if end > 0:
-                    rest = long_tail[end:].split("\n", 1)[0]
-                    if rest.lstrip().startswith("{") or re.match(r"\s*:[^;=?]*\{\s*$", rest):
-                        return False
-            return True
+            return not (self.language in ECMA and self._ecma_method_definition(path, occ))
         if self.language == "rust":
             match = re.match(r"\s*::\s*<", tail)
             if match:
@@ -758,8 +747,31 @@ class Oracle:
             if stripped.startswith("<"):
                 offset = len(tail) - len(stripped)
                 end = _balanced(tail, offset, "<", ">")
-                return end > 0 and tail[end:].lstrip(" \t").startswith("(")
+                if end > 0 and tail[end:].lstrip(" \t").startswith("("):
+                    return not self._ecma_method_definition(path, occ)
         return False
+
+    def _ecma_method_definition(self, path, occ):
+        """Does a method of an object literal start here?
+
+        `name(params) { … }` and `name<T>(params) { … }` in an object literal
+        define a method; the compiler reports the name as a reference to the
+        interface member it implements.
+        """
+        tail = self.after(path, occ.end_line, occ.end_col, 2000)
+        start = len(tail) - len(tail.lstrip(" \t"))
+        if tail.startswith("<", start):
+            start = _balanced(tail, start, "<", ">")
+            if start <= 0:
+                return False
+            start += len(tail[start:]) - len(tail[start:].lstrip(" \t"))
+        if not tail.startswith("(", start):
+            return False
+        end = _balanced(tail, start, "(", ")")
+        if end <= 0:
+            return False
+        rest = tail[end:].split("\n", 1)[0]
+        return bool(rest.lstrip().startswith("{") or re.match(r"\s*:[^;=?]*\{\s*$", rest))
 
     def _initializer_range(self, path, line, col, declared=False):
         """Extent of `name = (…) => { … }` when the indexer gives no range.

@@ -225,5 +225,51 @@ class Keys(unittest.TestCase):
         self.assertFalse(by_name["helper_one"][0].is_test)
 
 
+class Prompt(unittest.TestCase):
+    repo = {"name": "app", "ref": "v1", "language": "typescript"}
+
+    def test_fresh_code_asks_for_callers_outside_tests_and_any_chain(self):
+        task = {"type": "impact", "target": "f", "file": "src/a.ts", "track": "fresh", "scope": "outside-tests"}
+        prompt = harness.prompt_for(task, self.repo)
+        self.assertIn("directly or through any chain of calls", prompt)
+        self.assertIn("Leave out test code", prompt)
+        self.assertIn("`__tests__`", prompt)
+
+    def test_other_tasks_do_not_mention_test_code(self):
+        task = {"type": "callers", "target": "f", "file": "src/a.rs"}
+        self.assertNotIn("Leave out test code", harness.prompt_for(task, self.repo))
+
+
+class Ledger(unittest.TestCase):
+    def setUp(self):
+        import tempfile
+
+        self.directory = tempfile.TemporaryDirectory()
+        self.saved = harness.LEDGER, harness.common.PRIVATE
+        harness.LEDGER = os.path.join(self.directory.name, "results", "ledger.json")
+
+    def tearDown(self):
+        harness.LEDGER, harness.common.PRIVATE = self.saved
+        self.directory.cleanup()
+
+    def entries(self):
+        import json
+
+        with open(harness.LEDGER) as handle:
+            return json.load(handle)["runs"]
+
+    def test_the_budget_counts_every_run_and_refuses_past_it(self):
+        harness.common.PRIVATE = False
+        self.assertTrue(harness.spend("r", "grep__a__haiku", 2))
+        self.assertTrue(harness.spend("r", "grep__b__haiku", 2))
+        self.assertFalse(harness.spend("r", "grep__c__haiku", 2))
+        self.assertEqual([e["what"] for e in self.entries()], ["grep__a__haiku", "grep__b__haiku"])
+
+    def test_a_run_on_an_unpublished_repository_is_counted_without_its_name(self):
+        harness.common.PRIVATE = True
+        self.assertTrue(harness.spend("private-1", "grep__secret-callers-1__haiku", 5))
+        self.assertEqual(self.entries(), [{"run": "private-1", "what": harness.UNPUBLISHED}])
+
+
 if __name__ == "__main__":
     unittest.main()

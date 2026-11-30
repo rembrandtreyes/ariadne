@@ -8,11 +8,16 @@ import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(os.path.dirname(HERE))
-CACHE = os.path.join(HERE, ".cache")
+# A benchmark of repositories that are not published lives in a directory of
+# its own, named by ARIADNE_BENCH_HOME: its repos.json, tasks.json, results
+# and cache. Unset, the published benchmark of this directory.
+HOME = os.path.abspath(os.environ.get("ARIADNE_BENCH_HOME") or HERE)
+PRIVATE = HOME != HERE
+CACHE = os.path.join(HOME, ".cache")
 
 
 def load_repos(names=None):
-    with open(os.path.join(HERE, "repos.json")) as handle:
+    with open(os.path.join(HOME, "repos.json")) as handle:
         repos = json.load(handle)["repos"]
     if names:
         wanted = set(names)

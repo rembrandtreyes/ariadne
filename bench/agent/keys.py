@@ -555,7 +555,7 @@ def main():
             print("  ", row)
         return
 
-    with open(os.path.join(HERE, "tasks.json")) as handle:
+    with open(os.path.join(common.HOME, "tasks.json")) as handle:
         # Compiler-keyed tasks are recomputed by resolved.py.
         tasks = [t for t in json.load(handle)["tasks"] if t.get("keyed_by") != "compiler"]
     repos = {repo["name"]: repo for repo in common.load_repos()}

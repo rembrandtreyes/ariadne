@@ -72,7 +72,7 @@ def main():
     checkout = common.checkout_path(repo)
     compiler = Compiler(checkout, args.scip, repo["language"])
     index = keys.load_index(repo)
-    with open(os.path.join(HERE, "tasks.json")) as handle:
+    with open(os.path.join(common.HOME, "tasks.json")) as handle:
         tasks = [t for t in json.load(handle)["tasks"] if t["repo"] == repo["name"]]
 
     failed = 0

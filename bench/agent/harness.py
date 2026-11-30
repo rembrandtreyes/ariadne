@@ -28,9 +28,12 @@ sys.path.insert(0, HERE)
 import common  # noqa: E402
 import keys  # noqa: E402
 
-RESULTS = os.path.join(HERE, "results")
+RESULTS = os.path.join(common.HOME, "results")
 TOOLS = os.path.join(common.CACHE, "tools")
-LEDGER = os.path.join(RESULTS, "ledger.json")
+# One ledger for every run, published or not, so the budget holds across
+# both. A run on an unpublished repository is entered without its name.
+LEDGER = os.path.join(HERE, "results", "ledger.json")
+UNPUBLISHED = "a task on an unpublished repository"
 BUILTIN_TOOLS = "Read,Grep,Glob,ToolSearch"
 MAX_TURNS = 40
 RUN_TIMEOUT_SECONDS = 900
@@ -66,6 +69,12 @@ QUESTIONS = {
     ),
     "string": "Which file contains the exact text `{needle}`?",
 }
+# Callers outside the tests: a test's calls sit in anonymous callbacks with
+# no function name to list.
+OUTSIDE_TESTS = (
+    " Leave out test code: files named `*.test.*` or `*.spec.*`, and anything under a "
+    "`__tests__`, `e2e`, `test` or `tests` directory."
+)
 TEST_RULE = {
     "rust": "functions marked `#[test]`",
     "python": "functions whose name starts with `test`, in test modules",
@@ -90,8 +99,8 @@ ITEM = {
 }
 
 
-def load_json(name):
-    with open(os.path.join(HERE, name)) as handle:
+def load_json(name, directory=HERE):
+    with open(os.path.join(directory, name)) as handle:
         return json.load(handle)
 
 
@@ -101,7 +110,7 @@ def arms(selected=None):
 
 
 def tasks(selected=None):
-    every = load_json("tasks.json")["tasks"]
+    every = load_json("tasks.json", common.HOME)["tasks"]
     return [t for t in every if not selected or t["id"] in selected or t["repo"] in selected]
 
 
@@ -208,8 +217,8 @@ def spend(run_id, label, budget):
         ledger = json.load(open(LEDGER)) if os.path.exists(LEDGER) else {"runs": []}
         if len(ledger["runs"]) >= budget:
             return False
-        ledger["runs"].append({"run": run_id, "what": label})
-        os.makedirs(RESULTS, exist_ok=True)
+        ledger["runs"].append({"run": run_id, "what": UNPUBLISHED if common.PRIVATE else label})
+        os.makedirs(os.path.dirname(LEDGER), exist_ok=True)
         with open(LEDGER, "w") as handle:
             json.dump(ledger, handle, indent=1)
             handle.write("\n")
@@ -219,7 +228,7 @@ def spend(run_id, label, budget):
 def prompt_for(task, repo):
     kind = task["type"]
     fields = dict(task)
-    typed = task.get("track") in ("typed", "hard")
+    typed = task.get("track") in ("typed", "hard", "fresh")
     rules = TEST_RULE_TYPED if typed else TEST_RULE
     fields["test_rule"] = rules.get(repo["language"], "")
     if "line" in task:
@@ -227,6 +236,8 @@ def prompt_for(task, repo):
         fields["file"] = f"{task['file']}` at line `{task['line']}"
     form = "impact-transitive" if kind == "impact" and typed else kind
     question = QUESTIONS[form].format(**fields)
+    if task.get("scope") == "outside-tests":
+        question += OUTSIDE_TESTS
     return PROMPT.format(
         repo=repo["name"],
         ref=repo["ref"],
@@ -866,7 +877,8 @@ def gate(args):
             f"{int(ours_median):,} against {int(grep_median):,}",
         ))  # fmt: skip
     arm = next(a for a in arms() if a["name"] == args.arm)
-    count, size = tool_surface(arm, common.checkout_path(common.load_repos(["small"])[0]))
+    surveyed = (common.load_repos(["small"]) or common.load_repos())[0]
+    count, size = tool_surface(arm, common.checkout_path(surveyed))
     checks.append(("at most 5 tools in at most 4 KB", count <= 5 and size <= 4000, f"{count} tools, {size:,} bytes"))
 
     print(

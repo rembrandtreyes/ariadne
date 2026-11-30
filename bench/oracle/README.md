@@ -525,7 +525,13 @@ blind estimates.
 - **Call position.** SCIP does not mark calls, so a reference counts when the
   source text after it opens an argument list (allowing `::<T>` in Rust and
   `<T>` in TypeScript). Function values passed as arguments are not call
-  sites.
+  sites. In JavaScript and TypeScript, `name(params) { … }` in an object
+  literal defines a method, which scip-typescript reports as a reference to
+  the interface member it implements; it is not a call. The same holds with
+  type parameters, `name<T>(params) { … }`. The judge counted that second
+  form as a call until an unpublished application showed two such
+  definitions; re-judged with the fix, the five published JavaScript and
+  TypeScript repositories read as before.
 - **Function-like symbols.** SCIP descriptors ending in `().`. For
   TypeScript, also module-level names initialised with an arrow function or
   function expression, which SCIP records as plain terms.
