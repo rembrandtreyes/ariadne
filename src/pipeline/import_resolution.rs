@@ -183,16 +183,16 @@ fn resolve_module_path(
 
     // Step 3: Normalize the path (resolve ../ and ./)
     let normalized = normalize_path(&resolved);
-    let norm_str = normalized.to_string_lossy();
+    let norm_str = super::slash_path(&normalized);
 
     // Step 4: Try exact match (path might already have an extension)
-    if let Some(&id) = file_paths.get(norm_str.as_ref()) {
+    if let Some(&id) = file_paths.get(norm_str.as_str()) {
         return Some(id);
     }
 
     // Step 4b: ESM TypeScript names the emitted file (`./core.js`) where
     // the source is `core.ts`.
-    for source in crate::resolve::ecma::typescript_sources(norm_str.as_ref()) {
+    for source in crate::resolve::ecma::typescript_sources(norm_str.as_str()) {
         if let Some(&id) = file_paths.get(&source) {
             return Some(id);
         }
@@ -279,12 +279,12 @@ fn resolve_rust_module_path(
         }
 
         let rs_path = candidate.with_extension("rs");
-        if let Some(&id) = file_paths.get(rs_path.to_string_lossy().as_ref()) {
+        if let Some(&id) = file_paths.get(super::slash_path(&rs_path).as_str()) {
             return Some(id);
         }
 
         let mod_path = candidate.join("mod.rs");
-        if let Some(&id) = file_paths.get(mod_path.to_string_lossy().as_ref()) {
+        if let Some(&id) = file_paths.get(super::slash_path(&mod_path).as_str()) {
             return Some(id);
         }
     }
@@ -293,11 +293,11 @@ fn resolve_rust_module_path(
     // a symbol in the parent module itself (e.g., `use super::Database` where
     // Database is a struct in mod.rs, or `use super::*` for a glob re-export).
     let mod_path = start_dir.join("mod.rs");
-    if let Some(&id) = file_paths.get(mod_path.to_string_lossy().as_ref()) {
+    if let Some(&id) = file_paths.get(super::slash_path(&mod_path).as_str()) {
         return Some(id);
     }
     let dir_rs = start_dir.with_extension("rs");
-    if let Some(&id) = file_paths.get(dir_rs.to_string_lossy().as_ref()) {
+    if let Some(&id) = file_paths.get(super::slash_path(&dir_rs).as_str()) {
         return Some(id);
     }
 
@@ -625,6 +625,18 @@ mod tests {
             expand_alias("@/lib/ai/sanitize", &aliases).as_deref(),
             Some("src/lib/ai/sanitize")
         );
+    }
+
+    // --- path keys ---
+
+    #[test]
+    fn candidate_paths_use_the_index_s_forward_slashes() {
+        // The index stores `src/utils/helpers.ts` on every platform; a
+        // candidate built with `Path::join` uses the platform's separator.
+        let built = Path::new("src").join("utils").join("helpers.ts");
+        assert_eq!(super::super::slash_path(&built), "src/utils/helpers.ts");
+        let normalized = normalize_path(&Path::new("src/pages").join("../utils/helpers"));
+        assert_eq!(super::super::slash_path(&normalized), "src/utils/helpers");
     }
 
     // --- resolve_module_path tests ---

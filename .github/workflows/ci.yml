@@ -12,6 +12,8 @@ env:
 jobs:
   test:
     strategy:
+      # Each platform reports on its own: one failing must not hide another.
+      fail-fast: false
       matrix:
         os: [ubuntu-latest, macos-latest, windows-latest]
     runs-on: ${{ matrix.os }}
@@ -37,6 +39,10 @@ jobs:
 
   audit:
     runs-on: ubuntu-latest
+    # The action reports its findings as a check run.
+    permissions:
+      contents: read
+      checks: write
     steps:
       - uses: actions/checkout@v4
       - uses: rustsec/audit-check@v1.4.1

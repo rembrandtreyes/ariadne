@@ -182,7 +182,7 @@ fn as_component(bytes: Vec<u8>) -> Result<Vec<u8>> {
     wit_component::ComponentEncoder::default()
         .validate(true)
         .module(&bytes)
-        .and_then(|mut encoder| encoder.encode())
+        .and_then(|encoder| encoder.encode())
         .map_err(|error| anyhow::anyhow!("{error:#}"))
 }
 

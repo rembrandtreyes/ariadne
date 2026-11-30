@@ -26,11 +26,18 @@ use std::time::Instant;
 /// with forward slashes on every platform, so that an answer names a file
 /// the same way wherever the index was built.
 pub fn relative_path(root: &Path, path: &Path) -> String {
-    let relative = path.strip_prefix(root).unwrap_or(path).to_string_lossy();
+    slash_path(path.strip_prefix(root).unwrap_or(path))
+}
+
+/// A path written the way the index stores paths: with forward slashes on
+/// every platform. A path built with `Path::join` uses the platform's own
+/// separator, so it must pass through here before it is looked up.
+pub fn slash_path(path: &Path) -> String {
+    let text = path.to_string_lossy();
     if std::path::MAIN_SEPARATOR == '/' {
-        relative.to_string()
+        text.into_owned()
     } else {
-        relative.replace(std::path::MAIN_SEPARATOR, "/")
+        text.replace(std::path::MAIN_SEPARATOR, "/")
     }
 }
 

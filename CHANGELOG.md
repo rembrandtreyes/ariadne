@@ -9,6 +9,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [0.2.0] — 2026-11-30
 
+### Security
+
+**The bundled SQLite is patched** — rusqlite 0.32 to 0.43, which bundles
+`libsqlite3-sys` 0.40 and the SQLite release fixed for
+RUSTSEC-2026-0459. Every index is read and written through it.
+
+**The plugin runtime is patched** — wasmtime 42 to 51 (with
+`wit-component` and `wasmparser` 0.263), past 15 advisories, among them a
+filesystem sandbox escape (RUSTSEC-2026-0269) and a Cranelift
+miscompilation (RUSTSEC-2026-0380). The runtime is in builds with the
+`plugins` feature only; the released binaries do not include it.
+
+**Other dependencies** — git2 0.21 (two soundness advisories), tokio
+1.54, url 2.5.9, crossbeam-epoch 0.9.21, libz-sys 1.1.33 and rustix 1.1.6
+take their fixed releases; indicatif 0.18 and notify 8 drop two
+unmaintained crates. `cargo audit` reports no vulnerability; two
+unmaintained crates remain with no maintained release to move to
+(`unsafe-libyaml` under `serde_yaml`, and `pin-utils`).
+
 ### Changed
 
 **`ariadne check` sees what a rename leaves behind besides calls** —
@@ -393,6 +412,12 @@ README section "With a coding agent" summarises them; `bench/agent/README.md`
 has the method, the limits, and the check that was not met.
 
 ### Fixed
+
+**Imports did not resolve on Windows** — TypeScript, JavaScript and Rust
+imports are looked up by path, and the candidate paths were built with the
+platform's separator while the index stores forward slashes everywhere, so
+on Windows no such import reached its file. Candidate paths now take the
+index's form before they are looked up.
 
 **`ariadne check` warned of signature changes that were not there** — a
 file can hold several functions of one qualified name (two types called

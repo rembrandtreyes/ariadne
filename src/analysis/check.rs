@@ -1099,7 +1099,7 @@ fn export(
         if entry.kind() != Some(git2::ObjectType::Blob) {
             return git2::TreeWalkResult::Ok;
         }
-        let Some(name) = entry.name() else {
+        let Ok(name) = entry.name() else {
             return git2::TreeWalkResult::Ok;
         };
         let path = Path::new(dir).join(name);

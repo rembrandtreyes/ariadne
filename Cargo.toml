@@ -65,14 +65,14 @@ tree-sitter-kotlin-ng = "1.1"
 tree-sitter-swift = "=0.7.0"
 
 # Storage
-rusqlite = { version = "0.32", features = ["bundled"] }
+rusqlite = { version = "0.43", features = ["bundled"] }
 
 # Graph
 petgraph = "0.7"
 
 # CLI
 clap = { version = "4", features = ["derive"] }
-indicatif = "0.17"
+indicatif = "0.18"
 console = "0.15"
 
 # Dashboard
@@ -89,17 +89,17 @@ openapiv3 = "2"
 serde_yaml = "0.9"
 
 # File watching
-notify = { version = "7", optional = true }
+notify = { version = "8", optional = true }
 
 # LSP server
 tower-lsp = { version = "0.20", optional = true }
 
 # WASM plugin runtime
-wasmtime = { version = "42", optional = true, features = ["component-model"] }
+wasmtime = { version = "51", optional = true, features = ["component-model"] }
 # Turns a plugin built as a plain WebAssembly module into the component the
 # runtime loads, so a plugin author needs no tool beyond `cargo`.
-wit-component = { version = "0.244", optional = true }
-wasmparser = { version = "0.244", optional = true }
+wit-component = { version = "0.263", optional = true }
+wasmparser = { version = "0.263", optional = true }
 
 # Utilities
 rayon = "1.10"
@@ -108,7 +108,7 @@ globset = "0.4"
 # Local history only: no fetching. Without the default features there is
 # no OpenSSL or libssh2 to find, which the cross-compiled release targets
 # cannot.
-git2 = { version = "0.20", default-features = false }
+git2 = { version = "0.21", default-features = false }
 strsim = "0.11"
 thiserror = "2"
 anyhow = "1"
