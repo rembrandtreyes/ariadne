@@ -5,7 +5,8 @@ use std::collections::HashMap;
 use rusqlite::Connection;
 
 use crate::parse::types::{
-    CallForm, Language, ParsedBinding, ParsedField, ParsedHeritage, SymbolFacts, TypeExpr,
+    CallForm, Language, ParsedBinding, ParsedField, ParsedHeritage, ParsedMacroValue, SymbolFacts,
+    TypeExpr,
 };
 
 /// Index into `Model::symbols`.
@@ -86,6 +87,8 @@ pub struct FileInfo {
     pub bindings: Vec<ParsedBinding>,
     pub fields: Vec<ParsedField>,
     pub heritage: Vec<ParsedHeritage>,
+    /// Values the file's `macro_rules!` macros expand to.
+    pub macro_values: Vec<ParsedMacroValue>,
 }
 
 #[derive(Debug, Clone)]
@@ -179,29 +182,40 @@ impl Model {
                     bindings: Vec::new(),
                     fields: Vec::new(),
                     heritage: Vec::new(),
+                    macro_values: Vec::new(),
                 });
             }
         }
 
         {
-            let mut stmt =
-                conn.prepare("SELECT file_id, fields, bindings, heritage FROM file_facts")?;
+            #[derive(serde::Deserialize, Default)]
+            struct MacroValues {
+                #[serde(default)]
+                values: Vec<ParsedMacroValue>,
+            }
+            let mut stmt = conn.prepare(
+                "SELECT file_id, fields, bindings, heritage, COALESCE(macros, '{}') FROM file_facts",
+            )?;
             let rows = stmt.query_map([], |row| {
                 Ok((
                     row.get::<_, i64>(0)?,
                     row.get::<_, String>(1)?,
                     row.get::<_, String>(2)?,
                     row.get::<_, String>(3)?,
+                    row.get::<_, String>(4)?,
                 ))
             })?;
             for row in rows {
-                let (file_id, fields, bindings, heritage) = row?;
+                let (file_id, fields, bindings, heritage, macros) = row?;
                 let Some(&idx) = file_index.get(&file_id) else {
                     continue;
                 };
                 files[idx].fields = serde_json::from_str(&fields).unwrap_or_default();
                 files[idx].bindings = serde_json::from_str(&bindings).unwrap_or_default();
                 files[idx].heritage = serde_json::from_str(&heritage).unwrap_or_default();
+                files[idx].macro_values = serde_json::from_str::<MacroValues>(&macros)
+                    .unwrap_or_default()
+                    .values;
             }
         }
 

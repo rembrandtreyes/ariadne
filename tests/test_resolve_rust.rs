@@ -433,6 +433,85 @@ fn calls_inside_macro_arguments_are_found_where_they_are_written() {
     assert_target(&calls, "src/lib.rs", 8, "id", "src/lib.rs:Row::id");
 }
 
+/// A `macro_rules!` macro whose every rule expands to one expression gives
+/// that expression's value: `kit::context!(…)` is what
+/// `$crate::Context::new(…)` returns, with `$crate` the macro's own crate.
+#[test]
+fn a_value_made_by_a_macro_has_the_type_of_its_expansion() {
+    let calls = index(&[
+        ("Cargo.toml", "[workspace]\nmembers = [\"crates/*\"]\n"),
+        (
+            "crates/kit/Cargo.toml",
+            "[package]\nname = \"kit\"\nversion = \"0.1.0\"\n",
+        ),
+        (
+            "crates/kit/src/lib.rs",
+            "pub struct Context;\n\
+             impl Context {\n\
+             \x20   pub fn new(_v: &str) -> Self { Context }\n\
+             \x20   pub fn run(&self) -> u32 { 1 }\n\
+             }\n\
+             #[macro_export]\n\
+             macro_rules! context {\n\
+             \x20   ($v:expr) => {\n\
+             \x20       $crate::Context::new($v)\n\
+             \x20   };\n\
+             }\n",
+        ),
+        (
+            "crates/app/Cargo.toml",
+            "[package]\nname = \"app\"\nversion = \"0.1.0\"\n\n[dependencies]\nkit = { path = \"../kit\" }\n",
+        ),
+        (
+            "crates/app/src/lib.rs",
+            "pub fn go() -> u32 {\n\
+             \x20   let context = kit::context!(\"3.12\");\n\
+             \x20   context.run()\n\
+             }\n\
+             pub fn direct() -> u32 {\n\
+             \x20   kit::context!(\"3.13\").run()\n\
+             }\n",
+        ),
+    ]);
+    assert_target(
+        &calls,
+        "crates/app/src/lib.rs",
+        3,
+        "run",
+        "crates/kit/src/lib.rs:Context::run",
+    );
+    assert_target(
+        &calls,
+        "crates/app/src/lib.rs",
+        6,
+        "run",
+        "crates/kit/src/lib.rs:Context::run",
+    );
+}
+
+/// No value is read from a macro whose rules expand to different things,
+/// nor from one that hands back what it is given.
+#[test]
+fn a_macro_value_that_depends_on_the_rule_or_the_argument_is_not_assumed() {
+    let calls = index(&[(
+        "src/lib.rs",
+        "pub struct A;\n\
+         impl A { pub fn new() -> A { A } pub fn run(&self) -> u32 { 1 } }\n\
+         pub struct B;\n\
+         impl B { pub fn new() -> B { B } pub fn run(&self) -> u32 { 2 } }\n\
+         macro_rules! make { (a) => { A::new() }; (b) => { B::new() }; }\n\
+         macro_rules! same { ($x:expr) => { $x }; }\n\
+         pub fn go() -> u32 {\n\
+         \x20   let x = make!(a);\n\
+         \x20   let y = same!(A::new());\n\
+         \x20   x.run()\n\
+         \x20       + y.run()\n\
+         }\n",
+    )]);
+    assert_unlinked(&calls, "src/lib.rs", 10, "run", "unknown");
+    assert_unlinked(&calls, "src/lib.rs", 11, "run", "unknown");
+}
+
 /// A function passed along instead of called is still used, and is linked
 /// where it is named: `.map(identity)`, `.map(Row::key)`. A parameter or a
 /// capitalised name (a type, a variant, a constant) is not.

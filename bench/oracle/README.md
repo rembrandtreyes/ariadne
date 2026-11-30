@@ -118,6 +118,9 @@ calls inside `json!` bodies and functions passed by name were recorded
 | immer 11.2.13 | TypeScript | 97.5% / 95.0% | 99.3% / 97.2% | 0 |
 | httpx 0.29.0 | Python | 72.2% / 94.3% | 99.7% / 98.7% | 0 |
 | axum 0.8.9 | Rust | 98.4% / 77.7% | 98.6% / 81.6% | 33 |
+| impeccable 89dd7ea | Rust | 98.6% / 98.3% | 98.6% / 98.3% | 13 |
+| tauri 9379ff1 | Rust | 99.1% / 89.8% | 99.1% / 89.8% | 84 |
+| uv 9bf01be | Rust | 99.4% / 62.9% | 99.6% / 91.1% | 2,412 |
 | lua 5.4.7 | C | | 100.0% / 99.7% | 0 |
 | leveldb 1.23 | C++ | | 100.0% / 99.8% | 0 |
 | moshi 2.0.0-alpha.1 | Kotlin | | 99.9% / 96.1% | 0 |

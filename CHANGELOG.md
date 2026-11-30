@@ -30,6 +30,16 @@ named on a finished rename. Three things in the index made it possible:
 The compiler gates are unchanged (ripgrep 99.9% / 97.9%, fd 100.0% /
 97.9%); just's recall rose from 97.6% to 97.7% at 100.0% precision.
 
+**A value made by a `macro_rules!` macro has a type** — when every rule of
+a macro expands to one expression of the same description, a call of the
+macro has that expression's type, evaluated where the macro is defined
+(`$crate` is the macro's crate). `let context = uv_test::test_context!(…)`
+makes `context` a `TestContext`. The macro must be known without doubt:
+through the crate the call names, or as the one definition of its name.
+On uv, the largest repository of the agent benchmark's hard track, recall
+against the compiler rose from 62.9% to 91.1% at 99.6% precision
+(`bench/oracle/run.sh --set bench-hard`); no other set moved.
+
 **The crate is named `ariadne-graph`** — for publishing; `ariadne` on
 crates.io is another project. The library is still `ariadne`, the binary
 still `ariadne`, and `cargo install --git` works as before.

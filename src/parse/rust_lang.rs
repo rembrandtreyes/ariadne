@@ -14,7 +14,7 @@ use tree_sitter::Node;
 use crate::parse::types::{
     BindingKind, CallForm, FieldKind, HeritageKind, Language, ParseResult, ParsedBinding,
     ParsedCall, ParsedField, ParsedHeritage, ParsedImport, ParsedMacroCall, ParsedMacroFn,
-    ParsedSymbol, SymbolFacts, SymbolKind, TypeExpr,
+    ParsedMacroValue, ParsedSymbol, SymbolFacts, SymbolKind, TypeExpr,
 };
 use crate::parse::LanguageParser;
 
@@ -209,7 +209,7 @@ impl Walker {
             "extern_crate_declaration" => self.extern_crate(node, src),
             "const_item" | "static_item" => self.constant(node, src),
             "type_item" => self.type_alias(node, src),
-            "macro_definition" => self.macro_definition(node, src),
+            "macro_definition" => self.macro_definition(node, src, attrs),
             "macro_invocation" if self.fn_stack.is_empty() && self.macro_depth == 0 => {
                 self.macro_among_members(node, src);
                 self.item_macro_call(node, src);
@@ -247,12 +247,15 @@ impl Walker {
     }
 
     /// Record `macro_rules!` rules that expand to `fn $name`, with the
-    /// position of `$name` among the macro's comma-separated arguments.
-    fn macro_definition(&mut self, node: Node, src: &Src) {
+    /// position of `$name` among the macro's comma-separated arguments; and
+    /// the value the macro gives, when every rule expands to one expression
+    /// of the same description.
+    fn macro_definition(&mut self, node: Node, src: &Src, attrs: &[String]) {
         let Some(name_node) = node.child_by_field_name("name") else {
             return;
         };
         let name = src.text(name_node).to_string();
+        let mut values: Vec<Option<TypeExpr>> = Vec::new();
         let mut cursor = node.walk();
         for rule in node.named_children(&mut cursor) {
             if rule.kind() != "macro_rule" {
@@ -264,6 +267,7 @@ impl Walker {
             ) else {
                 continue;
             };
+            values.push(self.macro_rule_value(right, src));
             let body: String = src
                 .text(right)
                 .split_whitespace()
@@ -295,6 +299,89 @@ impl Walker {
                 }
             }
         }
+        if let Some(Some(first)) = values.first() {
+            if values.iter().all(|v| v.as_ref() == Some(first)) {
+                self.out.macro_values.push(ParsedMacroValue {
+                    name,
+                    module: self.module.clone(),
+                    exported: attrs.iter().any(|a| a.contains("macro_export")),
+                    value: first.clone(),
+                });
+            }
+        }
+    }
+
+    /// The description of the value one `macro_rules!` rule expands to:
+    /// its transcriber read as a block whose last expression is the value.
+    /// `$crate` is read as `crate`, the macro's own crate, since the value
+    /// is evaluated where the macro is defined. A value that rests on what
+    /// the caller passes (`$x`), or a rule that expands to items, gives none.
+    fn macro_rule_value(&mut self, transcriber: Node, src: &Src) -> Option<TypeExpr> {
+        let text = src.text(transcriber);
+        if text.len() < 2 || self.macro_depth > 0 {
+            return None;
+        }
+        let inner = &text[1..text.len() - 1];
+        let mut body = String::with_capacity(inner.len() + 16);
+        let mut rest = inner;
+        while let Some(at) = rest.find('$') {
+            body.push_str(&rest[..at]);
+            let after = &rest[at + 1..];
+            if let Some(tail) = after.strip_prefix("crate") {
+                body.push_str("crate");
+                rest = tail;
+                continue;
+            }
+            let ident_len = after
+                .find(|c: char| !(c.is_alphanumeric() || c == '_'))
+                .unwrap_or(after.len());
+            if ident_len == 0 {
+                // `$( … )*`: a repetition; what it expands to varies.
+                return None;
+            }
+            body.push_str(MACRO_FRAGMENT);
+            body.push_str(&after[..ident_len]);
+            rest = &after[ident_len..];
+        }
+        body.push_str(rest);
+        let wrapped = format!("fn __m() {{ {body} }}");
+        let tree = self.parser.parse(&wrapped, None)?;
+        let root = tree.root_node();
+        if root.has_error() || crate::parse::ensure_walkable(root, "macro rule").is_err() {
+            return None;
+        }
+        let block = root.named_child(0)?.child_by_field_name("body")?;
+        let mut cursor = block.walk();
+        let statements_only = block.named_children(&mut cursor).all(|child| {
+            !child.kind().ends_with("_item")
+                && !matches!(
+                    child.kind(),
+                    "macro_definition" | "attribute_item" | "use_declaration"
+                )
+        });
+        if !statements_only {
+            return None;
+        }
+        let inner_src = Src {
+            text: &wrapped,
+            row_off: 0,
+            col_off: 0,
+        };
+        let before = (
+            self.out.calls.len(),
+            self.out.symbols.len(),
+            self.out.imports.len(),
+            self.out.macro_calls.len(),
+        );
+        self.macro_depth += 1;
+        let value = self.block(block, &inner_src);
+        self.macro_depth -= 1;
+        self.out.calls.truncate(before.0);
+        self.out.symbols.truncate(before.1);
+        self.out.imports.truncate(before.2);
+        self.out.macro_calls.truncate(before.3);
+        let written = serde_json::to_string(&value).ok()?;
+        (value != TypeExpr::Unknown && !written.contains(MACRO_FRAGMENT)).then_some(value)
     }
 
     /// Record an item-level macro invocation and which of its arguments are
@@ -1397,7 +1484,7 @@ impl Walker {
             name_node,
             format!("{}!", name),
             CallForm::Macro,
-            qualifier,
+            qualifier.clone(),
             None,
             None,
             None,
@@ -1417,7 +1504,16 @@ impl Walker {
                 args: vec![first_arg],
             },
             "format" => TypeExpr::named("String"),
-            _ => TypeExpr::Unknown,
+            // Whatever the macro's definition expands to, read by the
+            // resolver where the macro is defined.
+            _ => TypeExpr::Call {
+                form: CallForm::Macro,
+                name: name.clone(),
+                qualifier: qualifier
+                    .map(|q| q.split("::").map(str::to_string).collect())
+                    .unwrap_or_default(),
+                receiver: None,
+            },
         }
     }
 
@@ -1928,6 +2024,10 @@ fn path_attribute(attr: &str) -> Option<String> {
     let end = rest[start..].find('"')? + start;
     Some(rest[start..end].to_string())
 }
+
+/// What a macro fragment (`$x`) is read as in a rule's expansion: a name no
+/// code uses, so a value that rests on one is recognised and dropped.
+const MACRO_FRAGMENT: &str = "__ariadne_fragment_";
 
 /// How deep JSON written in a macro is followed.
 const MAX_JSON_DEPTH: usize = 64;

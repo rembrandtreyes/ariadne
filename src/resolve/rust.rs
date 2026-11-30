@@ -138,6 +138,9 @@ pub struct RustResolver<'m> {
     supers: HashMap<SymId, Vec<Super>>,
     binding_cache: RefCell<HashMap<(ModId, usize), Names>>,
     binding_in_progress: RefCell<HashSet<(ModId, usize)>>,
+    /// The values `macro_rules!` macros expand to, by macro name: where each
+    /// is defined, whether it is exported, and the expansion.
+    macro_values: HashMap<String, Vec<(ModId, bool, TypeExpr)>>,
 }
 
 impl<'m> RustResolver<'m> {
@@ -158,11 +161,74 @@ impl<'m> RustResolver<'m> {
             assoc_bounds: HashMap::new(),
             supers: HashMap::new(),
             binding_cache: RefCell::new(HashMap::new()),
+            macro_values: HashMap::new(),
             binding_in_progress: RefCell::new(HashSet::new()),
         };
         resolver.build_modules();
         resolver.build_types();
+        resolver.build_macro_values();
         resolver
+    }
+
+    /// Index the values `macro_rules!` macros expand to by macro name.
+    fn build_macro_values(&mut self) {
+        let mut values: HashMap<String, Vec<(ModId, bool, TypeExpr)>> = HashMap::new();
+        for file in self.rust_files() {
+            for value in &self.m.files[file].macro_values {
+                let module = self.module_of(file, &value.module);
+                values.entry(value.name.clone()).or_default().push((
+                    module,
+                    value.exported,
+                    value.value.clone(),
+                ));
+            }
+        }
+        self.macro_values = values;
+    }
+
+    /// The value of a macro call, read from what the macro expands to and
+    /// evaluated where the macro is defined, `crate` there being its crate.
+    /// The macro must be known without doubt: through the crate the call
+    /// names (`kit::context!`), or as the one definition of its name in the
+    /// caller's crate, or else the one exported by any crate.
+    fn macro_result(&self, name: &str, qualifier: &[String], ctx: &Ctx, depth: u32) -> Ty {
+        let Some(defs) = self.macro_values.get(name) else {
+            return Ty::Unknown;
+        };
+        let here = self.modules[ctx.module].krate;
+        let in_crate = |krate: usize, exported_only: bool| -> Vec<&(ModId, bool, TypeExpr)> {
+            defs.iter()
+                .filter(|(module, exported, _)| {
+                    self.modules[*module].krate == krate && (*exported || !exported_only)
+                })
+                .collect()
+        };
+        let chosen = match qualifier.first().map(String::as_str) {
+            Some("crate" | "self" | "super") => in_crate(here, false),
+            Some(first) => match self.crate_by_name.get(first) {
+                Some(&krate) => in_crate(krate, true),
+                None => return Ty::Unknown,
+            },
+            None => {
+                let local = in_crate(here, false);
+                if local.is_empty() {
+                    defs.iter().filter(|(_, exported, _)| *exported).collect()
+                } else {
+                    local
+                }
+            }
+        };
+        let [(module, _, value)] = chosen.as_slice() else {
+            return Ty::Unknown;
+        };
+        let at_definition = Ctx {
+            module: *module,
+            func: None,
+            self_ty: Ty::Unknown,
+            subst: Vec::new(),
+            type_params: Vec::new(),
+        };
+        self.eval(value, &at_definition, depth + 1)
     }
 
     // ------------------------------------------------------------------
@@ -1426,6 +1492,9 @@ impl<'m> RustResolver<'m> {
     ) -> Ty {
         if depth > MAX_DEPTH {
             return Ty::Unknown;
+        }
+        if form == CallForm::Macro {
+            return self.macro_result(name, qualifier, ctx, depth);
         }
         match self.resolve_callee(form, name, qualifier, receiver, ctx, depth) {
             Callee::Target { sym, .. } => {

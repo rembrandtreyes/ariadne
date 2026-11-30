@@ -424,6 +424,9 @@ pub struct ParseResult {
     /// Macro invocations written at item level.
     #[serde(default)]
     pub macro_calls: Vec<ParsedMacroCall>,
+    /// Macros that expand to a value whose description can be read.
+    #[serde(default)]
+    pub macro_values: Vec<ParsedMacroValue>,
     pub api_endpoints: Vec<ApiEndpoint>,
     pub api_calls: Vec<ApiCallSite>,
     /// ERROR/MISSING nodes tree-sitter produced for this file. Non-zero means
@@ -534,6 +537,22 @@ pub struct ParsedMacroFn {
     /// The generated function carries `#[test]`.
     #[serde(default)]
     pub is_test: bool,
+}
+
+/// What a `macro_rules!` macro gives as a value: the expression every one
+/// of its rules expands to, when they all expand to one of the same
+/// description.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ParsedMacroValue {
+    pub name: String,
+    /// The inline module the macro is defined in, within its file.
+    #[serde(default)]
+    pub module: Vec<String>,
+    /// `#[macro_export]`: reachable as `crate_name::name!` from other crates.
+    #[serde(default)]
+    pub exported: bool,
+    /// The expansion as written, `crate` standing for `$crate`.
+    pub value: TypeExpr,
 }
 
 /// A macro invocation at item level, with the arguments that are bare

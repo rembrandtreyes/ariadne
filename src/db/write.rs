@@ -159,12 +159,14 @@ pub fn insert_file_facts(
         && result.heritage.is_empty()
         && result.macro_fns.is_empty()
         && result.macro_calls.is_empty()
+        && result.macro_values.is_empty()
     {
         return Ok(());
     }
     let macros = serde_json::json!({
         "defs": result.macro_fns,
         "calls": result.macro_calls,
+        "values": result.macro_values,
     });
     db.conn().execute(
         "INSERT OR REPLACE INTO file_facts (file_id, fields, bindings, heritage, macros)
