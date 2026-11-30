@@ -668,27 +668,41 @@ list, are each in turn put back as they were, alone, and
 `ariadne check --diff HEAD` is run on that tree. A reference counts as
 caught when the verdict is BLOCK and a `broken-callers` finding names the
 function the reference is written in (the compiler's enclosing function).
+A reference outside any function, such as a `use` line, has no function to
+name; it counts when the finding names its file and line. That second
+clause was added after the first run, when the check came to report
+imports; the report prints the count by the first clause alone as well.
 
 | Rename | References | Left behind, one at a time | Caught | The finished rename |
 |---|---|---|---|---|
 | `into_make_service_with_connect_info` (axum) | 9 | 6 | 6 | PASS, no caller named broken |
 | `nest_service` (axum) | 14 | 6 | 6 | PASS, no caller named broken |
-| `read_json` (impeccable) | 28 | 6 | 4 | WARN, no caller named broken |
-| `num` (impeccable) | 32 | 6 | 4 | WARN, no caller named broken |
+| `read_json` (impeccable) | 28 | 6 | 6 | WARN, no caller named broken |
+| `num` (impeccable) | 32 | 6 | 6 | WARN, no caller named broken |
 | `label` (tauri) | 9 | 6 | 6 | PASS, no caller named broken |
 | `label` (tauri) | 11 | 6 | 6 | PASS, no caller named broken |
 | `workspace` (uv) | 22 | 6 | 6 | PASS, no caller named broken |
 | `from_path` (uv) | 25 | 6 | 6 | WARN, no caller named broken |
 
-Caught 44 of 48. Of the 46 that are calls written inside a function, 44;
-the 2 that are not are `use` lines, and neither was caught.
+Caught 48 of 48. Of the 46 that are calls written inside a function, 46;
+the 2 that are not are `use` lines, and both were caught. By the first
+clause alone, 46 of 48.
 
-- **The two calls missed** are in `Score::to_json`, inside a
-  `json!({ "overall": num(self.overall), … })` body. The index records the
-  macro invocation and not the calls written in such a body, so the
-  function is not known as a caller.
-- **The two others** are `use` lines naming the function. An import is not
-  a call, and the rule is about calls.
+The first run caught 44 of 48, and what it missed is fixed, with tests:
+
+- **Two calls** in `Score::to_json`, inside a
+  `json!({ "overall": num(self.overall), … })` body. Such a body is no Rust
+  expression, so the index recorded the macro and not the calls in it. It
+  now reads a JSON object or array in a macro value by value, each value as
+  the expression it is (`calls_inside_a_json_body_…` in
+  `tests/test_resolve_rust.rs`).
+- **Two `use` lines** naming the function. The rule was about calls; it now
+  also reports an import that reached the function before the change and
+  reaches nothing after it (`a_use_left_behind_…` in `tests/test_check.rs`).
+  In impeccable that took a second fix: the index read `crate::` in a `use`
+  as the repository's `src/`, not the `src/` of the crate the file is in,
+  so in a workspace such an import never reached its function
+  (`tests/test_rust_imports.rs`).
 - **The finished rename** is the control for false alarms. A rename made
   from the compiler's key alone is not finished: that index stops short of
   examples outside the workspace, of some macro arguments and of lines it

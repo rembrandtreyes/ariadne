@@ -24,7 +24,7 @@ mod swift;
 use rusqlite::params;
 
 use crate::db::Database;
-use crate::parse::types::Language;
+use crate::parse::types::{CallForm, Language};
 
 use model::{Model, SymId};
 
@@ -60,6 +60,9 @@ pub enum Label {
     Macro,
     /// Not linked: a tuple-struct or enum-variant constructor.
     Constructor,
+    /// Not linked: a name passed as a value that reaches no function of
+    /// the repository. It may be any value at all, so it is no candidate.
+    Value,
 }
 
 impl Label {
@@ -78,6 +81,7 @@ impl Label {
             Self::Local => "local",
             Self::Macro => "macro",
             Self::Constructor => "constructor",
+            Self::Value => "value",
         }
     }
 
@@ -228,6 +232,16 @@ pub fn resolve_calls(db: &Database) -> anyhow::Result<()> {
                 None => generic.resolve(call),
             },
             _ => generic.resolve(call),
+        };
+        // A value is a call only where it names a function; anything else it
+        // names says nothing about calls.
+        let decision = match decision {
+            d if call.form == CallForm::Value
+                && (d.target.is_none() || language != Some(Language::Rust)) =>
+            {
+                Decision::unlinked(Label::Value, "a name passed as a value, not a function")
+            }
+            d => d,
         };
         if decision.target.is_some() {
             linked += 1;

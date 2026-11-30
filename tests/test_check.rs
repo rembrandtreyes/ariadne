@@ -221,6 +221,194 @@ fn a_call_left_behind_beside_a_namesake_still_blocks() {
     assert_eq!(callers, ["run"]);
 }
 
+const RUST_LIB: &str = "mod util;\nmod context;\n";
+const RUST_UTIL: &str =
+    "pub fn read_json() -> u32 {\n    1\n}\n\npub fn exists() -> bool {\n    true\n}\n";
+const RUST_CONTEXT: &str = "use crate::util::{exists, read_json};\n\npub fn load() -> u32 {\n    if exists() {\n        read_json()\n    } else {\n        0\n    }\n}\n";
+const RUST_UTIL_RENAMED: &str =
+    "pub fn load_json() -> u32 {\n    1\n}\n\npub fn exists() -> bool {\n    true\n}\n";
+
+#[test]
+fn a_use_left_behind_by_a_rename_blocks() {
+    let dir = repo(&[
+        ("src/lib.rs", RUST_LIB),
+        ("src/util.rs", RUST_UTIL),
+        ("src/context.rs", RUST_CONTEXT),
+    ]);
+    // The function and its call are renamed; the `use` still names it.
+    write(
+        dir.path(),
+        &[
+            ("src/util.rs", RUST_UTIL_RENAMED),
+            (
+                "src/context.rs",
+                "use crate::util::{exists, read_json};\n\npub fn load() -> u32 {\n    if exists() {\n        crate::util::load_json()\n    } else {\n        0\n    }\n}\n",
+            ),
+        ],
+    );
+    let report = verdict_of(&dir);
+    assert_eq!(report.verdict, Verdict::Block, "{:?}", report.findings);
+    let broken = report
+        .findings
+        .iter()
+        .find(|f| f.rule == "broken-callers")
+        .expect("a broken-callers finding");
+    assert!(broken.message.contains("import"), "{}", broken.message);
+    let at: Vec<(&str, u32)> = broken
+        .related
+        .iter()
+        .map(|p| (p.file.as_str(), p.line))
+        .collect();
+    assert_eq!(at, [("src/context.rs", 1)], "the `use` line");
+}
+
+/// The same in a workspace, with the name on its own line of a `use` list:
+/// the finding points at that line.
+#[test]
+fn a_use_left_behind_in_a_workspace_crate_blocks_at_its_line() {
+    let context = "use crate::util::{\n    exists,\n    read_json,\n};\n\npub fn load() -> u32 {\n    if exists() {\n        read_json()\n    } else {\n        0\n    }\n}\n";
+    let dir = repo(&[
+        ("Cargo.toml", "[workspace]\nmembers = [\"crates/*\"]\n"),
+        (
+            "crates/ctx/Cargo.toml",
+            "[package]\nname = \"ctx\"\nversion = \"0.1.0\"\n",
+        ),
+        ("crates/ctx/src/lib.rs", RUST_LIB),
+        ("crates/ctx/src/util.rs", RUST_UTIL),
+        ("crates/ctx/src/context.rs", context),
+    ]);
+    write(
+        dir.path(),
+        &[
+            ("crates/ctx/src/util.rs", RUST_UTIL_RENAMED),
+            (
+                "crates/ctx/src/context.rs",
+                &context.replace("        read_json()", "        crate::util::load_json()"),
+            ),
+        ],
+    );
+    let report = verdict_of(&dir);
+    assert_eq!(report.verdict, Verdict::Block, "{:?}", report.findings);
+    let broken = report
+        .findings
+        .iter()
+        .find(|f| f.rule == "broken-callers")
+        .expect("a broken-callers finding");
+    let at: Vec<(&str, u32)> = broken
+        .related
+        .iter()
+        .map(|p| (p.file.as_str(), p.line))
+        .collect();
+    assert_eq!(at, [("crates/ctx/src/context.rs", 3)], "the line naming it");
+}
+
+#[test]
+fn a_rename_that_also_renames_the_use_does_not_block() {
+    let dir = repo(&[
+        ("src/lib.rs", RUST_LIB),
+        ("src/util.rs", RUST_UTIL),
+        ("src/context.rs", RUST_CONTEXT),
+    ]);
+    write(
+        dir.path(),
+        &[
+            ("src/util.rs", RUST_UTIL_RENAMED),
+            (
+                "src/context.rs",
+                "use crate::util::{exists, load_json};\n\npub fn load() -> u32 {\n    if exists() {\n        load_json()\n    } else {\n        0\n    }\n}\n",
+            ),
+        ],
+    );
+    let report = verdict_of(&dir);
+    assert!(
+        !rules_of(&report).contains(&"broken-callers"),
+        "{:?}",
+        report.findings
+    );
+}
+
+#[test]
+fn a_python_import_left_behind_by_a_rename_blocks() {
+    let dir = repo(BASE);
+    // `helper` is renamed and its call with it; the import is not.
+    write(
+        dir.path(),
+        &[
+            (
+                "lib.py",
+                "def helper_v2():\n    return 1\n\n\ndef unused():\n    return 2\n",
+            ),
+            (
+                "app.py",
+                "from lib import helper\nimport lib\n\n\ndef run():\n    return lib.helper_v2()\n",
+            ),
+        ],
+    );
+    let report = verdict_of(&dir);
+    assert_eq!(report.verdict, Verdict::Block, "{:?}", report.findings);
+    let broken = report
+        .findings
+        .iter()
+        .find(|f| f.rule == "broken-callers")
+        .expect("a broken-callers finding");
+    assert!(
+        broken
+            .related
+            .iter()
+            .any(|p| p.file == "app.py" && p.line == 1),
+        "{:?}",
+        broken.related
+    );
+}
+
+#[test]
+fn a_function_left_behind_as_a_value_blocks() {
+    let lib = "mod nums;\n";
+    let nums = "fn double(x: u32) -> u32 {\n    x * 2\n}\n\npub fn run(items: Vec<u32>) -> Vec<u32> {\n    items.into_iter().map(double).collect()\n}\n";
+    let dir = repo(&[("src/lib.rs", lib), ("src/nums.rs", nums)]);
+    // The function is renamed; the `map` that passes it along is not.
+    write(
+        dir.path(),
+        &[(
+            "src/nums.rs",
+            "fn twice(x: u32) -> u32 {\n    x * 2\n}\n\npub fn run(items: Vec<u32>) -> Vec<u32> {\n    items.into_iter().map(double).collect()\n}\n",
+        )],
+    );
+    let report = verdict_of(&dir);
+    assert_eq!(report.verdict, Verdict::Block, "{:?}", report.findings);
+    let broken = report
+        .findings
+        .iter()
+        .find(|f| f.rule == "broken-callers")
+        .expect("a broken-callers finding");
+    let callers: Vec<&str> = broken.related.iter().map(|p| p.name.as_str()).collect();
+    assert_eq!(callers, ["run"]);
+}
+
+#[test]
+fn a_call_left_behind_inside_a_json_body_blocks() {
+    let lib = "mod score;\n";
+    let score = "pub fn num(x: f64) -> f64 {\n    x\n}\n\npub fn report(a: f64) -> serde_json::Value {\n    serde_json::json!({\n        \"a\": num(a),\n        \"b\": num(a * 2.0),\n    })\n}\n";
+    let dir = repo(&[("src/lib.rs", lib), ("src/score.rs", score)]);
+    // `num` is renamed and one of its two calls; the other is left behind.
+    write(
+        dir.path(),
+        &[(
+            "src/score.rs",
+            "pub fn rounded(x: f64) -> f64 {\n    x\n}\n\npub fn report(a: f64) -> serde_json::Value {\n    serde_json::json!({\n        \"a\": rounded(a),\n        \"b\": num(a * 2.0),\n    })\n}\n",
+        )],
+    );
+    let report = verdict_of(&dir);
+    assert_eq!(report.verdict, Verdict::Block, "{:?}", report.findings);
+    let broken = report
+        .findings
+        .iter()
+        .find(|f| f.rule == "broken-callers")
+        .expect("a broken-callers finding");
+    let callers: Vec<&str> = broken.related.iter().map(|p| p.name.as_str()).collect();
+    assert_eq!(callers, ["report"]);
+}
+
 #[test]
 fn a_changed_signature_with_callers_left_as_they_were_warns() {
     let dir = repo(BASE);

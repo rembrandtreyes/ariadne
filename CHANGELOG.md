@@ -9,6 +9,27 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+**`ariadne check` sees what a rename leaves behind besides calls** —
+`broken-callers` also blocks on an import that named the removed function
+and now reaches nothing, and on a function still passed along by name
+(`.map(old_name)`). On the eight renames of `bench/agent/leftbehind.py`, 48
+of 48 references left behind are blocked, up from 44; no broken caller is
+named on a finished rename. Three things in the index made it possible:
+
+- calls inside a `json!({ "key": value })` body are recorded, each value
+  read as the expression it is, in objects and arrays to any depth;
+- a function passed as an argument by name (`.map(identity)`,
+  `spawn(Self::worker)`) is linked where it is named (`calls.form` is
+  `value`), so it is no longer reported as dead code; such a name that
+  reaches no function gets the label `value` and is no candidate for
+  anything;
+- in a Rust workspace, `crate::` in a `use` reaches the importing file's own
+  crate, not the repository's `src/`, and each name of a `use` list is
+  recorded on its own line.
+
+The compiler gates are unchanged (ripgrep 99.9% / 97.9%, fd 100.0% /
+97.9%); just's recall rose from 97.6% to 97.7% at 100.0% precision.
+
 **The crate is named `ariadne-graph`** — for publishing; `ariadne` on
 crates.io is another project. The library is still `ariadne`, the binary
 still `ariadne`, and `cargo install --git` works as before.
@@ -220,8 +241,9 @@ the feature says so when it finds plugins installed, and indexes the rest.
 
 **The README leads with change safety, and every figure in it is
 measured** — what `ariadne check` reports and how far a BLOCK can be
-relied on (`bench/agent/leftbehind.py`: 44 of 48 references left behind
-were blocked, and no broken caller was named on 8 finished renames); what
+relied on (`bench/agent/leftbehind.py`: 48 of 48 references left behind
+were blocked, 44 before the fixes below, and no broken caller was named on
+8 finished renames); what
 the pre-edit hook did over 96 agent runs (`bench/agent/edits.py`: nothing
 but cost when the agent has the MCP tools); the GitHub Action. A test
 holds the README's table of rules to the rules in the code.
@@ -238,8 +260,8 @@ origin/main` compares the working tree with a base revision and prints
 PASS, WARN or BLOCK. It indexes the base from a copy of its files, never
 touching the repository, and reports what the change did:
 
-- BLOCK: a function the change removes or renames is still called
-  (`broken-callers`); an architecture rule of `ariadne.toml` that held
+- BLOCK: a function the change removes or renames is still called,
+  imported or passed along by name (`broken-callers`); an architecture rule of `ariadne.toml` that held
   before, a ring of imports under a `no-circular` rule included
   (`rule-violation`)
 - WARN: a cycle of calls across files that was not there before

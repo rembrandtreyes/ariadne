@@ -14,6 +14,7 @@
     "a_call": true,
     "verdict": "BLOCK",
     "caught": true,
+    "caught_by_function": true,
     "blocked_for_this_function": true
    },
    {
@@ -23,6 +24,7 @@
     "a_call": true,
     "verdict": "BLOCK",
     "caught": true,
+    "caught_by_function": true,
     "blocked_for_this_function": true
    },
    {
@@ -32,6 +34,7 @@
     "a_call": true,
     "verdict": "BLOCK",
     "caught": true,
+    "caught_by_function": true,
     "blocked_for_this_function": true
    },
    {
@@ -41,6 +44,7 @@
     "a_call": true,
     "verdict": "BLOCK",
     "caught": true,
+    "caught_by_function": true,
     "blocked_for_this_function": true
    },
    {
@@ -50,6 +54,7 @@
     "a_call": true,
     "verdict": "BLOCK",
     "caught": true,
+    "caught_by_function": true,
     "blocked_for_this_function": true
    },
    {
@@ -59,6 +64,7 @@
     "a_call": true,
     "verdict": "BLOCK",
     "caught": true,
+    "caught_by_function": true,
     "blocked_for_this_function": true
    }
   ]
@@ -78,6 +84,7 @@
     "a_call": true,
     "verdict": "BLOCK",
     "caught": true,
+    "caught_by_function": true,
     "blocked_for_this_function": true
    },
    {
@@ -87,6 +94,7 @@
     "a_call": true,
     "verdict": "BLOCK",
     "caught": true,
+    "caught_by_function": true,
     "blocked_for_this_function": true
    },
    {
@@ -96,6 +104,7 @@
     "a_call": true,
     "verdict": "BLOCK",
     "caught": true,
+    "caught_by_function": true,
     "blocked_for_this_function": true
    },
    {
@@ -105,6 +114,7 @@
     "a_call": true,
     "verdict": "BLOCK",
     "caught": true,
+    "caught_by_function": true,
     "blocked_for_this_function": true
    },
    {
@@ -114,6 +124,7 @@
     "a_call": true,
     "verdict": "BLOCK",
     "caught": true,
+    "caught_by_function": true,
     "blocked_for_this_function": true
    },
    {
@@ -123,6 +134,7 @@
     "a_call": true,
     "verdict": "BLOCK",
     "caught": true,
+    "caught_by_function": true,
     "blocked_for_this_function": true
    }
   ]
@@ -140,9 +152,10 @@
     "line": 7,
     "written_in": null,
     "a_call": false,
-    "verdict": "WARN",
-    "caught": false,
-    "blocked_for_this_function": false
+    "verdict": "BLOCK",
+    "caught": true,
+    "caught_by_function": false,
+    "blocked_for_this_function": true
    },
    {
     "file": "crates/context/src/context_cli.rs",
@@ -151,6 +164,7 @@
     "a_call": true,
     "verdict": "BLOCK",
     "caught": true,
+    "caught_by_function": true,
     "blocked_for_this_function": true
    },
    {
@@ -160,6 +174,7 @@
     "a_call": true,
     "verdict": "BLOCK",
     "caught": true,
+    "caught_by_function": true,
     "blocked_for_this_function": true
    },
    {
@@ -167,9 +182,10 @@
     "line": 6,
     "written_in": null,
     "a_call": false,
-    "verdict": "WARN",
-    "caught": false,
-    "blocked_for_this_function": false
+    "verdict": "BLOCK",
+    "caught": true,
+    "caught_by_function": false,
+    "blocked_for_this_function": true
    },
    {
     "file": "crates/context/src/staleness_deep.rs",
@@ -178,6 +194,7 @@
     "a_call": true,
     "verdict": "BLOCK",
     "caught": true,
+    "caught_by_function": true,
     "blocked_for_this_function": true
    },
    {
@@ -187,6 +204,7 @@
     "a_call": true,
     "verdict": "BLOCK",
     "caught": true,
+    "caught_by_function": true,
     "blocked_for_this_function": true
    }
   ]
@@ -206,6 +224,7 @@
     "a_call": true,
     "verdict": "BLOCK",
     "caught": true,
+    "caught_by_function": true,
     "blocked_for_this_function": true
    },
    {
@@ -213,18 +232,20 @@
     "line": 40,
     "written_in": "to_json",
     "a_call": true,
-    "verdict": "WARN",
-    "caught": false,
-    "blocked_for_this_function": false
+    "verdict": "BLOCK",
+    "caught": true,
+    "caught_by_function": true,
+    "blocked_for_this_function": true
    },
    {
     "file": "crates/comp-verbs/src/comp_diff.rs",
     "line": 46,
     "written_in": "to_json",
     "a_call": true,
-    "verdict": "WARN",
-    "caught": false,
-    "blocked_for_this_function": false
+    "verdict": "BLOCK",
+    "caught": true,
+    "caught_by_function": true,
+    "blocked_for_this_function": true
    },
    {
     "file": "crates/comp-verbs/src/comp_diff.rs",
@@ -233,6 +254,7 @@
     "a_call": true,
     "verdict": "BLOCK",
     "caught": true,
+    "caught_by_function": true,
     "blocked_for_this_function": true
    },
    {
@@ -242,6 +264,7 @@
     "a_call": true,
     "verdict": "BLOCK",
     "caught": true,
+    "caught_by_function": true,
     "blocked_for_this_function": true
    },
    {
@@ -251,6 +274,7 @@
     "a_call": true,
     "verdict": "BLOCK",
     "caught": true,
+    "caught_by_function": true,
     "blocked_for_this_function": true
    }
   ]
@@ -270,6 +294,7 @@
     "a_call": true,
     "verdict": "BLOCK",
     "caught": true,
+    "caught_by_function": true,
     "blocked_for_this_function": true
    },
    {
@@ -279,6 +304,7 @@
     "a_call": true,
     "verdict": "BLOCK",
     "caught": true,
+    "caught_by_function": true,
     "blocked_for_this_function": true
    },
    {
@@ -288,6 +314,7 @@
     "a_call": true,
     "verdict": "BLOCK",
     "caught": true,
+    "caught_by_function": true,
     "blocked_for_this_function": true
    },
    {
@@ -297,6 +324,7 @@
     "a_call": true,
     "verdict": "BLOCK",
     "caught": true,
+    "caught_by_function": true,
     "blocked_for_this_function": true
    },
    {
@@ -306,6 +334,7 @@
     "a_call": true,
     "verdict": "BLOCK",
     "caught": true,
+    "caught_by_function": true,
     "blocked_for_this_function": true
    },
    {
@@ -315,6 +344,7 @@
     "a_call": true,
     "verdict": "BLOCK",
     "caught": true,
+    "caught_by_function": true,
     "blocked_for_this_function": true
    }
   ]
@@ -334,6 +364,7 @@
     "a_call": true,
     "verdict": "BLOCK",
     "caught": true,
+    "caught_by_function": true,
     "blocked_for_this_function": true
    },
    {
@@ -343,6 +374,7 @@
     "a_call": true,
     "verdict": "BLOCK",
     "caught": true,
+    "caught_by_function": true,
     "blocked_for_this_function": true
    },
    {
@@ -352,6 +384,7 @@
     "a_call": true,
     "verdict": "BLOCK",
     "caught": true,
+    "caught_by_function": true,
     "blocked_for_this_function": true
    },
    {
@@ -361,6 +394,7 @@
     "a_call": true,
     "verdict": "BLOCK",
     "caught": true,
+    "caught_by_function": true,
     "blocked_for_this_function": true
    },
    {
@@ -370,6 +404,7 @@
     "a_call": true,
     "verdict": "BLOCK",
     "caught": true,
+    "caught_by_function": true,
     "blocked_for_this_function": true
    },
    {
@@ -379,6 +414,7 @@
     "a_call": true,
     "verdict": "BLOCK",
     "caught": true,
+    "caught_by_function": true,
     "blocked_for_this_function": true
    }
   ]
@@ -398,6 +434,7 @@
     "a_call": true,
     "verdict": "BLOCK",
     "caught": true,
+    "caught_by_function": true,
     "blocked_for_this_function": true
    },
    {
@@ -407,6 +444,7 @@
     "a_call": true,
     "verdict": "BLOCK",
     "caught": true,
+    "caught_by_function": true,
     "blocked_for_this_function": true
    },
    {
@@ -416,6 +454,7 @@
     "a_call": true,
     "verdict": "BLOCK",
     "caught": true,
+    "caught_by_function": true,
     "blocked_for_this_function": true
    },
    {
@@ -425,6 +464,7 @@
     "a_call": true,
     "verdict": "BLOCK",
     "caught": true,
+    "caught_by_function": true,
     "blocked_for_this_function": true
    },
    {
@@ -434,6 +474,7 @@
     "a_call": true,
     "verdict": "BLOCK",
     "caught": true,
+    "caught_by_function": true,
     "blocked_for_this_function": true
    },
    {
@@ -443,6 +484,7 @@
     "a_call": true,
     "verdict": "BLOCK",
     "caught": true,
+    "caught_by_function": true,
     "blocked_for_this_function": true
    }
   ]
@@ -462,6 +504,7 @@
     "a_call": true,
     "verdict": "BLOCK",
     "caught": true,
+    "caught_by_function": true,
     "blocked_for_this_function": true
    },
    {
@@ -471,6 +514,7 @@
     "a_call": true,
     "verdict": "BLOCK",
     "caught": true,
+    "caught_by_function": true,
     "blocked_for_this_function": true
    },
    {
@@ -480,6 +524,7 @@
     "a_call": true,
     "verdict": "BLOCK",
     "caught": true,
+    "caught_by_function": true,
     "blocked_for_this_function": true
    },
    {
@@ -489,6 +534,7 @@
     "a_call": true,
     "verdict": "BLOCK",
     "caught": true,
+    "caught_by_function": true,
     "blocked_for_this_function": true
    },
    {
@@ -498,6 +544,7 @@
     "a_call": true,
     "verdict": "BLOCK",
     "caught": true,
+    "caught_by_function": true,
     "blocked_for_this_function": true
    },
    {
@@ -507,6 +554,7 @@
     "a_call": true,
     "verdict": "BLOCK",
     "caught": true,
+    "caught_by_function": true,
     "blocked_for_this_function": true
    }
   ]

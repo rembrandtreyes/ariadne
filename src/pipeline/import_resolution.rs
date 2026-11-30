@@ -233,8 +233,15 @@ fn resolve_rust_module_path(
 
     let (start_dir, seg_start) = match segments[0] {
         "crate" => {
-            // crate:: resolves from the project src/ directory
-            (PathBuf::from("src"), 1)
+            // crate:: is the root of the crate the importing file is in: in
+            // a workspace, the `src/` above that file, not the repository's.
+            let crate_src = Path::new(importing_file_path)
+                .ancestors()
+                .skip(1)
+                .find(|dir| dir.file_name().is_some_and(|name| name == "src"))
+                .map(Path::to_path_buf)
+                .unwrap_or_else(|| PathBuf::from("src"));
+            (crate_src, 1)
         }
         "super" => {
             // super:: means the parent module. For src/db/query.rs, the parent

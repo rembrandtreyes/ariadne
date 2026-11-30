@@ -125,7 +125,11 @@ def ensure_scip(repo, checkout):
     for step in repo.get("prepare", []):
         run(step, cwd=checkout)
     if indexer == "rust-analyzer":
-        run(["rust-analyzer", "scip", "."], cwd=checkout)
+        # The stable toolchain's, whatever toolchain the repository pins.
+        found = subprocess.run(
+            ["rustup", "which", "--toolchain", "stable", "rust-analyzer"], capture_output=True, text=True
+        ).stdout.strip()
+        run([found or "rust-analyzer", "scip", "."], cwd=checkout)
         os.replace(os.path.join(checkout, "index.scip"), out)
     elif indexer.startswith("@sourcegraph/scip-typescript"):
         binary = ensure_node_tool(indexer)
@@ -1006,7 +1010,7 @@ def main():
     parser.add_argument("--binary", required=True, help="path to the ariadne binary under test")
     parser.add_argument("--lang", help="comma-separated languages (default: all in the set)")
     parser.add_argument(
-        "--set", default="gate", help="repository set: gate, holdout, blind, bench, breadth or breadth-holdout"
+        "--set", default="gate", help="repository set: gate, holdout, blind, bench, bench-hard, breadth or breadth-holdout"
     )
     parser.add_argument("--gate", action="store_true", help="exit 1 unless every target is met")
     parser.add_argument("--json", help="write the full report, with examples, to this file")

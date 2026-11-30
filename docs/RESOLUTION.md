@@ -31,12 +31,19 @@ Not linked (`callee_symbol_id` is NULL):
 | `local` | A call through a variable, parameter or property holding a value |
 | `macro` | A macro invocation |
 | `constructor` | A tuple-struct or enum-variant constructor |
+| `value` | A name passed as a value (`form` is `value`) that reaches no function of the repository; it may name any value, so it is no candidate for anything |
 
 `calls.candidate_count` is 1 for every linked row.
 
 ## What the parsers record
 
-`calls.form` is `free`, `path`, `method`, `macro` or `new`. `qualifier` and
+`calls.form` is `free`, `path`, `method`, `macro`, `new` or `value`. A
+`value` row is a function named as an argument instead of called, as in
+`.map(identity)` or `spawn(Self::worker)`; Rust's parser records these,
+leaving out names bound in the function and capitalised names (types,
+variants and constants by Rust's naming rules). Linked, it is an edge like
+a call: the function passed along is used, and runs where it is passed.
+`qualifier` and
 `receiver` hold what was written before the name (for Swift, `qualifier`
 holds the call's argument labels, which are part of a function's name
 there). `receiver_type` is a
@@ -48,7 +55,7 @@ the whole index.
 
 | Language | Names | Receivers |
 |---|---|---|
-| Rust | Crates, modules, `use` trees, globs, re-exports, function-local `use` | Parameters, `let`, patterns, fields, return types, trait bounds, associated types, deref through smart pointers, calls inside macro arguments |
+| Rust | Crates, modules, `use` trees, globs, re-exports, function-local `use` | Parameters, `let`, patterns, fields, return types, trait bounds, associated types, deref through smart pointers, calls inside macro arguments, including the values of a `json!({ … })` body; functions passed by name |
 | TypeScript, JavaScript | Module scope, imports, re-exports, default exports, namespaces, `require` | Annotations, `new`, class fields, parameter properties, destructuring, `for…of`, `await`, `instanceof`, callback parameters, interfaces and class hierarchies |
 | Python | Interpreter import order, relative imports, `__init__` re-exports, function-local imports | Annotations, assignments, `self` attributes, base classes, `super()`, returned expressions |
 | Swift | The enclosing type and its extensions, nested types, the module (`Sources/<Target>/` beside a `Package.swift`), imports, `private` and `fileprivate` | Declared types, initializers, `if let`, `guard let`, `for`, `as`, closure parameters, return types, generic arguments, typealiases; superclasses and protocol extensions; a value known by a protocol calls the requirement; overloads by argument labels, then by argument types where both are readable |
@@ -67,9 +74,11 @@ the resolver was not developed against:
 - Rust: calls written inside attribute arguments, such as the format
   arguments of a derive helper (`#[snafu(display("…", List::of(x)))]`), are
   not recorded.
-- Rust: calls written in a macro body that is not a list of expressions,
-  such as `json!({ "score": num(x) })`, are not recorded; the macro
-  invocation is. Found by `bench/agent/leftbehind.py`.
+- Rust: calls written in a macro body that is neither a list of
+  expressions, a struct literal's fields nor a JSON object or array are not
+  recorded; the macro invocation is.
+- Rust: a function named as a value other than as an argument
+  (`let f = identity;`, a struct field `run: identity`) is not recorded.
 - Rust: a method reached through `Box<T>` is linked to `T`'s
   implementation even when a third-party crate implements the same trait
   for `Box<T>` itself (serde's `Serialize`).

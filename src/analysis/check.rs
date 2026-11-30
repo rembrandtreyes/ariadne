@@ -113,7 +113,7 @@ pub struct Report {
 pub const RULES: &[(&str, &str)] = &[
     (
         "broken-callers",
-        "A function this change removes or renames is still called.",
+        "A function this change removes or renames is still called, imported or passed along by name.",
     ),
     (
         "new-cycle",
@@ -227,6 +227,21 @@ impl Func {
     }
 }
 
+/// An import as written: the name it brings in and what it reached.
+#[derive(Debug, Clone)]
+struct Import {
+    file: String,
+    /// The name it brings into the file (`rj` in `use a::read_json as rj`).
+    name: String,
+    /// The name it imports (`read_json`).
+    original: String,
+    module_path: String,
+    line: u32,
+    /// The symbol it reached, when it reached one in the repository.
+    reached: Option<i64>,
+    external: bool,
+}
+
 struct Snapshot {
     funcs: HashMap<i64, Func>,
     /// (file, qualified name) to id.
@@ -238,6 +253,7 @@ struct Snapshot {
     /// Caller to the calls it makes that reach no definition: the name
     /// called, and what is written before it (`other` in `other.send()`).
     unlinked: HashMap<i64, Vec<(String, String)>>,
+    imports: Vec<Import>,
 }
 
 /// The last segment of a call as written: `a.b.c` and `a::b::c` call `c`.
@@ -325,12 +341,32 @@ impl Snapshot {
                 }
             }
         }
+        let mut stmt = conn.prepare(
+            "SELECT f.path, i.imported_name, COALESCE(i.original_name, i.imported_name),
+                    i.module_path, i.line, i.resolved_symbol_id, COALESCE(i.is_external, 0)
+             FROM imports i JOIN files f ON f.id = i.file_id
+             ORDER BY f.path, i.line, i.id",
+        )?;
+        let imports = stmt
+            .query_map([], |row| {
+                Ok(Import {
+                    file: row.get(0)?,
+                    name: row.get(1)?,
+                    original: row.get(2)?,
+                    module_path: row.get(3)?,
+                    line: row.get(4)?,
+                    reached: row.get(5)?,
+                    external: row.get(6)?,
+                })
+            })?
+            .collect::<Result<Vec<_>, _>>()?;
         Ok(Self {
             funcs,
             by_key,
             callers,
             callees,
             unlinked,
+            imports,
         })
     }
 
@@ -498,6 +534,17 @@ pub fn check(
         })
         .collect();
     removed.sort_by(|a, b| (&a.file, a.start).cmp(&(&b.file, b.start)));
+    // Imports of the head that reach nothing, by where they are and what
+    // they name.
+    let mut unreached_imports: HashMap<(&str, &str, &str), Vec<&Import>> = HashMap::new();
+    for import in &new.imports {
+        if import.reached.is_none() && !import.external {
+            unreached_imports
+                .entry((&import.file, &import.module_path, &import.original))
+                .or_default()
+                .push(import);
+        }
+    }
     for gone in removed {
         let mut still_calling = Vec::new();
         for &(caller, _) in old.callers.get(&gone.id).map(Vec::as_slice).unwrap_or(&[]) {
@@ -527,28 +574,80 @@ pub fn check(
                 still_calling.push(new.func(now).place());
             }
         }
+        // An import that reached the function before and reaches nothing
+        // now, where it was and under the name it had: the file no longer
+        // builds, whether or not a call is left. A file already named for
+        // a call left behind is not named again for its import.
+        let calling_files: HashSet<String> = still_calling.iter().map(|p| p.file.clone()).collect();
+        let mut still_importing = Vec::new();
+        for was in old.imports.iter().filter(|i| i.reached == Some(gone.id)) {
+            let file = diff.now(&was.file);
+            if calling_files.contains(&file) {
+                continue;
+            }
+            let key = (
+                file.as_str(),
+                was.module_path.as_str(),
+                was.original.as_str(),
+            );
+            for now in unreached_imports
+                .get(&key)
+                .map(Vec::as_slice)
+                .unwrap_or(&[])
+            {
+                still_importing.push(Place {
+                    file: now.file.clone(),
+                    line: now.line,
+                    name: now.name.clone(),
+                });
+            }
+        }
+        still_calling.sort();
+        still_calling.dedup();
+        still_importing.sort();
+        still_importing.dedup();
+        if still_calling.is_empty() && still_importing.is_empty() {
+            continue;
+        }
+        let mut uses = Vec::new();
         if !still_calling.is_empty() {
-            still_calling.sort();
-            still_calling.dedup();
-            let at = still_calling[0].clone();
-            findings.push(finding(
-                Verdict::Block,
-                "broken-callers",
-                format!(
-                    "`{}` ({}) is removed or renamed by this change, but {} still {} it.",
-                    gone.name,
-                    gone.file,
-                    plural(still_calling.len(), "function", "functions"),
-                    if still_calling.len() == 1 {
-                        "calls"
-                    } else {
-                        "call"
-                    },
-                ),
-                Some(&at),
-                still_calling,
+            uses.push(format!(
+                "{} still {} it",
+                plural(still_calling.len(), "function", "functions"),
+                if still_calling.len() == 1 {
+                    "calls"
+                } else {
+                    "call"
+                },
             ));
         }
+        if !still_importing.is_empty() {
+            let files: BTreeSet<&str> = still_importing.iter().map(|p| p.file.as_str()).collect();
+            uses.push(format!(
+                "{} still {} it",
+                plural(files.len(), "file", "files"),
+                if files.len() == 1 {
+                    "imports"
+                } else {
+                    "import"
+                },
+            ));
+        }
+        let at = still_calling.first().or(still_importing.first()).cloned();
+        let mut related = still_calling;
+        related.extend(still_importing);
+        findings.push(finding(
+            Verdict::Block,
+            "broken-callers",
+            format!(
+                "`{}` ({}) is removed or renamed by this change, but {}.",
+                gone.name,
+                gone.file,
+                uses.join(" and "),
+            ),
+            at.as_ref(),
+            related,
+        ));
     }
 
     // --- Signatures changed under callers that were not touched ----------

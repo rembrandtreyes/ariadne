@@ -6,7 +6,10 @@ full from the compiler's key; then, one at a time, a reference is put back
 as it was, as if it had been missed, and `ariadne check --diff HEAD` is
 asked for its verdict. The reference counts as caught when the verdict is
 BLOCK and a `broken-callers` finding names the function the reference is
-written in.
+written in. A reference written outside any function, such as a `use`
+line, has no function to name: it counts when the finding names its file
+and line. The report gives the count by the first rule alone as well,
+which is how it was first written.
 
     leftbehind.py run            # writes results/left-behind.json
     leftbehind.py complete       # the verdict on renames an agent finished
@@ -84,15 +87,22 @@ def check(root):
         return {"verdict": "ERROR", "findings": [], "error": done.stderr[-400:]}
 
 
-def names_in_findings(report, target):
-    """`(file, function)` of every caller a broken-callers finding names for the target."""
-    named = set()
+def places_in_findings(report, target):
+    """Every place a broken-callers finding names for the target."""
     for finding in report.get("findings", ()):
         if finding.get("rule") != "broken-callers" or f"`{target}`" not in finding.get("message", ""):
             continue
-        for place in finding.get("related", ()):
-            named.add((place.get("file"), place.get("name")))
-    return named
+        yield from finding.get("related", ())
+
+
+def names_in_findings(report, target):
+    """`(file, function)` of every caller a broken-callers finding names for the target."""
+    return {(p.get("file"), p.get("name")) for p in places_in_findings(report, target)}
+
+
+def lines_in_findings(report, target):
+    """`(file, line)` of every place a broken-callers finding names for the target."""
+    return {(p.get("file"), p.get("line")) for p in places_in_findings(report, target)}
 
 
 def run_task(task, repo):
@@ -125,6 +135,9 @@ def run_task(task, repo):
             report = check(root)
             tree.write(file, every[file], name, new_name)
             named = names_in_findings(report, name)
+            blocked = report["verdict"] == "BLOCK"
+            by_function = blocked and inside is not None and (file, inside) in named
+            by_line = blocked and inside is None and (file, line) in lines_in_findings(report, name)
             rows.append(
                 {
                     "file": file,
@@ -132,7 +145,8 @@ def run_task(task, repo):
                     "written_in": inside,
                     "a_call": call,
                     "verdict": report["verdict"],
-                    "caught": report["verdict"] == "BLOCK" and inside is not None and (file, inside) in named,
+                    "caught": by_function or by_line,
+                    "caught_by_function": by_function,
                     "blocked_for_this_function": report["verdict"] == "BLOCK" and bool(named),
                 }
             )
@@ -244,6 +258,8 @@ def report(_args):
     print(f"Of the {len(calls)} that are calls written inside a function: {sum(x['caught'] for x in calls)} caught.")
     others = [x for x in rows if x not in calls]
     print(f"Of the {len(others)} that are not (a `use` line, a function passed as a value): {sum(x['caught'] for x in others)} caught.")
+    first_rule = sum(x.get("caught_by_function", x["caught"] and x["written_in"] is not None) for x in rows)
+    print(f"By the first rule alone (the finding names the function holding the reference): {first_rule} of {len(rows)}.")
 
 
 def main():

@@ -107,6 +107,9 @@ pub enum CallForm {
     Macro,
     /// `new Name(…)` — an explicit constructor call.
     New,
+    /// `map(name)`, `map(Type::name)` — a function passed along by name,
+    /// not called where it is written.
+    Value,
 }
 
 impl CallForm {
@@ -117,6 +120,7 @@ impl CallForm {
             Self::Method => "method",
             Self::Macro => "macro",
             Self::New => "new",
+            Self::Value => "value",
         }
     }
 
@@ -126,6 +130,7 @@ impl CallForm {
             "method" => Self::Method,
             "macro" => Self::Macro,
             "new" => Self::New,
+            "value" => Self::Value,
             _ => Self::Free,
         }
     }

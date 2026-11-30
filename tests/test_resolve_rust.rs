@@ -433,6 +433,72 @@ fn calls_inside_macro_arguments_are_found_where_they_are_written() {
     assert_target(&calls, "src/lib.rs", 8, "id", "src/lib.rs:Row::id");
 }
 
+/// A function passed along instead of called is still used, and is linked
+/// where it is named: `.map(identity)`, `.map(Row::key)`. A parameter or a
+/// capitalised name (a type, a variant, a constant) is not.
+#[test]
+fn a_function_passed_as_a_value_is_linked_where_it_is_named() {
+    let calls = index(&[(
+        "src/lib.rs",
+        "fn identity(x: u32) -> u32 { x }\n\
+         pub struct Row;\n\
+         impl Row {\n\
+         \x20   fn key(&self) -> u32 { 1 }\n\
+         \x20   pub fn keys(rows: &[Row]) -> Vec<u32> { rows.iter().map(Row::key).collect() }\n\
+         }\n\
+         pub fn run(items: Vec<u32>) -> Vec<u32> {\n\
+         \x20   items.into_iter().map(identity).collect()\n\
+         }\n\
+         pub fn apply(identity: fn(u32) -> u32, x: u32) -> u32 {\n\
+         \x20   Some(x).map(identity).unwrap_or(0)\n\
+         }\n\
+         pub fn wrap(x: u32) -> Option<Option<u32>> { Some(x).map(Some) }\n",
+    )]);
+    assert_target(&calls, "src/lib.rs", 8, "identity", "src/lib.rs:identity");
+    assert_eq!(call(&calls, "src/lib.rs", 8, "identity").caller, "run");
+    assert_target(&calls, "src/lib.rs", 5, "key", "src/lib.rs:Row::key");
+    assert!(
+        !calls.iter().any(|c| c.line == 11 && c.name == "identity"),
+        "a parameter is not the function it shadows: {calls:#?}"
+    );
+    // The one `Some` on line 13 is the call, not the value passed to `map`.
+    call(&calls, "src/lib.rs", 13, "Some");
+}
+
+/// `json!` takes JSON with Rust expressions for values: `{ "key": value }`
+/// is no Rust expression, so the values are read one by one, in objects
+/// and arrays nested to any depth.
+#[test]
+fn calls_inside_a_json_body_are_found_where_they_are_written() {
+    let calls = index(&[(
+        "src/lib.rs",
+        "pub struct Score { overall: f64 }\n\
+         pub fn num(x: f64) -> f64 { x }\n\
+         pub fn label() -> String { String::new() }\n\
+         impl Score {\n\
+         \x20   pub fn to_json(&self) -> serde_json::Value {\n\
+         \x20       serde_json::json!({\n\
+         \x20           \"overall\": num(self.overall),\n\
+         \x20           \"parts\": [num(1.0), { \"name\": label() }],\n\
+         \x20           \"nested\": { \"inner\": num(if self.overall > 0.0 { 1.0 } else { 2.0 }) },\n\
+         \x20       })\n\
+         \x20   }\n\
+         }\n\
+         pub fn bare() -> serde_json::Value { json!([num(3.0), label()]) }\n",
+    )]);
+    assert_target(&calls, "src/lib.rs", 7, "num", "src/lib.rs:num");
+    assert_target(&calls, "src/lib.rs", 8, "num", "src/lib.rs:num");
+    assert_target(&calls, "src/lib.rs", 8, "label", "src/lib.rs:label");
+    assert_target(&calls, "src/lib.rs", 9, "num", "src/lib.rs:num");
+    assert_target(&calls, "src/lib.rs", 13, "num", "src/lib.rs:num");
+    assert_target(&calls, "src/lib.rs", 13, "label", "src/lib.rs:label");
+    // Each call is where it is written, and belongs to the function it is in.
+    let in_object = call(&calls, "src/lib.rs", 7, "num");
+    assert_eq!(in_object.caller, "Score::to_json");
+    let in_array = call(&calls, "src/lib.rs", 13, "label");
+    assert_eq!(in_array.caller, "bare");
+}
+
 #[test]
 fn function_generated_by_a_macro_owns_the_calls_in_its_body() {
     // `rgtest!(name, |…| { … })` expands to `fn name() { … }`; the calls in

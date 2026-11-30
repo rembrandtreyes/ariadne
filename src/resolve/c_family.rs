@@ -2906,6 +2906,8 @@ impl<'m> CFamilyResolver<'m> {
             CallForm::Path => self.resolve_path(call, &ctx),
             CallForm::New => self.resolve_new(call, &ctx),
             CallForm::Free | CallForm::Macro => self.resolve_free(call, &ctx),
+            // The C and C++ parser records no values passed by name.
+            CallForm::Value => Decision::unlinked(Label::Value, "a name passed as a value"),
         }
     }
 }

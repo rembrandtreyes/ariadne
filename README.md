@@ -56,7 +56,7 @@ Every figure here comes from a committed script over pinned public repositories,
 | Do the call edges agree with a compiler? | Precision 98.4% to 100% and recall 81.6% to 100% over eighteen repositories in Rust, TypeScript, Python, C, C++, Kotlin and Swift | `bench/oracle/run.sh` ([Accuracy](#accuracy)) |
 | Does an agent answer "who calls this" questions better with Ariadne? | As accurately as with text search, 0.924 against 0.918, in 3 turns against 9 and 44% of the tokens. Not more accurately | `bench/agent/harness.py gate` ([With a coding agent](#with-a-coding-agent)) |
 | Does an agent leave callers behind when it renames a function? | With Ariadne's tools, none: 0 of 1,200 references over 64 runs. Without them, 3 runs in 32 renamed the definition and nothing else | `bench/agent/edits.py gate` ([Change safety](#change-safety)) |
-| Does `ariadne check` catch a caller that was left behind? | 44 of 48, each left behind alone in an otherwise complete rename. On the same renames done in full, it named no broken caller in any of 8 | `bench/agent/leftbehind.py run` ([Change safety](#change-safety)) |
+| Does `ariadne check` catch a caller that was left behind? | 48 of 48, each left behind alone in an otherwise complete rename (44 on the first run, before the fixes it led to). On the same renames done in full, it named no broken caller in any of 8 | `bench/agent/leftbehind.py run` ([Change safety](#change-safety)) |
 
 ### How Ariadne compares
 
@@ -155,7 +155,7 @@ Both ends are indexed, the base from a copy of its files, so the repository is n
 
 | Rule | Level | What it found |
 |---|---|---|
-| `broken-callers` | BLOCK | A function this change removes or renames is still called; the callers are named |
+| `broken-callers` | BLOCK | A function this change removes or renames is still called, imported or passed along by name; each place is named |
 | `rule-violation` | BLOCK or WARN | The change breaks an architecture rule of `ariadne.toml` that held before; the level is the rule's severity |
 | `new-cycle` | WARN | The change closes a cycle of calls across files that was not there before |
 | `signature-changed` | WARN | A function's signature changed and callers of it were left as they were |
@@ -174,12 +174,12 @@ python3 bench/agent/leftbehind.py complete   # the renames an agent finished
 | | |
 |---|---|
 | References left behind, six per rename | 48 |
-| Blocked, with the function holding the reference named | 44 |
-| of the 46 that are calls written inside a function | 44 |
-| of the 2 that are `use` lines | 0 |
+| Blocked, with the place of the reference named | 48 |
+| of the 46 that are calls written inside a function | 46 |
+| of the 2 that are `use` lines | 2 |
 | Finished renames on which a broken caller was named | 0 of 8 |
 
-The two calls it missed are written inside a `json!({ … })` body, which the index does not read. The other two are `use` lines, which are not calls. A BLOCK, then, is not a build: it catches most of what a rename leaves behind and said nothing false about a finished one, here, on four Rust repositories.
+A reference counts when the finding names the function it is written in, or, for a `use` line, which is in no function, its file and line. The first run caught 44: two calls inside a `json!({ … })` body, which the index did not read then, and the two `use` lines, which the rule did not cover then, were missed; [`bench/agent/README.md`](bench/agent/README.md#a-caller-left-behind) has what was fixed. A BLOCK is still not a build: this is renames only, on four Rust repositories, and a reference written some way the index does not read is not seen.
 
 ### In CI
 

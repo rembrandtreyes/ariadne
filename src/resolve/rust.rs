@@ -1577,7 +1577,11 @@ impl<'m> RustResolver<'m> {
                 let names = self.lookup_first(ctx.module, ctx.func, name, false);
                 self.callable_from_names(&names, name, "name in scope")
             }
-            CallForm::Path => self.path_callee(name, qualifier, ctx, depth),
+            CallForm::Value if qualifier.is_empty() => {
+                let names = self.lookup_first(ctx.module, ctx.func, name, false);
+                self.callable_from_names(&names, name, "name in scope, passed as a value")
+            }
+            CallForm::Path | CallForm::Value => self.path_callee(name, qualifier, ctx, depth),
             CallForm::Macro | CallForm::New => Callee::Unknown("not a function call".to_string()),
         }
     }
@@ -1870,6 +1874,7 @@ impl<'m> RustResolver<'m> {
                 let label = match call.form {
                     CallForm::Method => Label::ReceiverType,
                     CallForm::Path => Label::Qualified,
+                    CallForm::Value if !qualifier.is_empty() => Label::Qualified,
                     _ => {
                         if self.m.symbols[sym].file == call.file {
                             Label::SameFile

@@ -949,7 +949,6 @@ impl Walker {
             return;
         };
         let is_public = has_visibility(node, src);
-        let (line, _) = src.pos(node);
         let mut leaves = Vec::new();
         use_tree(argument, src, Vec::new(), &mut leaves);
         if !self.fn_stack.is_empty() {
@@ -957,7 +956,7 @@ impl Walker {
             if self.uses.is_empty() {
                 self.uses.push(HashMap::new());
             }
-            for (name, target, kind) in leaves {
+            for (name, target, kind, _) in leaves {
                 if kind == BindingKind::Item && !target.is_empty() {
                     let target = self.expand(target);
                     if let Some(scope) = self.uses.last_mut() {
@@ -967,7 +966,7 @@ impl Walker {
             }
             return;
         }
-        for (name, target, kind) in leaves {
+        for (name, target, kind, line) in leaves {
             if target.is_empty() {
                 continue;
             }
@@ -1168,10 +1167,56 @@ impl Walker {
             if arg.kind() == "closure_expression" {
                 self.closure(arg, src, closure_hint);
             } else {
+                self.value_reference(arg, src);
                 self.expr(arg, src);
             }
         }
         count
+    }
+
+    /// A function named as an argument instead of called, as in
+    /// `.map(identity)` or `spawn(Self::worker)`: recorded so that a
+    /// function passed along is known to be used. A name bound in the
+    /// function (a parameter, a `let`) is a value of its own, and a
+    /// capitalised name is a type, a variant or a constant by Rust's naming
+    /// rules.
+    fn value_reference(&mut self, arg: Node, src: &Src) {
+        let (name_node, path) = match arg.kind() {
+            "identifier" => {
+                if self.lookup(src.text(arg)).is_some() {
+                    return;
+                }
+                (arg, self.expand(vec![src.text(arg).to_string()]))
+            }
+            "scoped_identifier" => {
+                let Some(name) = arg.child_by_field_name("name") else {
+                    return;
+                };
+                let mut path = arg
+                    .child_by_field_name("path")
+                    .map(|p| self.expand(path_segments(p, src)))
+                    .unwrap_or_default();
+                path.push(src.text(name).to_string());
+                (name, path)
+            }
+            _ => return,
+        };
+        let Some((target, qualifier)) = path.split_last() else {
+            return;
+        };
+        if !target.starts_with(|c: char| c.is_lowercase() || c == '_') {
+            return;
+        }
+        self.emit_call(
+            src,
+            name_node,
+            target.clone(),
+            CallForm::Value,
+            (!qualifier.is_empty()).then(|| qualifier.join("::")),
+            None,
+            None,
+            None,
+        );
     }
 
     fn closure(&mut self, node: Node, src: &Src, hint: Option<&TypeExpr>) -> TypeExpr {
@@ -1414,6 +1459,16 @@ impl Walker {
                 }
             }
         }
+        if !keyed && tree.root_node().has_error() {
+            // `{ "key": value, … }`, as `json!` takes it, is no Rust
+            // expression: read the values one by one where they stand.
+            if let Some(object) = json_body(token_tree, src) {
+                self.macro_depth += 1;
+                self.json_value(&[object], src, 0);
+                self.macro_depth -= 1;
+                return TypeExpr::Unknown;
+            }
+        }
         let start = token_tree.start_position();
         let (row, col) = if start.row == 0 {
             (src.row_off, start.column as i64 + src.col_off)
@@ -1458,6 +1513,79 @@ impl Walker {
         }
         self.macro_depth -= 1;
         first
+    }
+
+    /// Walk a JSON value written in a macro: an object and an array are
+    /// walked member by member, anything else is a Rust expression.
+    fn json_value(&mut self, value: &[Node], src: &Src, depth: usize) {
+        let (Some(&first), Some(&last)) = (value.first(), value.last()) else {
+            return;
+        };
+        if depth > MAX_JSON_DEPTH {
+            return;
+        }
+        if let [single] = value {
+            if single.kind() == "token_tree" {
+                match opener(*single, src) {
+                    b'{' => {
+                        if let Some(members) = json_members(*single) {
+                            for member in members {
+                                self.json_value(&member, src, depth + 1);
+                            }
+                            return;
+                        }
+                    }
+                    b'[' => {
+                        for element in token_groups(*single) {
+                            self.json_value(&element, src, depth + 1);
+                        }
+                        return;
+                    }
+                    _ => {}
+                }
+            }
+        }
+        self.reparsed_expression(first, last, src);
+    }
+
+    /// Re-parse the tokens from `first` to `last` as one expression and
+    /// walk it, with positions mapped back to where it is written.
+    fn reparsed_expression(&mut self, first: Node, last: Node, src: &Src) {
+        let Some(text) = src.text.get(first.start_byte()..last.end_byte()) else {
+            return;
+        };
+        let prefix = "fn __m(){__m(";
+        let wrapped = format!("{prefix}{text});}}");
+        let Some(tree) = self.parser.parse(&wrapped, None) else {
+            return;
+        };
+        let start = first.start_position();
+        let (row, col) = if start.row == 0 {
+            (src.row_off, start.column as i64 + src.col_off)
+        } else {
+            (src.row_off + start.row as u32, start.column as i64)
+        };
+        let inner_src = Src {
+            text: &wrapped,
+            row_off: row,
+            col_off: col - prefix.len() as i64,
+        };
+        let root = tree.root_node();
+        if crate::parse::ensure_walkable(root, "macro arguments").is_err() {
+            return;
+        }
+        let Some(args) = root
+            .named_child(0)
+            .and_then(|function| function.child_by_field_name("body"))
+            .and_then(|body| find_kind(body, "call_expression"))
+            .and_then(|call| call.child_by_field_name("arguments"))
+        else {
+            return;
+        };
+        let mut cursor = args.walk();
+        for arg in args.named_children(&mut cursor) {
+            self.expr(arg, &inner_src);
+        }
     }
 
     /// Walk an expression: emit the calls inside it and describe its type.
@@ -1799,6 +1927,76 @@ fn path_attribute(attr: &str) -> Option<String> {
     let start = rest.find('"')? + 1;
     let end = rest[start..].find('"')? + start;
     Some(rest[start..end].to_string())
+}
+
+/// How deep JSON written in a macro is followed.
+const MAX_JSON_DEPTH: usize = 64;
+
+/// The delimiter a token tree opens with: `(`, `[` or `{`.
+fn opener(tree: Node, src: &Src) -> u8 {
+    src.text(tree).as_bytes().first().copied().unwrap_or(0)
+}
+
+/// The tokens between a token tree's delimiters, split at its own commas.
+fn token_groups(tree: Node) -> Vec<Vec<Node>> {
+    let mut cursor = tree.walk();
+    let children: Vec<Node> = tree.children(&mut cursor).collect();
+    let mut groups: Vec<Vec<Node>> = vec![Vec::new()];
+    if children.len() < 2 {
+        return Vec::new();
+    }
+    for &child in &children[1..children.len() - 1] {
+        if child.kind() == "," {
+            groups.push(Vec::new());
+        } else if let Some(group) = groups.last_mut() {
+            group.push(child);
+        }
+    }
+    groups.retain(|group| !group.is_empty());
+    groups
+}
+
+/// The values of a `{ … }` token tree that reads as a JSON object: every
+/// member a single key, a `:`, then the value.
+fn json_members(object: Node) -> Option<Vec<Vec<Node>>> {
+    let groups = token_groups(object);
+    if groups.is_empty() {
+        return None;
+    }
+    let mut values = Vec::with_capacity(groups.len());
+    for group in groups {
+        let colon = group.iter().position(|token| token.kind() == ":")?;
+        let key_is_one_token = colon == 1
+            && matches!(
+                group[0].kind(),
+                "string_literal" | "raw_string_literal" | "identifier" | "token_tree"
+            );
+        if !key_is_one_token || colon + 1 == group.len() {
+            return None;
+        }
+        values.push(group[colon + 1..].to_vec());
+    }
+    Some(values)
+}
+
+/// The JSON object a macro is given, as in `json!({ "key": value })` or
+/// `json! { "key": value }`.
+fn json_body<'t>(token_tree: Node<'t>, src: &Src) -> Option<Node<'t>> {
+    let object = if opener(token_tree, src) == b'{' {
+        token_tree
+    } else {
+        match token_groups(token_tree).as_slice() {
+            [only]
+                if only.len() == 1
+                    && only[0].kind() == "token_tree"
+                    && opener(only[0], src) == b'{' =>
+            {
+                only[0]
+            }
+            _ => return None,
+        }
+    };
+    json_members(object).map(|_| object)
 }
 
 fn find_kind<'t>(node: Node<'t>, kind: &str) -> Option<Node<'t>> {
@@ -2144,13 +2342,15 @@ fn bind_pattern(pattern: Node, src: &Src, ty: &TypeExpr, scope: &mut HashMap<Str
     }
 }
 
-/// Flatten a `use` tree into `(local name, full path, kind)` leaves.
+/// Flatten a `use` tree into `(local name, full path, kind, line)` leaves,
+/// each on the line its name is written on.
 fn use_tree(
     node: Node,
     src: &Src,
     prefix: Vec<String>,
-    out: &mut Vec<(String, Vec<String>, BindingKind)>,
+    out: &mut Vec<(String, Vec<String>, BindingKind, u32)>,
 ) {
+    let (line, _) = src.pos(node);
     match node.kind() {
         "identifier" | "crate" | "super" | "self" | "metavariable" => {
             let text = src.text(node).to_string();
@@ -2158,17 +2358,17 @@ fn use_tree(
             if text == "self" && !path.is_empty() {
                 // `use a::b::{self}` binds `b`.
                 let name = path.last().cloned().unwrap_or_default();
-                out.push((name, path, BindingKind::Item));
+                out.push((name, path, BindingKind::Item, line));
             } else {
                 path.push(text.clone());
-                out.push((text, path, BindingKind::Item));
+                out.push((text, path, BindingKind::Item, line));
             }
         }
         "scoped_identifier" => {
             let mut path = prefix;
             path.extend(path_segments(node, src));
             let name = path.last().cloned().unwrap_or_default();
-            out.push((name, path, BindingKind::Item));
+            out.push((name, path, BindingKind::Item, line));
         }
         "use_as_clause" => {
             let mut path = prefix;
@@ -2185,7 +2385,7 @@ fn use_tree(
                 .map(|a| src.text(a).to_string())
                 .unwrap_or_default();
             if !alias.is_empty() && alias != "_" {
-                out.push((alias, path, BindingKind::Item));
+                out.push((alias, path, BindingKind::Item, line));
             }
         }
         "use_wildcard" => {
@@ -2193,7 +2393,7 @@ fn use_tree(
             if let Some(target) = node.named_child(0) {
                 path.extend(path_segments(target, src));
             }
-            out.push((String::new(), path, BindingKind::Glob));
+            out.push((String::new(), path, BindingKind::Glob, line));
         }
         "scoped_use_list" => {
             let mut path = prefix;

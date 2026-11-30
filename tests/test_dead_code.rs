@@ -47,6 +47,28 @@ fn test_dead_code_detects_unreachable_function() {
     }
 }
 
+/// A function that is only ever passed along, never called by name, is
+/// used: `.map(double)` runs it.
+#[test]
+fn a_function_passed_as_a_value_is_not_dead() {
+    let dir = tempfile::TempDir::new().unwrap();
+    std::fs::create_dir_all(dir.path().join("src")).unwrap();
+    std::fs::write(
+        dir.path().join("src/lib.rs"),
+        "fn double(x: u32) -> u32 {\n    x * 2\n}\n\nfn never_used() -> u32 {\n    0\n}\n\npub fn run(items: Vec<u32>) -> Vec<u32> {\n    items.into_iter().map(double).collect()\n}\n",
+    )
+    .unwrap();
+    let db = Database::open(&dir.path().join("test.db")).unwrap();
+    run_full_pipeline(&db, dir.path(), &RepoConfig::default()).unwrap();
+    let dead: Vec<String> = get_dead_symbols(&db)
+        .unwrap()
+        .into_iter()
+        .map(|s| s.name)
+        .collect();
+    assert!(!dead.contains(&"double".to_string()), "{dead:?}");
+    assert!(dead.contains(&"never_used".to_string()), "{dead:?}");
+}
+
 /// Entry points (main, run, etc.) must never be marked as dead code.
 /// Verifies the invariant: no symbol can be both dead and an entry point.
 #[test]

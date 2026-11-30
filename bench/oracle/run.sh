@@ -2,7 +2,7 @@
 # Score Ariadne's call edges against compiler-grade SCIP indexes.
 #
 # Usage: bench/oracle/run.sh [--gate] [--lang rust,typescript,python]
-#                            [--set gate|holdout|blind|bench|breadth|breadth-holdout]
+#                            [--set gate|holdout|blind|bench|bench-hard|breadth|breadth-holdout]
 #                            [--json FILE] [--debug]
 #
 #   --gate    exit 1 unless every repository meets every target

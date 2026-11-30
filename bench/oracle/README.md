@@ -98,11 +98,13 @@ was measured and none was swapped afterwards.
 | `holdout` | fd, ky, requests | First measured after the gate was met |
 | `blind` | just, immer, httpx | First measured after the holdout fixes |
 | `bench` | axum | The small repository of the agent benchmark (`bench/agent/`), measured last |
+| `bench-hard` | impeccable, tauri, uv | The hard track of the agent benchmark, at the commits it pins; first measured on 2026-11-30, after that benchmark ran |
 | `breadth` | lua, leveldb, moshi, swift-argument-parser | The targets for C, C++, Kotlin and Swift. Each resolver was developed against its repository |
 | `breadth-holdout` | zlib, ninja, kotlinpoet, Ink | First measured after its language met the targets |
 
-Figures from 2026-11-29 (`bench/oracle/run.sh --set <name>`), precision /
-recall of edges:
+Figures from 2026-11-29, and for just and axum from 2026-11-30, after
+calls inside `json!` bodies and functions passed by name were recorded
+(`bench/oracle/run.sh --set <name>`), precision / recall of edges:
 
 | Repository | Language | First run | Now | Unlabelled misses now |
 |---|---|---|---|---|
@@ -112,10 +114,10 @@ recall of edges:
 | fd 10.5.2 | Rust | 100.0% / 97.9% | 100.0% / 97.9% | 0 |
 | ky 2.2.0 | TypeScript | 100.0% / 61.7% | 100.0% / 100.0% | 0 |
 | requests 2.34.2 | Python | 98.5% / 97.6% | 99.6% / 98.9% | 0 |
-| just 1.59.0 | Rust | 99.9% / 97.3% | 100.0% / 97.6% | 6 |
+| just 1.59.0 | Rust | 99.9% / 97.3% | 100.0% / 97.7% | 6 |
 | immer 11.2.13 | TypeScript | 97.5% / 95.0% | 99.3% / 97.2% | 0 |
 | httpx 0.29.0 | Python | 72.2% / 94.3% | 99.7% / 98.7% | 0 |
-| axum 0.8.9 | Rust | 98.4% / 77.7% | 98.4% / 81.6% | 33 |
+| axum 0.8.9 | Rust | 98.4% / 77.7% | 98.6% / 81.6% | 33 |
 | lua 5.4.7 | C | | 100.0% / 99.7% | 0 |
 | leveldb 1.23 | C++ | | 100.0% / 99.8% | 0 |
 | moshi 2.0.0-alpha.1 | Kotlin | | 99.9% / 96.1% | 0 |
