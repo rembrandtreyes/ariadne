@@ -13,6 +13,7 @@ mod kotlin;
 mod kotlin_std;
 pub mod macros;
 pub mod model;
+mod php;
 pub mod pymod;
 mod python;
 mod ruby;
@@ -197,6 +198,11 @@ pub fn resolve_calls(db: &Database) -> anyhow::Result<()> {
         .iter()
         .any(|f| f.language == Some(Language::Ruby));
     let ruby = has_ruby.then(|| ruby::RubyResolver::new(&model));
+    let has_php = model
+        .files
+        .iter()
+        .any(|f| f.language == Some(Language::Php));
+    let php = has_php.then(|| php::PhpResolver::new(&model));
     let generic = generic::GenericResolver::new(&model);
 
     let mut stmt = conn.prepare(
@@ -235,6 +241,10 @@ pub fn resolve_calls(db: &Database) -> anyhow::Result<()> {
             },
             Some(Language::Ruby) if call.structured => match &ruby {
                 Some(ruby) => ruby.resolve(call),
+                None => generic.resolve(call),
+            },
+            Some(Language::Php) if call.structured => match &php {
+                Some(php) => php.resolve(call),
                 None => generic.resolve(call),
             },
             _ => generic.resolve(call),
