@@ -101,10 +101,21 @@ jobs:
           python3 scripts/release/update_formula.py 0.0.0 dist/checksums.txt --output /tmp/ariadne.rb
           ruby -c /tmp/ariadne.rb
           ! grep -q '0000000000000000' /tmp/ariadne.rb
+      - name: The release notes are the changelog's section for this version
+        run: |
+          python3 scripts/release/test_release_notes.py
+          tag=""
+          case "$GITHUB_REF" in refs/tags/v*) tag="--tag $GITHUB_REF_NAME" ;; esac
+          python3 scripts/release/release_notes.py $tag > release-notes.md
+          head -20 release-notes.md
       - uses: actions/upload-artifact@v4
         with:
           name: release-files
           path: dist/*
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-notes
+          path: release-notes.md
 
   try-installers:
     name: installers (${{ matrix.os }})
@@ -176,9 +187,14 @@ jobs:
         with:
           name: release-files
           path: dist
+      - uses: actions/download-artifact@v4
+        with:
+          name: release-notes
+          path: notes
 
       - name: Create Release
         uses: softprops/action-gh-release@v2
         with:
           files: dist/*
+          body_path: notes/release-notes.md
           generate_release_notes: true
