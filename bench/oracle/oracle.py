@@ -314,9 +314,13 @@ class Oracle:
                     continue
                 # Some indexers flag only the first of several definitions of
                 # one symbol (overload stubs, property setters). A name that
-                # follows `def` or `class` is a definition either way.
-                written_as_definition = occ.line < len(lines) and bool(
-                    DEFINITION_KEYWORD.search(lines[occ.line][: occ.col])
+                # follows `def` or `class` is a definition either way. Not in
+                # PHP, where scip-php flags every definition and a name after
+                # `use function` is imported.
+                written_as_definition = (
+                    language != "php"
+                    and occ.line < len(lines)
+                    and bool(DEFINITION_KEYWORD.search(lines[occ.line][: occ.col]))
                 )
                 if written_as_definition:
                     occ.roles |= scip.ROLE_DEFINITION
