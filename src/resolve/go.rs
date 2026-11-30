@@ -46,6 +46,9 @@ enum Ty {
     Builtin(String),
     /// A type defined outside the repository.
     External(String),
+    /// A struct type written in place: its fields, and the file whose
+    /// names their types use.
+    Struct(Vec<(String, TypeExpr)>, FileIdx),
     Unknown,
 }
 
@@ -342,6 +345,14 @@ impl<'m> GoResolver<'m> {
                 .map(|a| self.eval(a, file, depth + 1))
                 .unwrap_or(Ty::Unknown)
         };
+        if path.first().is_some_and(|p| p == "#struct") {
+            let fields = path[1..]
+                .iter()
+                .cloned()
+                .zip(args.iter().cloned())
+                .collect();
+            return Ty::Struct(fields, file);
+        }
         match path {
             [single] => match single.as_str() {
                 "#slice" => Ty::Slice(Box::new(arg(0))),
@@ -532,6 +543,8 @@ impl<'m> GoResolver<'m> {
             }
             TypeExpr::TupleElem { base, index } => match self.eval(base, file, depth + 1) {
                 Ty::Tuple(items) => items.get(*index).cloned().unwrap_or(Ty::Unknown),
+                // Every result of a function from outside is from outside.
+                Ty::External(what) => Ty::External(what),
                 single if *index == 0 => single,
                 _ => Ty::Unknown,
             },
@@ -557,6 +570,10 @@ impl<'m> GoResolver<'m> {
                 Selection::Ambiguous(_) | Selection::NotFound => Ty::Unknown,
             },
             Ty::External(what) => Ty::External(format!("{what}.{name}")),
+            Ty::Struct(fields, file) => match fields.iter().find(|(n, _)| n == name) {
+                Some((_, ty)) => self.eval(ty, *file, depth + 1),
+                None => Ty::Unknown,
+            },
             _ => Ty::Unknown,
         }
     }
@@ -699,6 +716,13 @@ impl<'m> GoResolver<'m> {
         let funcs = p.funcs.get(name).cloned().unwrap_or_default();
         let types = p.types.get(name).map(Vec::len).unwrap_or(0);
         let values = p.values.get(name).map(Vec::len).unwrap_or(0);
+        if funcs.is_empty() && types == 0 && values > 1 {
+            // A variable declared once per platform is a variable on each.
+            return Decision::unlinked(
+                Label::Local,
+                format!("`{name}` is a variable of package `{}`", p.name),
+            );
+        }
         if funcs.len() + types + values > 1 {
             return Decision::ambiguous(
                 funcs,
@@ -843,6 +867,16 @@ impl<'m> GoResolver<'m> {
                 Label::Builtin,
                 format!("`{name}` of the predeclared `{what}`"),
             ),
+            Ty::Struct(fields, file) => match fields.iter().find(|(n, _)| n == name) {
+                Some((_, ty)) => {
+                    let held = self.eval(ty, *file, 1);
+                    self.held_value(&held, name)
+                }
+                None => Decision::unlinked(
+                    Label::Unknown,
+                    format!("a struct written in place has no field `{name}`"),
+                ),
+            },
             Ty::Slice(_)
             | Ty::Map(_, _)
             | Ty::Chan(_)

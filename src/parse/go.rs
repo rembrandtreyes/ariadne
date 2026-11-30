@@ -229,8 +229,44 @@ impl<'a> Walker<'a> {
                     .unwrap_or(TypeExpr::Unknown);
                 special("#func", vec![result])
             }
+            "struct_type" => self.struct_literal_type(node),
             _ => TypeExpr::Unknown,
         }
+    }
+
+    /// A struct type written in place: `#struct` followed by its field
+    /// names, with their types as arguments.
+    fn struct_literal_type(&self, node: Node) -> TypeExpr {
+        let mut path = vec!["#struct".to_string()];
+        let mut args = Vec::new();
+        if let Some(list) = node.named_child(0) {
+            let mut cursor = list.walk();
+            let declarations: Vec<Node> = list
+                .named_children(&mut cursor)
+                .filter(|d| d.kind() == "field_declaration")
+                .collect();
+            for declaration in declarations {
+                let ty = declaration
+                    .child_by_field_name("type")
+                    .map(|t| self.ty(t))
+                    .unwrap_or(TypeExpr::Unknown);
+                let mut dc = declaration.walk();
+                let names: Vec<String> = declaration
+                    .children_by_field_name("name", &mut dc)
+                    .map(|n| self.text(n).to_string())
+                    .collect();
+                if names.is_empty() {
+                    // An embedded field would promote its methods; what
+                    // the type then selects is not described.
+                    return TypeExpr::Unknown;
+                }
+                for name in names {
+                    path.push(name);
+                    args.push(ty.clone());
+                }
+            }
+        }
+        TypeExpr::Named { path, args }
     }
 
     fn type_list(&self, node: Node) -> Vec<TypeExpr> {

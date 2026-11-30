@@ -347,3 +347,58 @@ fn a_method_on_a_value_of_unknown_type_is_not_linked_by_name() {
     assert_unlinked(&calls, "u/u.go", 11, "b.String", "external");
     assert_unlinked(&calls, "u/u.go", 12, "mystery().Done", "unknown");
 }
+
+#[test]
+fn a_struct_type_written_in_place_has_the_fields_it_lists() {
+    // Table-driven tests range over a slice of an anonymous struct type.
+    let calls = index(&[
+        GO_MOD,
+        (
+            "t/t.go",
+            "package t\n\n\
+             type Command struct{}\n\nfunc (c *Command) Find() {}\n\n\
+             func use() {\n\
+             \tcases := []struct {\n\t\tname string\n\t\tcmd  *Command\n\t}{\n\
+             \t\t{\"a\", &Command{}},\n\t}\n\
+             \tfor _, tc := range cases {\n\t\ttc.cmd.Find()\n\t}\n\
+             }\n",
+        ),
+    ]);
+    assert_target(
+        &calls,
+        "t/t.go",
+        15,
+        "tc.cmd.Find",
+        "t/t.go:(c *Command).Find",
+    );
+}
+
+#[test]
+fn results_of_functions_from_outside_the_repository_are_outside_it() {
+    let calls = index(&[
+        GO_MOD,
+        (
+            "o/o.go",
+            "package o\n\nimport \"os\"\n\n\
+             func use() {\n\t_, err := os.Open(\"x\")\n\terr.Error()\n}\n",
+        ),
+    ]);
+    assert_unlinked(&calls, "o/o.go", 7, "err.Error", "external");
+}
+
+#[test]
+fn a_variable_declared_once_per_platform_is_still_a_variable() {
+    let calls = index(&[
+        GO_MOD,
+        (
+            "v/hook_unix.go",
+            "//go:build !windows\n\npackage v\n\nvar hook func()\n",
+        ),
+        (
+            "v/hook_windows.go",
+            "//go:build windows\n\npackage v\n\nvar hook = func() {}\n",
+        ),
+        ("v/v.go", "package v\n\nfunc Run() { hook() }\n"),
+    ]);
+    assert_unlinked(&calls, "v/v.go", 3, "hook", "local");
+}
