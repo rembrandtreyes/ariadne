@@ -46,6 +46,61 @@ fn test_path_filter_rejects_build_artifact_dirs() {
     }
 }
 
+/// `build` and `dist` are build output at the top of a project, and source
+/// inside `src/`: `src/build/mod.rs` is a module.
+#[test]
+fn a_build_directory_inside_src_is_source() {
+    let root = Path::new("/repo");
+    let filter = PathFilter::new(root, &RepoConfig::default());
+    for path in [
+        "/repo/crates/plugin/src/build/mod.rs",
+        "/repo/src/dist/index.ts",
+    ] {
+        assert!(
+            filter.indexable_language(Path::new(path)).is_some(),
+            "{path} is source"
+        );
+    }
+    for path in ["/repo/build/gen.rs", "/repo/packages/web/dist/index.js"] {
+        assert!(
+            filter.indexable_language(Path::new(path)).is_none(),
+            "{path} is build output"
+        );
+    }
+
+    let dir = tempfile::tempdir().expect("temp dir");
+    for (path, content) in [
+        ("src/lib.rs", "mod build;\n"),
+        ("src/build/mod.rs", "pub fn run() {}\n"),
+        ("build/out.rs", "pub fn generated() {}\n"),
+    ] {
+        let full = dir.path().join(path);
+        fs::create_dir_all(full.parent().expect("parent")).expect("dir");
+        fs::write(full, content).expect("write");
+    }
+    let found = discover(dir.path(), &RepoConfig::default()).expect("discover");
+    let mut paths: Vec<String> = found
+        .files
+        .iter()
+        .map(|f| {
+            f.path
+                .strip_prefix(dir.path())
+                .expect("under root")
+                .to_string_lossy()
+                .replace('\\', "/")
+        })
+        .collect();
+    paths.sort();
+    assert_eq!(paths, ["src/build/mod.rs", "src/lib.rs"]);
+
+    // Excluded by name in the configuration, it is excluded there too.
+    let excluded = discover(dir.path(), &config_with_excludes(&["build"])).expect("discover");
+    assert!(excluded
+        .files
+        .iter()
+        .all(|f| !f.path.to_string_lossy().contains("build")));
+}
+
 #[test]
 fn test_path_filter_rejects_unsupported_extensions() {
     let root = Path::new("/repo");

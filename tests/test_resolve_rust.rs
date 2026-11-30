@@ -222,6 +222,57 @@ fn blanket_impl_method_is_not_linked_for_unrelated_receivers() {
     );
 }
 
+/// A repository trait implemented for every type its bound admits
+/// (`impl<T: AsRef<Path>> Simplified for T`) gives a method to outside types
+/// too. Where the trait is in scope, a call on such a type runs it; where it
+/// is not, the call cannot be to it.
+#[test]
+fn a_blanket_trait_method_on_an_outside_type_is_linked_where_the_trait_is_in_scope() {
+    let calls = index(&[
+        ("src/lib.rs", "pub mod fs;\npub mod app;\npub mod other;\n"),
+        (
+            "src/fs.rs",
+            "use std::path::Path;\n\
+             pub trait Simplified { fn user_display(&self) -> String; }\n\
+             impl<T: AsRef<Path>> Simplified for T {\n\
+             \x20   fn user_display(&self) -> String { String::new() }\n\
+             }\n",
+        ),
+        (
+            "src/app.rs",
+            "use std::path::PathBuf;\n\
+             use crate::fs::Simplified;\n\
+             pub fn show(path: PathBuf) -> String {\n\
+             \x20   path.user_display()\n\
+             }\n",
+        ),
+        (
+            "src/other.rs",
+            "use std::path::PathBuf;\n\
+             pub fn show(path: PathBuf) -> String {\n\
+             \x20   path.user_display()\n\
+             }\n",
+        ),
+    ]);
+    let linked = call(&calls, "src/app.rs", 4, "user_display");
+    assert_eq!(
+        linked
+            .target
+            .as_deref()
+            .map(|t| t.split(':').next().unwrap_or_default()),
+        Some("src/fs.rs"),
+        "{linked:?}"
+    );
+    assert!(
+        linked
+            .target
+            .as_deref()
+            .is_some_and(|t| t.ends_with("user_display")),
+        "{linked:?}"
+    );
+    assert_unlinked(&calls, "src/other.rs", 3, "user_display", "external");
+}
+
 #[test]
 fn std_trait_method_on_a_box_is_not_forwarded_to_the_contents() {
     // `Box<T>: Clone` — `boxed.clone()` runs `Box::clone`, not `T::clone`.
@@ -542,6 +593,45 @@ fn a_function_passed_as_a_value_is_linked_where_it_is_named() {
     );
     // The one `Some` on line 13 is the call, not the value passed to `map`.
     call(&calls, "src/lib.rs", 13, "Some");
+}
+
+/// One macro argument that is no expression, such as an inline snapshot
+/// (`@"…"`) after the value it checks, does not hide the others: each is
+/// read on its own.
+#[test]
+fn macro_arguments_beside_one_that_is_no_expression_are_read() {
+    let calls = index(&[(
+        "src/lib.rs",
+        "pub struct Ctx;\n\
+         impl Ctx { pub fn filters(&self) -> u32 { 1 } pub fn run(&self) -> u32 { 2 } }\n\
+         pub fn check(ctx: &Ctx) {\n\
+         \x20   snapshot!(ctx.filters(), ctx\n\
+         \x20       .run(), @\"\n\
+         \x20   exit_code: 0 (success)\n\
+         \x20   ----- stdout -----\n\
+         \x20   member\n\
+         \n\
+         \x20   ----- stderr -----\n\
+         \x20   DEBUG Found workspace root: [TEMP_DIR]/\n\
+         \x20   TRACE Discovering workspace members for: [TEMP_DIR]/\n\
+         \x20   TRACE Processing workspace member: packages/member\n\
+         \x20   DEBUG Adding discovered workspace member: [TEMP_DIR]/packages/member\n\
+         \x20   \");\n\
+         }\n",
+    )]);
+    assert_target(
+        &calls,
+        "src/lib.rs",
+        4,
+        "filters",
+        "src/lib.rs:Ctx::filters",
+    );
+    assert_target(&calls, "src/lib.rs", 5, "run", "src/lib.rs:Ctx::run");
+    // Nothing is read from the snapshot's text.
+    assert!(
+        calls.iter().all(|c| c.line == 4 || c.line == 5),
+        "no call outside the arguments: {calls:#?}"
+    );
 }
 
 /// `json!` takes JSON with Rust expressions for values: `{ "key": value }`

@@ -1564,6 +1564,19 @@ impl Walker {
                 self.macro_depth -= 1;
                 return TypeExpr::Unknown;
             }
+            if open != b'{' {
+                // One argument that is no expression, such as an inline
+                // snapshot (`@"…"`), spoils the list as a whole: read each
+                // argument on its own, so what is not one stays in its place.
+                self.macro_depth += 1;
+                for group in token_groups(token_tree) {
+                    if let (Some(&first), Some(&last)) = (group.first(), group.last()) {
+                        self.reparsed_expression(first, last, src);
+                    }
+                }
+                self.macro_depth -= 1;
+                return TypeExpr::Unknown;
+            }
         }
         let start = token_tree.start_position();
         let (row, col) = if start.row == 0 {

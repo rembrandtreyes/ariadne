@@ -48,6 +48,10 @@ const EXCLUDED_DIRS: &[&str] = &[
     ".cache",
 ];
 
+/// Names of build output at the top of a project that are ordinary source
+/// directories inside `src/` (`src/build/mod.rs` is a module).
+const OUTPUT_DIRS_OUTSIDE_SRC: &[&str] = &["build", "dist"];
+
 /// Path-acceptance filter shared by full discovery and watch mode, so the
 /// two ingestion paths cannot disagree about what belongs in the index.
 ///
@@ -179,6 +183,25 @@ impl PathFilter {
         EXCLUDED_DIRS.contains(&name) || self.extra_names.iter().any(|pat| pat.as_str() == name)
     }
 
+    /// `is_excluded_component` for a directory or file at `path`, except
+    /// that a built-in `build` or `dist` inside a `src/` directory is source,
+    /// not output. A name the configuration excludes is excluded anywhere.
+    fn excludes(&self, path: &Path) -> bool {
+        let relative = path.strip_prefix(&self.root).unwrap_or(path);
+        let mut in_src = false;
+        for component in relative.components() {
+            let name = component.as_os_str().to_string_lossy();
+            let name = name.as_ref();
+            let source_dir = in_src && OUTPUT_DIRS_OUTSIDE_SRC.contains(&name);
+            let built_in = EXCLUDED_DIRS.contains(&name) && !source_dir;
+            if built_in || self.extra_names.iter().any(|pat| pat.as_str() == name) {
+                return true;
+            }
+            in_src |= name == "src";
+        }
+        false
+    }
+
     /// Full acceptance test for one file path (absolute or root-relative).
     /// Returns the detected language when the file should be indexed.
     pub fn indexable_language(&self, path: &Path) -> Option<Language> {
@@ -204,11 +227,8 @@ impl PathFilter {
     /// globs, `.gitignore`?
     fn accepts(&self, path: &Path) -> bool {
         let relative = path.strip_prefix(&self.root).unwrap_or(path);
-        for component in relative.components() {
-            let name = component.as_os_str().to_string_lossy();
-            if self.is_excluded_component(&name) {
-                return false;
-            }
+        if self.excludes(path) {
+            return false;
         }
         if let Some(globs) = &self.globs {
             if globs.is_match(relative) {
@@ -248,8 +268,7 @@ pub fn discover(root: &Path, config: &RepoConfig) -> anyhow::Result<DiscoveryRes
         // below, where the root-relative path is available. Gitignored
         // directories are pruned here so huge ignored trees (worktree copies,
         // build output) are never descended into.
-        let name = e.file_name().to_string_lossy();
-        if filter.is_excluded_component(&name) {
+        if e.depth() > 0 && filter.excludes(e.path()) {
             return false;
         }
         e.depth() == 0 || !filter.is_gitignored(e.path(), e.file_type().is_dir())

@@ -141,6 +141,9 @@ pub struct RustResolver<'m> {
     /// The values `macro_rules!` macros expand to, by macro name: where each
     /// is defined, whether it is exported, and the expansion.
     macro_values: HashMap<String, Vec<(ModId, bool, TypeExpr)>>,
+    /// Methods of blanket implementations (`impl<T: Bound> Trait for T`),
+    /// by method name: the trait and the method.
+    blanket_methods: HashMap<String, Vec<(SymId, SymId)>>,
 }
 
 impl<'m> RustResolver<'m> {
@@ -162,6 +165,7 @@ impl<'m> RustResolver<'m> {
             supers: HashMap::new(),
             binding_cache: RefCell::new(HashMap::new()),
             macro_values: HashMap::new(),
+            blanket_methods: HashMap::new(),
             binding_in_progress: RefCell::new(HashSet::new()),
         };
         resolver.build_modules();
@@ -470,6 +474,7 @@ impl<'m> RustResolver<'m> {
         let files = self.rust_files();
         let mut members: HashMap<SymId, HashMap<String, Vec<SymId>>> = HashMap::new();
         let mut ext_members: HashMap<String, HashMap<String, Vec<SymId>>> = HashMap::new();
+        let mut blanket_methods: HashMap<String, Vec<(SymId, SymId)>> = HashMap::new();
         for &file in &files {
             for &sym in &self.m.files[file].symbols {
                 let s = &self.m.symbols[sym];
@@ -500,6 +505,26 @@ impl<'m> RustResolver<'m> {
                 let is_param =
                     path.len() == 1 && s.facts.type_params.iter().any(|(name, _)| *name == path[0]);
                 if is_param {
+                    // Kept by the trait it implements, for calls on types
+                    // the repository does not define.
+                    if let Some(TypeExpr::Named {
+                        path: trait_path, ..
+                    }) = &s.facts.implements
+                    {
+                        let names = self.resolve_path(module, None, trait_path);
+                        let traits: Vec<SymId> = names
+                            .syms
+                            .iter()
+                            .copied()
+                            .filter(|&t| self.m.symbols[t].kind == Kind::Trait)
+                            .collect();
+                        if let [only] = traits.as_slice() {
+                            blanket_methods
+                                .entry(s.name.clone())
+                                .or_default()
+                                .push((*only, sym));
+                        }
+                    }
                     continue;
                 }
                 let names = self.resolve_path(module, None, path);
@@ -524,6 +549,7 @@ impl<'m> RustResolver<'m> {
         }
         self.members = members;
         self.ext_members = ext_members;
+        self.blanket_methods = blanket_methods;
 
         for &file in &files {
             let info = &self.m.files[file];
@@ -1639,7 +1665,12 @@ impl<'m> RustResolver<'m> {
     ) -> Callee {
         match form {
             CallForm::Method => match receiver {
-                Some(receiver) => self.method_lookup(receiver, name, depth),
+                Some(receiver) => match self.method_lookup(receiver, name, depth) {
+                    Callee::External(why) => self
+                        .blanket_in_scope(name, ctx)
+                        .unwrap_or(Callee::External(why)),
+                    found => found,
+                },
                 None => Callee::Unknown("receiver not recorded".to_string()),
             },
             CallForm::Free => {
@@ -1653,6 +1684,34 @@ impl<'m> RustResolver<'m> {
             CallForm::Path | CallForm::Value => self.path_callee(name, qualifier, ctx, depth),
             CallForm::Macro | CallForm::New => Callee::Unknown("not a function call".to_string()),
         }
+    }
+
+    /// A method no type of the call's receiver gives, but a trait of the
+    /// repository implemented for every type its bound admits does: Rust
+    /// calls such a method only where the trait is in scope, so it is the
+    /// target when exactly one such trait is in scope at the call.
+    fn blanket_in_scope(&self, name: &str, ctx: &Ctx) -> Option<Callee> {
+        let candidates = self.blanket_methods.get(name)?;
+        let in_scope: Vec<(SymId, SymId)> = candidates
+            .iter()
+            .copied()
+            .filter(|&(trait_sym, _)| {
+                let trait_name = &self.m.symbols[trait_sym].name;
+                self.lookup_first(ctx.module, ctx.func, trait_name, false)
+                    .syms
+                    .contains(&trait_sym)
+            })
+            .collect();
+        let [(trait_sym, method)] = in_scope.as_slice() else {
+            return None;
+        };
+        Some(Callee::Target {
+            sym: *method,
+            why: format!(
+                "`{}` is implemented for every type its bound admits and is in scope here",
+                self.m.symbols[*trait_sym].name
+            ),
+        })
     }
 
     /// Turn resolved names into a callee, for the value namespace.
