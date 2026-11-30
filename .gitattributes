@@ -1,0 +1,2 @@
+# Files agents read as shipped keep LF on every checkout, Windows included.
+plugin/** text eol=lf

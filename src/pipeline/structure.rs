@@ -40,7 +40,7 @@ pub fn create_structure(
         .iter()
         .map(|file| (&file.path, file.language.as_str()));
     for (path, language) in built_in.chain(by_plugin) {
-        let abs = path.to_string_lossy().to_string();
+        let abs = super::absolute_key(path);
         let rel = super::relative_path(root, path);
 
         let last_modified = std::fs::metadata(path)

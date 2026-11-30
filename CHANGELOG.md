@@ -419,6 +419,13 @@ platform's separator while the index stores forward slashes everywhere, so
 on Windows no such import reached its file. Candidate paths now take the
 index's form before they are looked up.
 
+**A file saved on Windows was indexed twice** — watch mode and the MCP
+server's refresh found a changed file's earlier rows by its absolute path,
+written as the watcher or caller wrote it; when that differed in its
+separators from the path discovery stored, the old symbols stayed beside
+the new ones, and search kept a renamed function's old name. A file's
+absolute path is now keyed one way wherever it is written or looked up.
+
 **`ariadne check` warned of signature changes that were not there** — a
 file can hold several functions of one qualified name (two types called
 `N` in different modules, two `impl`s chosen by `cfg`), and the rule

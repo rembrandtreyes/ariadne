@@ -16,7 +16,7 @@ pub fn reindex_files(db: &Database, root: &Path, changed_files: &[&Path]) -> any
 /// Handle file deletions by removing all data for deleted files from the DB.
 pub fn handle_deleted_files(db: &Database, deleted_paths: &[&Path]) -> anyhow::Result<()> {
     for path in deleted_paths {
-        let abs_path = path.to_string_lossy().to_string();
+        let abs_path = super::absolute_key(path);
         let file_id: Option<i64> = db
             .conn()
             .query_row(
@@ -161,7 +161,7 @@ fn reindex_single_file(db: &Database, root: &Path, path: &Path) -> anyhow::Resul
         (None, None) => return Ok(()),
     };
 
-    let abs_path = path.to_string_lossy().to_string();
+    let abs_path = super::absolute_key(path);
 
     // Find and delete existing file data, remembering its service assignment
     let existing: Option<(i64, i64)> = db

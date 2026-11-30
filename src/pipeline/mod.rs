@@ -29,6 +29,16 @@ pub fn relative_path(root: &Path, path: &Path) -> String {
     slash_path(path.strip_prefix(root).unwrap_or(path))
 }
 
+/// A file's absolute path as the index keys it: rebuilt from its components,
+/// so a walked `repo\tests\a.rs` and a joined `repo\tests/a.rs` are one file
+/// on Windows. Elsewhere a clean path is unchanged.
+pub fn absolute_key(path: &Path) -> String {
+    path.components()
+        .collect::<std::path::PathBuf>()
+        .to_string_lossy()
+        .into_owned()
+}
+
 /// A path written the way the index stores paths: with forward slashes on
 /// every platform. A path built with `Path::join` uses the platform's own
 /// separator, so it must pass through here before it is looked up.
@@ -154,4 +164,19 @@ pub struct PipelineStats {
     pub phase_durations: Vec<PhaseTiming>,
     /// (path, count) for files whose parse produced syntax errors, worst first.
     pub parse_error_files: Vec<(String, i64)>,
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::Path;
+
+    #[test]
+    fn a_file_has_one_absolute_key_however_its_path_was_built() {
+        // Walked: one separator throughout. Joined from a written path: on
+        // Windows, `/` inside and `\` at the join.
+        let walked = Path::new("repo").join("tests").join("test_int.rs");
+        let joined = Path::new("repo").join("tests/test_int.rs");
+        assert_eq!(super::absolute_key(&walked), super::absolute_key(&joined));
+        assert_eq!(super::absolute_key(&walked), walked.to_string_lossy());
+    }
 }
