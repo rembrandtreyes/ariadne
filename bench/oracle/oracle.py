@@ -695,7 +695,7 @@ def char_index(line, offset, codec):
 
 
 class Ariadne:
-    def __init__(self, db_path):
+    def __init__(self, db_path, language=None):
         conn = sqlite3.connect(db_path)
         call_cols = {row[1] for row in conn.execute("PRAGMA table_info(calls)")}
         self.has_col = "col" in call_cols
@@ -723,7 +723,7 @@ class Ariadne:
                     "path": row[1],
                     "line": row[2] - 1,
                     "col": row[3],
-                    "name": last_segment(row[4]),
+                    "name": last_segment(row[4], language),
                     "caller": row[5],
                     "callee": row[6],
                     "resolution": row[7],
@@ -733,8 +733,9 @@ class Ariadne:
         conn.close()
 
 
-def last_segment(callee_name):
-    name = callee_name.rstrip("!")
+def last_segment(callee_name, language=None):
+    # A trailing `!` marks a Rust macro; in Ruby it is part of the name.
+    name = callee_name if language == "ruby" else callee_name.rstrip("!")
     for sep in ("::", ".", "->"):
         if sep in name:
             name = name.rsplit(sep, 1)[-1]
@@ -791,12 +792,47 @@ def _ruby_definition(oracle, path, defs, lo, record):
         dline, dcol, dend, key, _enclosing = defs[i]
         if dline > record["end"] - 1:
             break
-        if scip.descriptor_name(key[1]) == record["name"]:
+        if _ruby_name(key[1]) == record["name"]:
             return key
-        written = oracle.text(path, dline, dcol, dend).lstrip(":").strip("'\"")
+        written = _unquote(oracle.text(path, dline, dcol, dend))
         if written_match is None and written == record["name"]:
             written_match = key
     return written_match
+
+
+def _unquote(text):
+    """`:name` → `name`, `"a b"` → `a b`."""
+    text = text[1:] if text.startswith(":") else text
+    if len(text) >= 2 and text[0] == text[-1] and text[0] in "'\"":
+        return text[1:-1]
+    return text
+
+
+def _ruby_name(symbol):
+    """The name a Ruby symbol's last descriptor gives its definition.
+
+    Sorbet names the methods Minitest's DSL defines after the block:
+    `<it 'does x'>`, `<before>`; the name is the description. A name with
+    spaces is written in backticks, so it is read up to the backtick that
+    opens it, not to the last space.
+    """
+    tail = symbol.rstrip(".#").removesuffix("()")
+    if tail.endswith("`"):
+        start = len(tail) - 1
+        while True:
+            start = tail.rfind("`", 0, start)
+            if start <= 0 or tail[start - 1] != "`":
+                break
+            start -= 1
+        name = tail[start + 1 : -1].replace("``", "`")
+    else:
+        name = scip.descriptor_name(symbol)
+    match = re.fullmatch(r"<(?:it|describe) '(.*)'>", name, re.S)
+    if match:
+        return match.group(1)
+    if name in ("<before>", "<after>"):
+        return name[1:-1]
+    return name
 
 
 def same_definition(oracle, key_a, key_b):
@@ -1116,7 +1152,7 @@ def main():
         scip_path = ensure_scip(repo, checkout)
         db_path, seconds = run_ariadne(binary, checkout)
         oracle = Oracle(checkout, scip_path, repo["language"])
-        ariadne = Ariadne(db_path)
+        ariadne = Ariadne(db_path, repo["language"])
         report = compare(oracle, ariadne)
         if report["tie_break_links"] is None:
             report["tie_break_links"] = legacy_tie_breaks(db_path)
