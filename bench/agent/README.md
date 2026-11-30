@@ -762,6 +762,13 @@ callbacks (`it("…", () => …)`) that have no name to list, so:
 - Four callers tasks: 6 to 30 callers in 3 or more files. Two impact tasks,
   any chain: 3 to 15 direct callers, 10 to 60 in all, more than within two
   calls. Candidates are taken in the hash order of `keys.rank`.
+- A named function declared inside another (`function handleSubmit` or
+  `const draftOne = async (…) =>` within a component) is a function of its
+  own: a call in its body is its call, not the enclosing function's. The
+  compiler index gives such a function a local symbol, which the compiler
+  check's model leaves out; the key's model reads it. The first key of a
+  run credited those calls to the enclosing function, and both arms, in
+  both tiers, named the nested function instead.
 - Keys come from scip-typescript, the compiler check's indexer and version.
   A `write` entry in `repos.json` adds files the indexer needs, such as a
   project that also covers the repository's scripts; they are removed

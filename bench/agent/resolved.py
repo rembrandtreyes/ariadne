@@ -74,12 +74,54 @@ def ensure_scip(repo):
     return path
 
 
+_IDENTIFIER = re.compile(r"[A-Za-z_$][A-Za-z0-9_$]*")
+
+
+class _WithNestedFunctions(oracle_module.Oracle):
+    """The compiler check's model, with functions declared inside functions.
+
+    In JavaScript and TypeScript, `const handleSubmit = async () => …` or
+    `function format(…) { … }` inside a component is a function of its own,
+    named, with a local symbol. A call written in its body is its call, not
+    the component's; the compiler check's model, which keeps to symbols
+    outside any function, gave it to the component.
+    """
+
+    def function_like(self, key):
+        if not scip.is_local(key[1]):
+            return super().function_like(key)
+        cached = self._function_like.get(key)
+        if cached is not None:
+            return cached
+        result = False
+        for path, line, col in self.definitions.get(key, ()):
+            lines = self.lines.get(path, ())
+            if line >= len(lines):
+                continue
+            name = _IDENTIFIER.match(lines[line], col)
+            if not name:
+                continue
+            tail = self.after(path, line, name.end())
+            if oracle_module.DEFINITION_KEYWORD.search(lines[line][:col]):
+                result = tail.lstrip().startswith(("(", "<"))
+            else:
+                match = oracle_module._TS_FUNCTION_INIT.match(tail)
+                if match:
+                    opener = tail[match.end() - 1]
+                    result = opener != "(" or oracle_module._arrow_follows(tail, match.end() - 1)
+            if result:
+                break
+        self._function_like[key] = result
+        return result
+
+
 class Compiler:
     """The compiler's call edges between functions defined in the repository."""
 
     def __init__(self, repo):
         checkout = common.checkout_path(repo)
-        self.oracle = oracle_module.Oracle(checkout, ensure_scip(repo), repo["language"])
+        model = _WithNestedFunctions if repo["language"] in oracle_module.ECMA else oracle_module.Oracle
+        self.oracle = model(checkout, ensure_scip(repo), repo["language"])
         # symbol key -> (path, name, 1-based line) of its definition
         self.where = {}
         for path, defs in self.oracle.defs_by_path.items():

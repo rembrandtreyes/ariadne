@@ -87,5 +87,38 @@ class Keys(unittest.TestCase):
         self.assertEqual(len(resolved.compute_key(model, task, set())), 2)
 
 
+class NestedFunctions(unittest.TestCase):
+    source = (
+        "export function Page() {\n"
+        "  const handleSubmit = async (event: Event) => {\n"
+        "    track(event);\n"
+        "  };\n"
+        "  function format(value: string) { return value; }\n"
+        "  const count = items.length;\n"
+        "  const onClick = useCallback(() => track(1), []);\n"
+        "}\n"
+    )
+
+    def model(self):
+        model = resolved._WithNestedFunctions.__new__(resolved._WithNestedFunctions)
+        model.language = "typescript"
+        model.lines = {"page.tsx": self.source.split("\n")}
+        model._function_like = {}
+        model.definitions = {}
+        for row, text in enumerate(model.lines["page.tsx"]):
+            found = re.search(r"\b(handleSubmit|format|count|onClick)\b", text)
+            if found:
+                model.definitions[("page.tsx", f"local {row}")] = [("page.tsx", row, found.start())]
+        return model
+
+    def test_named_functions_inside_a_function_are_functions(self):
+        model = self.model()
+        found = {
+            re.match(r"\w+", model.lines["page.tsx"][line][col:]).group(0): model.function_like(key)
+            for key, [(_path, line, col)] in model.definitions.items()
+        }
+        self.assertEqual(found, {"handleSubmit": True, "format": True, "count": False, "onClick": False})
+
+
 if __name__ == "__main__":
     unittest.main()
