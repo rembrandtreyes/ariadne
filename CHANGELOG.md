@@ -31,6 +31,15 @@ The frontend still needs no build step. It uses native ES modules with vendored 
 - **The architecture view no longer leaks memory.** Its animation loop accumulated about 840 `requestAnimationFrame` handles per second.
 - **Clicking a module opens that module,** instead of a search hit from another one.
 - **The "re-indexed" notice works.** `last_indexed` was never written, so it could not fire. The UI now refreshes its data automatically when the index changes.
+- **Dashboard blast radius reports true hop distances.** It walks callers breadth-first, so "hop 1" really means direct callers. The shared `analyze_blast_radius` (MCP) still walks depth-first and can report deeper hops than the real ones; that is tracked separately.
+- **`/api/search` returns real degrees.** `in_degree` and `out_degree` were always 0. Results now include `qualified_name`, `module`, `scope` and production `callers_prod`, and exclude test fixtures.
+- **The coupling phase no longer fails on a repository with no commits.**
+- **Call resolution no longer links calls across languages.** The same-service, dotted same-service and global name-fallback passes matched callees by bare name in any language. A JavaScript `map.get()` resolved to a Rust `Table::get`, and `href.symbol()` resolved to a Rust handler named `symbol`. Mixed-language repositories got invented module dependencies and cycles: indexing this repository with the new dashboard showed a false 5-module cycle. Fallback now stays within a language family; JavaScript and TypeScript count as one family.
+
+### Notes
+
+- Malformed dashboard query parameters now return 400 with the `ApiError` JSON shape.
+- `/api/modules` and `/api/coupling` group files with the shared `module_of` rule. This changes module names only for sources under `lib/`, `app/`, `pkg/`, `internal/` or `source/`.
 
 ### Fixed
 

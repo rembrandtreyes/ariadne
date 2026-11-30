@@ -88,7 +88,7 @@ impl FileTable {
         }
     }
 
-    pub fn get(&self, id: i64) -> Option<&FileFacts> {
+    pub fn file_by_id(&self, id: i64) -> Option<&FileFacts> {
         self.by_id.get(&id).map(|&i| &self.files[i])
     }
 
@@ -102,7 +102,9 @@ impl FileTable {
 
     /// Scope of a file id; unknown ids are treated as fixtures (excluded).
     pub fn scope(&self, id: i64) -> Scope {
-        self.get(id).map(|f| f.scope).unwrap_or(Scope::Fixture)
+        self.file_by_id(id)
+            .map(|f| f.scope)
+            .unwrap_or(Scope::Fixture)
     }
 }
 
@@ -297,8 +299,8 @@ impl ModuleGraph {
         let mut test_in: BTreeMap<String, u64> = BTreeMap::new();
         for call in &snapshot.calls {
             let (Some(from), Some(to)) = (
-                snapshot.files.get(call.caller_file),
-                snapshot.files.get(call.callee_file),
+                snapshot.files.file_by_id(call.caller_file),
+                snapshot.files.file_by_id(call.callee_file),
             ) else {
                 continue;
             };
@@ -422,8 +424,8 @@ pub fn minimal_module(snapshot: &Snapshot, name: &str) -> ArchModule {
     let (mut calls_in, mut calls_out, mut calls_in_test) = (0u64, 0u64, 0u64);
     for call in &snapshot.calls {
         let (Some(from), Some(to)) = (
-            snapshot.files.get(call.caller_file),
-            snapshot.files.get(call.callee_file),
+            snapshot.files.file_by_id(call.caller_file),
+            snapshot.files.file_by_id(call.callee_file),
         ) else {
             continue;
         };

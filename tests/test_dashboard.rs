@@ -185,73 +185,80 @@ async fn test_dashboard_coupling_handler() {
     assert!(data.pairs.len() <= 10, "should respect the limit parameter");
 }
 
+/// XSS regression for the v3 frontend. Data reaches the DOM only through htm/Preact vnodes (text nodes
+/// and properties), never through HTML strings, and the page carries no inline script or style, so the
+/// CSP can forbid them. This guards those invariants in the source tree.
 #[test]
 fn test_xss_regression_html_escaping() {
-    // Read the dashboard HTML file directly from the source tree
-    let index_html =
-        std::fs::read_to_string("src/dashboard/static/index.html").expect("should read index.html");
-
-    // Verify the esc() function exists in the HTML
-    assert!(
-        index_html.contains("function esc("),
-        "index.html must contain the esc() XSS-prevention function"
-    );
-
-    // Verify that innerHTML usages that interpolate data use esc()
-    let lines: Vec<&str> = index_html
-        .lines()
-        .filter(|line| line.contains("innerHTML"))
-        .collect();
-
-    for line in &lines {
-        if line.contains("innerHTML = ''")
-            || line.contains("innerHTML = \"\"")
-            || line.contains("innerHTML = '<")
-        {
-            continue;
-        }
-        if line.trim().ends_with("innerHTML = '';") {
-            continue;
-        }
-        if line.contains("${") {
-            assert!(
-                line.contains("esc("),
-                "innerHTML line with template interpolation must use esc(): {}",
-                line.trim()
-            );
+    fn walk(dir: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {
+        for entry in std::fs::read_dir(dir).expect("read static dir") {
+            let path = entry.expect("dir entry").path();
+            if path.is_dir() {
+                walk(&path, out);
+            } else if path.extension().is_some_and(|e| e == "js") {
+                out.push(path);
+            }
         }
     }
 
-    // Verify JS files that use innerHTML also reference esc()
-    let js_files = [
-        "src/dashboard/static/search.js",
-        "src/dashboard/static/signal.js",
-        "src/dashboard/static/detail-panel.js",
-        "src/dashboard/static/source-modal.js",
+    let index =
+        std::fs::read_to_string("src/dashboard/static/index.html").expect("read index.html");
+    for (i, line) in index.lines().enumerate() {
+        let l = line.to_ascii_lowercase();
+        if l.contains("<script") {
+            assert!(
+                l.contains(" src=\""),
+                "index.html:{}: inline <script> is not allowed: {}",
+                i + 1,
+                line.trim()
+            );
+        }
+        assert!(
+            !l.contains(" style=\""),
+            "index.html:{}: inline style is not allowed",
+            i + 1
+        );
+        assert!(
+            !["onclick=", "onload=", "onerror=", "oninput=", "onchange="]
+                .iter()
+                .any(|h| l.contains(h)),
+            "index.html:{}: inline event handlers are not allowed",
+            i + 1
+        );
+    }
+    for external in [
+        &index,
+        &std::fs::read_to_string("src/dashboard/static/css/app.css").expect("read app.css"),
+    ] {
+        assert!(
+            !external.contains("https://") && !external.contains("http://"),
+            "the dashboard must not load third-party resources"
+        );
+    }
+
+    let mut files = Vec::new();
+    walk(std::path::Path::new("src/dashboard/static/app"), &mut files);
+    assert!(!files.is_empty(), "no frontend modules found");
+    let sinks = [
+        "innerHTML",
+        "outerHTML",
+        "insertAdjacentHTML",
+        "dangerouslySetInnerHTML",
+        "document.write",
+        "eval(",
+        "new Function",
     ];
-
-    for js_file in &js_files {
-        if let Ok(content) = std::fs::read_to_string(js_file) {
-            let js_lines: Vec<&str> = content
-                .lines()
-                .filter(|line| line.contains("innerHTML"))
-                .collect();
-
-            for line in &js_lines {
-                if line.contains("innerHTML = ''") || line.contains("innerHTML = \"\"") {
-                    continue;
-                }
-                if line.trim().ends_with("innerHTML = '';") {
-                    continue;
-                }
-                if line.contains("${") {
-                    assert!(
-                        line.contains("esc("),
-                        "innerHTML in {} with interpolation must use esc(): {}",
-                        js_file,
-                        line.trim()
-                    );
-                }
+    for file in &files {
+        let src = std::fs::read_to_string(file).expect("read module");
+        for (i, line) in src.lines().enumerate() {
+            for sink in sinks {
+                assert!(
+                    !line.contains(sink),
+                    "{}:{}: `{}` turns data into markup; render through html`...` instead",
+                    file.display(),
+                    i + 1,
+                    sink
+                );
             }
         }
     }

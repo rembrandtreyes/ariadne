@@ -1,192 +1,20 @@
-<!DOCTYPE html>
+<!doctype html>
 <html lang="en">
 <head>
-    <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Ariadne</title>
-    <link rel="preconnect" href="https://fonts.googleapis.com">
-    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-    <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500&family=Outfit:wght@300;400;500;600&family=Instrument+Serif&display=swap" rel="stylesheet">
-    <link rel="stylesheet" href="/style.css">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="light dark">
+<meta name="referrer" content="no-referrer">
+<title>Ariadne</title>
+<link rel="icon" href="/favicon.svg" type="image/svg+xml">
+<link rel="preload" href="/fonts/plex-sans-400.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="/fonts/plex-mono-400.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="/css/app.css">
+<script src="/app/theme.js"></script>
+<script type="module" src="/app/main.js"></script>
 </head>
 <body>
-
-<!-- Top Bar -->
-<div class="top-bar">
-    <div class="top-bar__logo" onclick="App.goBack()">Ariadne</div>
-    <div class="top-bar__search" id="search-container">
-        <span class="top-bar__search-icon">/</span>
-        <input type="text" id="search-input" placeholder="Search symbols..." autocomplete="off">
-    </div>
-    <div class="top-bar__stats" id="top-stats"></div>
-</div>
-
-<!-- Back Button -->
-<button class="back-btn hidden" id="back-btn" onclick="App.goBack()">&#8592; Signal</button>
-
-<!-- Signal View -->
-<div class="signal-view" id="signal-view">
-    <div class="signal-hero" id="signal-hero"></div>
-
-    <div class="signal-section" id="signal-risks-section">
-        <div class="signal-section__title">Top Risks</div>
-        <div class="risk-cards" id="risk-cards"></div>
-    </div>
-
-    <div class="signal-section" id="signal-modules-section">
-        <div class="signal-section__title">Modules</div>
-        <div class="module-grid" id="module-grid"></div>
-    </div>
-
-    <div class="signal-section" id="signal-entry-points-section">
-        <div class="signal-section__title">Entry Points</div>
-        <div class="dead-code-grid" id="entry-points-grid"></div>
-    </div>
-
-    <div class="signal-section" id="signal-coupling-section">
-        <div class="signal-section__title">Coupling</div>
-        <div class="coupling-list" id="coupling-list"></div>
-    </div>
-
-    <div class="signal-section" id="signal-dead-section">
-        <div class="signal-section__title">Dead Code</div>
-        <div class="dead-code-grid" id="dead-code-grid"></div>
-    </div>
-</div>
-
-<!-- Void View -->
-<div class="void-view hidden" id="void-view">
-    <div class="void-ambient" id="void-ambient"></div>
-    <div class="void-dot-grid"></div>
-    <div class="void-layers" id="void-layers"></div>
-    <svg class="void-connections" id="void-connections"></svg>
-    <div class="void-nodes" id="void-nodes"></div>
-    <div class="void-hud" id="void-hud">
-        <button class="void-hud__btn void-hud__btn--active" data-mode="architecture" onclick="Void.setMode('architecture')">Architecture</button>
-        <button class="void-hud__btn" data-mode="risk" onclick="Void.setMode('risk')">Risk</button>
-        <button class="void-hud__btn" data-mode="coupling" onclick="Void.setMode('coupling')">Coupling</button>
-        <button class="void-hud__btn" onclick="Void.resetLayout()">Reset</button>
-    </div>
-</div>
-
-<!-- Detail Panel -->
-<div class="detail-panel" id="detail-panel">
-    <div class="detail-panel__header" id="detail-header"></div>
-    <div id="detail-content"></div>
-</div>
-
-<!-- Source Modal -->
-<div class="source-modal hidden" id="source-modal" onclick="if(event.target===this)SourceModal.close()">
-    <div class="source-modal__content">
-        <div class="source-modal__header" id="source-modal-header"></div>
-        <div class="source-modal__code" id="source-modal-code"></div>
-    </div>
-</div>
-
-<!-- Reindex Toast -->
-<div class="toast hidden" id="reindex-toast">
-    <span class="toast__message">Codebase re-indexed. Refresh for latest data.</span>
-    <button class="toast__btn">Refresh</button>
-</div>
-
-<!-- XSS Prevention -->
-<script>
-function esc(s) {
-    if (s == null) return '';
-    return String(s)
-        .replace(/&/g, '&amp;')
-        .replace(/</g, '&lt;')
-        .replace(/>/g, '&gt;')
-        .replace(/"/g, '&quot;')
-        .replace(/'/g, '&#39;');
-}
-</script>
-
-<!-- JS Modules -->
-<script src="/search.js"></script>
-<script src="/signal.js"></script>
-<script src="/void-renderer.js"></script>
-<script src="/detail-panel.js"></script>
-<script src="/source-modal.js"></script>
-
-<!-- App Controller -->
-<script>
-class App {
-    static currentView = 'signal';
-
-    static async init() {
-        await Signal.init();
-        Search.init();
-        App.setupKeyboard();
-        App.setupPolling();
-    }
-
-    static async drillDown(moduleName, symbolId) {
-        Signal.saveScrollPosition();
-        Signal.hide();
-        await new Promise(r => setTimeout(r, 200));
-        await Void.show(moduleName, symbolId);
-        App.currentView = 'void';
-        document.getElementById('back-btn').classList.remove('hidden');
-        // DetailPanel.open() is handled inside Void.show() via setTimeout(100ms) when symbolId is provided.
-        // Do NOT call it again here -- that would open the panel twice (double API call + content flash).
-    }
-
-    static async goBack() {
-        DetailPanel.close();
-        Void.hide();
-        await new Promise(r => setTimeout(r, 200));
-        Signal.show();
-        Signal.restoreScrollPosition();
-        App.currentView = 'signal';
-        document.getElementById('back-btn').classList.add('hidden');
-    }
-
-    static setupKeyboard() {
-        document.addEventListener('keydown', (e) => {
-            if (e.key === '/' && document.activeElement.tagName !== 'INPUT') {
-                e.preventDefault();
-                Search.focus();
-            }
-            if (e.key === 'Escape') {
-                if (SourceModal.isOpen()) {
-                    SourceModal.close();
-                } else if (DetailPanel.isOpen()) {
-                    DetailPanel.close();
-                } else if (Search.isOpen && Search.isOpen()) {
-                    Search.close();
-                } else if (App.currentView === 'void') {
-                    App.goBack();
-                }
-            }
-        });
-    }
-
-    static setupPolling() {
-        let lastIndexed = null;
-        setInterval(async () => {
-            try {
-                const res = await fetch('/api/health');
-                const data = await res.json();
-                if (lastIndexed && data.last_indexed && data.last_indexed !== lastIndexed) {
-                    App.showReindexToast();
-                }
-                lastIndexed = data.last_indexed || lastIndexed;
-            } catch (_) { /* ignore polling errors */ }
-        }, 30000);
-    }
-
-    static showReindexToast() {
-        const toast = document.getElementById('reindex-toast');
-        toast.classList.remove('hidden');
-        toast.querySelector('button').onclick = () => {
-            toast.classList.add('hidden');
-            window.location.reload();
-        };
-    }
-}
-
-document.addEventListener('DOMContentLoaded', () => App.init());
-</script>
+<div id="app"><div class="boot">Loading Ariadne…</div></div>
+<noscript><p class="boot">The Ariadne dashboard needs JavaScript. Every view is also available to agents through <code>ariadne serve</code> (MCP) and to scripts through <code>/api/…</code>.</p></noscript>
 </body>
 </html>

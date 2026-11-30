@@ -40,7 +40,7 @@ export function Overview({ route }) {
 
   useEffect(() => {
     if (!o) return;
-    setState({ repoName: `${o.repo.name} (${fmt(o.stats.files)} files, ${fmt(o.stats.symbols)} symbols${o.repo.has_git ? `, ${fmt(o.repo.commits)} commits` : ''})` });
+    setState({ repoName: `${o.repo.name || 'this repository'} (${fmt(o.stats.files)} files, ${fmt(o.stats.symbols)} symbols${o.repo.has_git ? `, ${fmt(o.repo.commits)} commits` : ''})` });
     if (!route.sel) {
       const top = o.hotspots[0];
       noteKnot(route.raw, { label: 'overview', facts: `${o.hotspot_count} hotspots${top ? `; riskiest file ${top.path} (risk ${top.risk.toFixed(2)})` : ''}` });

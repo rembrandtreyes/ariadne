@@ -237,6 +237,14 @@ fn is_builtin(name: &str) -> bool {
 ///   Pass 7 - Built-in categorization          (confidence 1.00)
 ///   Pass 8 - Local method call categorization (confidence 0.30)
 ///   Pass 9 - React/callback pattern categorization (confidence 0.40)
+/// SQL predicate for the name-fallback passes: the callee's file `f` and the caller's file `cf` are
+/// in the same language family. A call in one language can never execute a same-named function in
+/// another (a JavaScript `m.get()` is not a Rust `Table::get`), so matching across languages only
+/// invents dependencies. JavaScript and TypeScript interoperate and count as one family.
+const SAME_LANGUAGE_FAMILY: &str = "(f.language = cf.language \
+     OR (f.language IN ('javascript', 'typescript') \
+         AND cf.language IN ('javascript', 'typescript')))";
+
 pub fn resolve_calls(db: &Database) -> anyhow::Result<()> {
     let conn = db.conn();
     let unresolved = crate::db::RESOLUTION_UNRESOLVED;
@@ -357,13 +365,14 @@ pub fn resolve_calls(db: &Database) -> anyhow::Result<()> {
              AND i.resolved_file_id IS NOT NULL
              LIMIT 1",
         )?;
-        let mut same_service_stmt = conn.prepare(
+        let mut same_service_stmt = conn.prepare(&format!(
             "SELECT s.id FROM symbols s
              JOIN files f ON s.file_id = f.id
              JOIN files cf ON cf.id = ?2
              WHERE s.name = ?1 AND f.service_id = cf.service_id
-             LIMIT 1",
-        )?;
+               AND {SAME_LANGUAGE_FAMILY}
+             LIMIT 1"
+        ))?;
 
         for (call_id, callee_name, file_id) in &dotted_calls {
             let method_name = match callee_name.rsplit('.').next() {
@@ -463,6 +472,7 @@ pub fn resolve_calls(db: &Database) -> anyhow::Result<()> {
                 WHERE s.name = calls.callee_name
                   AND s.is_exported = 1
                   AND f.service_id = cf.service_id
+                  AND {SAME_LANGUAGE_FAMILY}
                 ORDER BY f.path ASC, s.line_start ASC, s.id ASC
                 LIMIT 1
              ), confidence = 0.75, resolution = 'same_service'
@@ -475,6 +485,7 @@ pub fn resolve_calls(db: &Database) -> anyhow::Result<()> {
                    WHERE s.name = calls.callee_name
                      AND s.is_exported = 1
                      AND f.service_id = cf.service_id
+                     AND {SAME_LANGUAGE_FAMILY}
                )",
     ))?;
     tracing::info!(
@@ -490,18 +501,23 @@ pub fn resolve_calls(db: &Database) -> anyhow::Result<()> {
     conn.execute_batch(&format!(
         "UPDATE calls SET callee_symbol_id = (
                 SELECT s.id FROM symbols s
+                JOIN files f ON s.file_id = f.id
+                JOIN files cf ON calls.file_id = cf.id
                 WHERE s.name = calls.callee_name
                   AND s.is_exported = 1
-                ORDER BY (SELECT f2.path FROM files f2 WHERE f2.id = s.file_id) ASC,
-                         s.line_start ASC, s.id ASC
+                  AND {SAME_LANGUAGE_FAMILY}
+                ORDER BY f.path ASC, s.line_start ASC, s.id ASC
                 LIMIT 1
              ), confidence = 0.5, resolution = 'global'
              WHERE callee_symbol_id IS NULL
                AND resolution = '{unresolved}'
                AND EXISTS (
                    SELECT 1 FROM symbols s
+                   JOIN files f ON s.file_id = f.id
+                   JOIN files cf ON calls.file_id = cf.id
                    WHERE s.name = calls.callee_name
                      AND s.is_exported = 1
+                     AND {SAME_LANGUAGE_FAMILY}
                )",
     ))?;
     tracing::info!(

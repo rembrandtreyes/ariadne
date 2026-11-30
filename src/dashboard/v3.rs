@@ -267,7 +267,7 @@ pub fn symbol_cycles(
             let Some(sym) = basics.get(&id) else {
                 continue 'cycles;
             };
-            let Some(file) = files.get(sym.file_id) else {
+            let Some(file) = files.file_by_id(sym.file_id) else {
                 continue 'cycles;
             };
             if !filter.includes(file.scope) {
@@ -341,7 +341,7 @@ fn dead_summary(
                 qualified_name,
                 kind,
                 file: files
-                    .get(file_id)
+                    .file_by_id(file_id)
                     .map(|f| f.path.clone())
                     .unwrap_or_default(),
                 line,
@@ -411,7 +411,7 @@ fn most_depended_on(
                 kind: sym.kind.clone(),
                 file: snap
                     .files
-                    .get(sym.file_id)
+                    .file_by_id(sym.file_id)
                     .map(|f| f.path.clone())
                     .unwrap_or_default(),
                 line: sym.line_start,
@@ -820,7 +820,7 @@ fn direct_neighbours(
         .iter()
         .filter_map(|nid| basics.get(nid))
         .filter_map(|sym| {
-            let file = files.get(sym.file_id)?;
+            let file = files.file_by_id(sym.file_id)?;
             (file.scope != Scope::Fixture).then(|| SymbolRef {
                 id: sym.id,
                 name: sym.name.clone(),
@@ -849,7 +849,7 @@ pub fn build_symbol_page(db: &Database, id: i64) -> anyhow::Result<Option<Symbol
     };
     let files = FileTable::load(db)?;
     let file = files
-        .get(sym.file_id)
+        .file_by_id(sym.file_id)
         .ok_or_else(|| anyhow::anyhow!("Symbol {id} has no file record"))?;
 
     let description = crate::dashboard::describe::describe_symbol(db, id)?.description;
@@ -1084,7 +1084,7 @@ pub fn build_module_page(
                 id: s.id,
                 file: snap
                     .files
-                    .get(s.file_id)
+                    .file_by_id(s.file_id)
                     .map(|f| f.path.clone())
                     .unwrap_or_default(),
                 name: s.name,
@@ -1109,8 +1109,8 @@ pub fn build_module_page(
     let mut used_by: BTreeMap<String, u64> = BTreeMap::new();
     for call in &snap.calls {
         let (Some(from), Some(to)) = (
-            snap.files.get(call.caller_file),
-            snap.files.get(call.callee_file),
+            snap.files.file_by_id(call.caller_file),
+            snap.files.file_by_id(call.callee_file),
         ) else {
             continue;
         };

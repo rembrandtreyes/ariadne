@@ -181,10 +181,8 @@ never a 5xx.
 | `get_god_objects` | `GET /api/god_objects` |
 | `get_dependency_path` | `GET /api/dependency_path` |
 | `propose_edit_plan` | `GET /api/propose_edit_plan` (by `symbol` or `id`) |
-| `blast_radius` | `GET /api/blast_radius?id=` |
-| `get_codebase_health` | `GET /api/overview` (`health` field) |
 
-The dashboard's own views read `GET /api/overview`, `/api/architecture`, `/api/files`, `/api/file`, `/api/module` and `/api/symbol`. Their shapes are documented in `docs/superpowers/specs/2026-11-30-dashboard-v3-api.md`.
+The dashboard's own views read `GET /api/overview`, `/api/architecture`, `/api/files`, `/api/file`, `/api/module`, `/api/symbol` and `/api/blast_radius`. These are id-based and return 404 for unknown ids. Their shapes are documented in `docs/superpowers/specs/2026-11-30-dashboard-v3-api.md`. `/api/overview` reports the same health grade as MCP `get_codebase_health`.
 
 The rest of the MCP surface is MCP-only by design — see "When to use REST vs
 MCP" in [`docs/AGENT-GUIDE.md`](docs/AGENT-GUIDE.md).

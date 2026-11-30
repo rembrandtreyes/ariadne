@@ -433,6 +433,7 @@ svg .hit:focus-visible { outline: none; stroke: var(--thread) !important; stroke
   .nav.only-narrow { display: grid; }
   .nav .tip-label { display: none; }
   .foot, .find { display: none; }
+  .crumbs > a, .crumbs > .sep { display: none; }
   .seg button { padding: 0 8px; }
   .insp { top: var(--top); bottom: calc(58px + env(safe-area-inset-bottom, 0px)); left: 0; width: auto; border-left: 0; }
   .g3 { grid-template-columns: minmax(0, 1fr); }

@@ -1368,7 +1368,7 @@ fn do_search(db: &Database, query: &str, limit: usize) -> anyhow::Result<Vec<Sea
             };
             let pos = fts_pos.get(&s.id).copied().unwrap_or(usize::MAX);
             let callers_prod = callers.get(&s.id).map(|c| c.prod).unwrap_or(0);
-            let file = files.get(s.file_id);
+            let file = files.file_by_id(s.file_id);
             let path = file.map(|f| f.path.clone()).unwrap_or_default();
             let node = SearchNode {
                 id: s.id.to_string(),

@@ -481,3 +481,53 @@ fn test_name_fallback_never_resolves_to_unexported_symbols() {
         "name fallback must not resolve a cross-file call to an unexported symbol"
     );
 }
+
+/// Name-fallback resolution must stay inside one language family. A JavaScript call to `m.get()` or
+/// `symbol()` can never execute a Rust function of the same name, but the same-service and global
+/// passes used to link them, which invented module dependencies and cycles in mixed-language repos.
+/// JavaScript and TypeScript interoperate, so they still resolve to each other.
+#[test]
+fn test_name_fallback_never_crosses_language_families() {
+    let (db, _tmp) = setup_ts_fixture(&[
+        (
+            "src/lib.rs",
+            "pub struct Table;\nimpl Table {\n    pub fn get(&self, id: i64) -> i64 { id }\n}\npub fn symbol(x: i64) -> i64 { x }\n",
+        ),
+        ("web/util.ts", "export function helper(): number { return 1; }\n"),
+        (
+            "web/app.js",
+            "export function render(m) {\n  return m.get('x') + symbol(1) + helper();\n}\n",
+        ),
+    ]);
+    let conn = db.conn();
+    let cross: i64 = conn
+        .query_row(
+            "SELECT COUNT(*) FROM calls c
+             JOIN files cf ON cf.id = c.file_id
+             JOIN symbols s ON s.id = c.callee_symbol_id
+             JOIN files f ON f.id = s.file_id
+             WHERE cf.path = 'web/app.js' AND f.path = 'src/lib.rs'",
+            [],
+            |r| r.get(0),
+        )
+        .expect("query");
+    assert_eq!(
+        cross, 0,
+        "JavaScript calls must not resolve to Rust symbols"
+    );
+    let to_ts: i64 = conn
+        .query_row(
+            "SELECT COUNT(*) FROM calls c
+             JOIN files cf ON cf.id = c.file_id
+             JOIN symbols s ON s.id = c.callee_symbol_id
+             JOIN files f ON f.id = s.file_id
+             WHERE cf.path = 'web/app.js' AND f.path = 'web/util.ts' AND s.name = 'helper'",
+            [],
+            |r| r.get(0),
+        )
+        .expect("query");
+    assert_eq!(
+        to_ts, 1,
+        "JavaScript calls should still resolve to TypeScript exports"
+    );
+}
