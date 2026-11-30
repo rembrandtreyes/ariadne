@@ -930,17 +930,34 @@ impl<'m> JavaCsResolver<'m> {
     fn qualified_type(&self, path: &[String], arity: Option<usize>, ctx: &Ctx) -> Found {
         // A type in scope, then its nested types.
         let head_arity = if path.len() == 1 { arity } else { None };
-        match self.simple_type(&path[0], head_arity, ctx) {
-            Found::Sym(mut current, _) => {
-                for (i, segment) in path[1..].iter().enumerate() {
-                    let last = i + 2 == path.len();
-                    match self.nested_type(current, segment, if last { arity } else { None }, 0) {
-                        Some(next) => current = next,
-                        None => return Found::Unknown,
+        if let Found::Sym(mut current, _) = self.simple_type(&path[0], head_arity, ctx) {
+            for (i, segment) in path[1..].iter().enumerate() {
+                let last = i + 2 == path.len();
+                match self.nested_type(current, segment, if last { arity } else { None }, 0) {
+                    Some(next) => current = next,
+                    None => return Found::Unknown,
+                }
+            }
+            return Found::Sym(current, Label::Qualified);
+        }
+        // C#: a namespace inside one of those enclosing the code.
+        if ctx.lang == Lang::CSharp {
+            let mut ns: Option<&str> = Some(&ctx.ns);
+            while let Some(current) = ns {
+                if !current.is_empty() {
+                    let head = format!("{current}.{}", path[0]);
+                    if self.namespaces.contains(&head) {
+                        let mut full: Vec<String> = head.split('.').map(str::to_string).collect();
+                        full.extend(path[1..].iter().cloned());
+                        if let Some(sym) = self.type_at_path(&full, arity) {
+                            return Found::Sym(sym, Label::Qualified);
+                        }
                     }
                 }
-                return Found::Sym(current, Label::Qualified);
+                ns = parent_ns(current);
             }
+        }
+        match self.simple_type(&path[0], head_arity, ctx) {
             Found::Ext(name) if !self.namespaces.contains(&path[0]) => {
                 let rest = join(&path[1..]);
                 return Found::Ext(format!("{name}.{rest}"));
@@ -1694,7 +1711,6 @@ impl<'m> JavaCsResolver<'m> {
     /// What a bare name in an expression is, where no local binds it.
     fn name_value(&self, name: &str, ctx: &Ctx) -> Ty {
         // A field of an enclosing class, declared or inherited.
-        let mut open = false;
         for class in self.enclosing_classes(ctx) {
             let canonical = if self.is_anonymous(class) {
                 class
@@ -1705,7 +1721,6 @@ impl<'m> JavaCsResolver<'m> {
                 let args = self.own_params(canonical);
                 return self.field_type(&ty, decl, owner, canonical, &args);
             }
-            open |= self.closure(canonical).open();
         }
         // A static import of a field.
         if let Some(imports) = self.imports.get(&ctx.file) {
@@ -1727,10 +1742,10 @@ impl<'m> JavaCsResolver<'m> {
         // A type.
         match self.simple_type(name, None, ctx) {
             Found::Sym(sym, _) => return Ty::Class(sym),
-            Found::Ext(full)
-                if (!open || name.starts_with(char::is_uppercase))
-                    && !self.namespaces.contains(name) =>
-            {
+            // A library type named through an import, or one of the
+            // platform's. A bare name nothing declares may be a local the
+            // parser did not bind.
+            Found::Ext(full) if full.contains('.') && !self.namespaces.contains(name) => {
                 return Ty::Ext(full, Vec::new());
             }
             _ => {}
@@ -2245,6 +2260,11 @@ impl<'m> JavaCsResolver<'m> {
         let closure = self.closure(class);
         if candidates.is_empty() {
             if ctx.lang == Lang::CSharp {
+                if self.member_field(class, site.name).is_some() {
+                    return Outcome::Local {
+                        why: format!("`{}` is a field or property holding a delegate", site.name),
+                    };
+                }
                 if let Some(outcome) = self.extension_call(receiver, site, args, ctx) {
                     return outcome;
                 }
@@ -2344,17 +2364,48 @@ impl<'m> JavaCsResolver<'m> {
             name: a.name.clone(),
         }));
         let choice = self.choose(&in_scope, &with_receiver, None, ctx.lang);
-        Some(match choice {
-            Choice::None => return None,
-            other => self.choice_outcome(
-                other,
-                Label::Import,
-                &format!("extension `{}`", site.name),
-                None,
-                false,
-                site.name,
-            ),
-        })
+        if matches!(choice, Choice::None) {
+            return None;
+        }
+        // A method of the receiver's own type that can take the arguments
+        // is called in preference to an extension. For a library type a
+        // table says whether it has a method of that name, not what it
+        // takes.
+        let library = match receiver {
+            Ty::Ext(name, _) => Some(name.clone()),
+            Ty::Prim(p) => lib::cs_struct_of(p).map(str::to_string),
+            Ty::Array(_) => Some("Array".to_string()),
+            _ => None,
+        };
+        if let Some(library) = library {
+            match lib::cs_has_instance_method(&library, site.name) {
+                Some(true) => {
+                    return Some(Outcome::Unknown {
+                        candidates: in_scope,
+                        why: format!(
+                            "`{library}` has a method `{}`, called before an extension if it takes the arguments",
+                            site.name
+                        ),
+                    })
+                }
+                Some(false) => {}
+                None => return Some(Outcome::Unknown {
+                    candidates: in_scope,
+                    why: format!(
+                        "an extension `{}` applies, unless `{library}` has a method of that name",
+                        site.name
+                    ),
+                }),
+            }
+        }
+        Some(self.choice_outcome(
+            choice,
+            Label::Import,
+            &format!("extension `{}`", site.name),
+            None,
+            false,
+            site.name,
+        ))
     }
 
     fn method_call(&self, site: &Site, ctx: &Ctx) -> Outcome {
@@ -2474,6 +2525,34 @@ impl<'m> JavaCsResolver<'m> {
             };
         }
         let args = self.args_of(site.args, ctx);
+        // C#: local functions of the enclosing bodies.
+        if ctx.lang == Lang::CSharp {
+            let mut current = ctx.sym;
+            while let Some(sym) = current {
+                if self.is_type(sym) {
+                    break;
+                }
+                if let Some(local) = self.members.get(&sym).and_then(|m| m.get(site.name)) {
+                    let fns: Vec<SymId> = local
+                        .iter()
+                        .copied()
+                        .filter(|&s| self.is_method(s))
+                        .collect();
+                    if !fns.is_empty() {
+                        let choice = self.choose(&fns, &args, None, ctx.lang);
+                        return self.choice_outcome(
+                            choice,
+                            Label::SameFile,
+                            "a local function",
+                            None,
+                            false,
+                            site.name,
+                        );
+                    }
+                }
+                current = self.m.symbols[sym].parent;
+            }
+        }
         let mut open = false;
         for class in self.enclosing_classes(ctx) {
             let canonical = if self.is_anonymous(class) {
@@ -2512,6 +2591,11 @@ impl<'m> JavaCsResolver<'m> {
                     site.name,
                 );
             }
+            if ctx.lang == Lang::CSharp && self.member_field(canonical, site.name).is_some() {
+                return Outcome::Local {
+                    why: format!("`{}` is a field or property holding a delegate", site.name),
+                };
+            }
             if self.object_method(site.name, ctx.lang) {
                 return Outcome::External {
                     why: format!(
@@ -2522,34 +2606,6 @@ impl<'m> JavaCsResolver<'m> {
                 };
             }
             open |= closure.open();
-        }
-        // C#: local functions of the enclosing bodies.
-        if ctx.lang == Lang::CSharp {
-            let mut current = ctx.sym;
-            while let Some(sym) = current {
-                if self.is_type(sym) {
-                    break;
-                }
-                if let Some(local) = self.members.get(&sym).and_then(|m| m.get(site.name)) {
-                    let fns: Vec<SymId> = local
-                        .iter()
-                        .copied()
-                        .filter(|&s| self.is_method(s))
-                        .collect();
-                    if !fns.is_empty() {
-                        let choice = self.choose(&fns, &args, None, ctx.lang);
-                        return self.choice_outcome(
-                            choice,
-                            Label::SameFile,
-                            "a local function",
-                            None,
-                            false,
-                            site.name,
-                        );
-                    }
-                }
-                current = self.m.symbols[sym].parent;
-            }
         }
         // Static imports: single ones first, then on demand.
         let imports = self
@@ -2865,6 +2921,8 @@ fn substitute(ty: Ty, names: &[String], args: &[Ty]) -> Ty {
         Ty::Param(name, bounds) => match names.iter().position(|n| *n == name) {
             Some(i) => match args.get(i) {
                 Some(Ty::Unknown) | None => Ty::Param(name, bounds),
+                // The parameter itself, as the class sees it.
+                Some(Ty::Param(same, _)) if *same == name => Ty::Param(name, bounds),
                 Some(arg) => arg.clone(),
             },
             None => Ty::Param(name, bounds),

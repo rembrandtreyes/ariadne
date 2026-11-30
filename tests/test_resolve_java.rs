@@ -532,3 +532,23 @@ fn a_receiver_whose_type_cannot_be_read_is_unknown() {
         "{c:?}"
     );
 }
+
+#[test]
+fn a_value_of_a_bounded_type_parameter_has_the_members_of_its_bound() {
+    let calls = index(&[(
+        "src/app/Box.java",
+        "package app;\n\
+         class Node { String text() { return \"\"; } }\n\
+         class Box<T extends Node> {\n\
+         \x20   private T item;\n\
+         \x20   String run() { return item.text(); }\n\
+         }\n",
+    )]);
+    assert_target(
+        &calls,
+        "src/app/Box.java",
+        5,
+        "item.text",
+        "src/app/Box.java:Node.text",
+    );
+}
