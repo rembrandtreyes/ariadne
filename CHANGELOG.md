@@ -413,6 +413,22 @@ has the method, the limits, and the check that was not met.
 
 ### Fixed
 
+**`blast_radius` reported the wrong depth, went one past its limit, and
+could miss a dependent** — the walk over callers was depth-first, so a
+symbol met first down a long path kept that path's depth: a caller two
+calls away by one route and three by another could be given depth three.
+The limit was checked before a symbol's callers were added, so `--depth 4`
+(and the limit of 10 in the MCP `blast_radius` tool, of 5 in `why_symbol`)
+returned dependents one deeper than asked. And a symbol given a depth past
+the limit was not walked further, so a caller of it that was within the
+limit by the short route was left out. The walk is now breadth-first: each
+dependent carries its shortest distance, none is deeper than the limit,
+and dependents are listed by depth. Counts can change in both directions:
+dependents past the limit drop out, missed ones come in. `--depth 0` now
+returns nothing instead of the direct callers. This affects the legacy MCP
+`blast_radius` and `why_symbol` tools, `ariadne blast-radius`, and the
+blast-radius count in the dashboard's symbol description.
+
 **Imports did not resolve on Windows** — TypeScript, JavaScript and Rust
 imports are looked up by path, and the candidate paths were built with the
 platform's separator while the index stores forward slashes everywhere, so
