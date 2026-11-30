@@ -18,12 +18,25 @@ fn test_file_watcher_creation() {
 #[test]
 fn test_poll_empty_returns_empty() {
     let dir = tempfile::tempdir().expect("should create temp dir");
+    let root = dir.path().canonicalize().expect("canonical temp dir");
     let watcher = FileWatcher::new(dir.path()).expect("should create FileWatcher");
 
     let events = watcher.poll_events(Duration::from_millis(100));
+    // macOS's FSEvents may report the directory's own creation, made just
+    // before the watch began. That names no file in it, and re-indexing
+    // skips it; a change to a file inside is what must not appear.
+    let inside = |path: &Path| {
+        let path = path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
+        path != root && (path.starts_with(&root) || path.starts_with(dir.path()))
+    };
+    let changed: Vec<_> = events
+        .iter()
+        .flat_map(|event| event.paths.iter())
+        .filter(|path| inside(path))
+        .collect();
     assert!(
-        events.is_empty(),
-        "polling a quiet directory should return no events"
+        changed.is_empty(),
+        "polling a quiet directory should report no file in it, got {events:?}"
     );
 }
 

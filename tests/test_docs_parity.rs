@@ -812,8 +812,13 @@ fn test_readme_cli_commands_and_flags_exist() {
                 String::from_utf8_lossy(&out.stderr)
             )
         });
+        // The usage line names the executable: `ariadne.exe` on Windows.
+        let usage = [
+            format!("Usage: ariadne {sub}"),
+            format!("Usage: ariadne.exe {sub}"),
+        ];
         assert!(
-            help.contains(&format!("Usage: ariadne {sub}")),
+            usage.iter().any(|line| help.contains(line.as_str())),
             "README documents `ariadne {sub}` but the binary does not accept \
              that subcommand — help said:\n{help}"
         );

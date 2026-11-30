@@ -25,7 +25,7 @@ jobs:
           targets: wasm32-unknown-unknown
       - uses: Swatinem/rust-cache@v2
       - run: cargo build --all-features
-      - run: cargo test --all-features
+      - run: cargo test --all-features --no-fail-fast
       - run: cargo clippy --all-features -- -D warnings
 
   fmt:
