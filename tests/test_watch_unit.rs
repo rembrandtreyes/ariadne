@@ -175,16 +175,10 @@ fn test_incremental_reindex_preserves_service_assignment() {
     )
     .unwrap();
     // g.py is already indexed under gateway; a.py is new to the index.
+    // Files are keyed by their absolute key, as the pipeline writes them.
+    let key = |path: &Path| ariadne::pipeline::absolute_key(path);
     let g_abs = root.join("gateway/g.py");
-    write::insert_file(
-        &db,
-        gateway,
-        "gateway/g.py",
-        &g_abs.to_string_lossy(),
-        "python",
-        0.0,
-    )
-    .unwrap();
+    write::insert_file(&db, gateway, "gateway/g.py", &key(&g_abs), "python", 0.0).unwrap();
 
     let a_abs = root.join("auth/a.py");
     incremental::reindex_files(&db, root, &[&g_abs, &a_abs]).expect("reindex");
@@ -193,7 +187,7 @@ fn test_incremental_reindex_preserves_service_assignment() {
         .conn()
         .query_row(
             "SELECT service_id FROM files WHERE absolute_path = ?1",
-            [g_abs.to_string_lossy()],
+            [key(&g_abs)],
             |r| r.get(0),
         )
         .unwrap();
@@ -201,7 +195,7 @@ fn test_incremental_reindex_preserves_service_assignment() {
         .conn()
         .query_row(
             "SELECT service_id FROM files WHERE absolute_path = ?1",
-            [a_abs.to_string_lossy()],
+            [key(&a_abs)],
             |r| r.get(0),
         )
         .unwrap();
