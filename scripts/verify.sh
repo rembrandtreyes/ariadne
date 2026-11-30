@@ -84,7 +84,7 @@ echo "== The edit track: callers missed with the pre-edit hook off and on =="
 check 1 6 python3 bench/agent/edits.py gate --run-id edit-1
 check 1 6 python3 bench/agent/edits.py gate --run-id edit-2
 check 0 6 python3 bench/agent/edits.py gate --run-id edit-3
-check 0 4 python3 bench/agent/leftbehind.py report
+check 0 6 python3 bench/agent/leftbehind.py report
 
 if [ "$QUICK" -eq 0 ]; then
     echo
@@ -95,6 +95,8 @@ if [ "$QUICK" -eq 0 ]; then
     echo "== Call edges against compilers =="
     check 0 5 bash bench/oracle/run.sh --gate
     check 0 6 bash bench/oracle/run.sh --gate --set breadth
+    check 0 8 bash bench/oracle/run.sh --gate --set breadth-2
+    check 0 8 bash bench/oracle/run.sh --gate --set breadth-2-holdout
 fi
 
 echo

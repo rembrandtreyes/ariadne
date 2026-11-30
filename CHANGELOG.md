@@ -30,6 +30,34 @@ named on a finished rename. Three things in the index made it possible:
 The compiler gates are unchanged (ripgrep 99.9% / 97.9%, fd 100.0% /
 97.9%); just's recall rose from 97.6% to 97.7% at 100.0% precision.
 
+**Every language is checked against a compiler** — JavaScript, Go, Java,
+C#, Ruby and PHP join the seven languages already measured, each with a
+gate repository, a holdout chosen before anything was measured, and a
+pinned compiler-grade index: scip-typescript for JavaScript, scip-go,
+javac with scip-java, scip-dotnet on Roslyn, scip-ruby on Sorbet and
+scip-php (`bench/oracle/run.sh --gate --set breadth-2`, and `--set
+breadth-2-holdout`). Each has a resolver of its own now, Java and C# one
+between them:
+
+- JavaScript: `require` returns what the module assigns to
+  `module.exports`; a class field assigned in several places holds any of
+  those values
+- Go: package scope, imports through `go.mod`, receiver types, `:=`,
+  `range`, type switches, method sets and embedding
+- Java and C#: enclosing classes and their supertypes, imports, usings and
+  `global using`, receiver types, `this`, `super` and `base`, overloads
+  chosen on argument evidence, partial types
+- Ruby: constants looked up lexically and through ancestors and mixins,
+  `self`, receivers made by `Foo.new`, Minitest's spec DSL
+- PHP: namespaces, `use` imports, `$this`, `self::`, `static::`,
+  `parent::`, declared and `@var` types; an unqualified function call in a
+  namespace that may reach a global one is `ambiguous`
+
+All six gate repositories read 100.0% precision, at 92.8% to 100.0%
+recall. Three of the six holdouts failed their first run (liquid, Markdig,
+chi) and pass after the fixes they showed. For Ruby and PHP the analysers
+vouch only for calls whose receiver they know.
+
 **Fewer calls missed on large Rust repositories** — measured on the agent
 benchmark's hard track (`bench/oracle/run.sh --set bench-hard`), whose
 first run found the gaps: directories named `build`, `dist` or `vendor`

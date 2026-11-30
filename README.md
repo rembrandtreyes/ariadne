@@ -84,7 +84,7 @@ Three open-source code-graph servers lead this field. The table records what eac
 
 [Serena](https://github.com/oraios/serena) works another way: it asks language servers as it goes, stores no graph, and can edit by symbol.
 
-**Known limits.** Call edges are linked only on evidence: scope, import, qualifier or receiver type. Rust, TypeScript, JavaScript, Python, C, C++, Kotlin and Swift resolve receivers from types; Go, Java, C#, Ruby and PHP link what scope and imports decide. A call the evidence does not settle is left unlinked with a label saying why, so graphs miss method calls on values whose type cannot be read from the source. [Accuracy](#accuracy) has the measured figures.
+**Known limits.** Call edges are linked only on evidence: scope, import, qualifier or receiver type. Every language resolves receivers from the types the source states or implies; Ruby and PHP, which state few, link what constants, `self`, `new` and declared types decide. A call the evidence does not settle is left unlinked with a label saying why, so graphs miss method calls on values whose type cannot be read from the source. [Accuracy](#accuracy) has the measured figures.
 
 ## Install
 
@@ -490,26 +490,33 @@ Queries are fast after indexing because:
 
 ## Accuracy
 
-Call edges are checked against indexes built by each language's own compiler, on pinned open-source repositories. The figures below are from 2026-11-29; each command prints them and exits non-zero if any target is missed.
+Call edges are checked against indexes built by each language's own compiler or type checker, on pinned open-source repositories, for all thirteen languages. Each command prints the figures below and exits non-zero if any target is missed; the first two sets were measured on 2026-11-29, the third on 2026-11-30.
 
 ```bash
-bench/oracle/run.sh --gate                 # Rust, TypeScript, Python
-bench/oracle/run.sh --gate --set breadth   # C, C++, Kotlin, Swift
+bench/oracle/run.sh --gate                   # Rust, TypeScript, Python
+bench/oracle/run.sh --gate --set breadth     # C, C++, Kotlin, Swift
+bench/oracle/run.sh --gate --set breadth-2   # JavaScript, Go, Java, C#, Ruby, PHP
 ```
 
-| Repository | Language | Compiler | Precision | Recall | Links chosen by tie-break |
+| Repository | Language | Compiler or analyser | Precision | Recall | Links chosen by tie-break |
 |---|---|---|---|---|---|
 | ripgrep 16.0.0 | Rust | rust-analyzer | 99.9% | 97.9% | 0 |
-| hono 4.13.23 | TypeScript | scip-typescript | 99.7% | 85.7% | 0 |
+| hono 4.13.23 | TypeScript | scip-typescript | 99.7% | 85.4% | 0 |
 | flask 3.1.3 | Python | scip-python | 99.7% | 98.1% | 0 |
 | lua 5.4.7 | C | clang | 100.0% | 99.7% | 0 |
 | leveldb 1.23 | C++ | clang | 100.0% | 99.8% | 0 |
 | moshi 2.0.0-alpha.1 | Kotlin | kotlinc | 99.9% | 96.1% | 0 |
 | swift-argument-parser 1.7.2 | Swift | swiftc | 100.0% | 95.7% | 0 |
+| ws 8.23.1 | JavaScript | scip-typescript | 100.0% | 92.8% | 0 |
+| cobra 1.10.2 | Go | scip-go | 100.0% | 100.0% | 0 |
+| jsoup 1.21.2 | Java | javac (scip-java) | 100.0% | 97.9% | 0 |
+| YamlDotNet 16.3.0 | C# | Roslyn (scip-dotnet) | 100.0% | 94.3% | 0 |
+| rack 3.2.9 | Ruby | Sorbet (scip-ruby) | 100.0% | 97.1% | 0 |
+| monolog 3.13.0 | PHP | scip-php | 100.0% | 100.0% | 0 |
 
-Precision is the share of Ariadne's call edges the compiler agrees with. Recall is the share of the compiler's call edges between repository functions that Ariadne links. The targets are 98% and 80%. [`bench/oracle/README.md`](bench/oracle/README.md) defines the terms and lists the choices behind them. Go, Java, C#, Ruby and PHP are not measured this way yet.
+Precision is the share of Ariadne's call edges the compiler agrees with. Recall is the share of the compiler's call edges between repository functions that Ariadne links. The targets are 98% and 80%, with every miss labelled. [`bench/oracle/README.md`](bench/oracle/README.md) defines the terms and lists the choices behind them. Two of those choices move figures here, and it says so beside them: for JavaScript a property of an object literal that names a function stands for it (without that rule ws reads 89.3% precision), and for Ruby and PHP the analysers record a target only where they know the receiver's class, so those figures cover the calls a type checker can decide without annotations and say nothing of the others.
 
-Each resolver was developed against the repository in its row. Eleven more repositories were measured afterwards (`bench/oracle/run.sh --set holdout`, `--set blind`, `--set bench` and `--set breadth-holdout`). The first run on nine of them found gaps: for the four new languages, zlib came out at 95.4% precision, kotlinpoet at 95.9% and ninja with seven unlabelled misses, and only Ink passed as it stood. That README lists every first-run figure beside the figure now, and what was fixed in between.
+Each resolver was developed against the repository in its row. Twenty more repositories were measured afterwards (`bench/oracle/run.sh --set holdout`, `blind`, `bench`, `bench-hard`, `breadth-holdout` and `breadth-2-holdout`), and the first run on most of them found gaps. Of the six holdouts of the newest languages, liquid (Ruby), Markdig (C#) and chi (Go) failed their first run and pass now; gson, Slim and semver passed as they stood. Every repository now meets the precision and recall targets. Five still have misses without a label: just (6), axum (33), and the agent benchmark's three hard-track repositories, impeccable (13), tauri (16) and uv (302). That README lists every first-run figure beside the figure now, and what was fixed in between.
 
 Every row of the `calls` table says how it was decided: [`docs/RESOLUTION.md`](docs/RESOLUTION.md).
 
@@ -539,13 +546,13 @@ python3 bench/agent/harness.py gate --arm ariadne --run run-4 run-5 \
 |---|---|---|---|---|
 | Rust | tree-sitter | Yes | Scope, imports, receiver types | Yes |
 | TypeScript | tree-sitter | Yes | Scope, imports, receiver types | Yes |
-| JavaScript | tree-sitter | Yes | Scope, imports, receiver types | No |
+| JavaScript | tree-sitter | Yes | Scope, imports, `require` and `module.exports`, receiver types | Yes |
 | Python | tree-sitter | Yes | Scope, imports, receiver types | Yes |
-| Go | tree-sitter | Yes | Scope, package, imports | No |
-| Java | tree-sitter | Yes | Scope, imports | No |
-| C# | tree-sitter | Yes | Scope, imports | No |
-| Ruby | tree-sitter | Yes | Scope, imports | No |
-| PHP | tree-sitter | Yes | Scope, imports | No |
+| Go | tree-sitter | Yes | Package scope, imports through `go.mod`, receiver types, method sets, embedding | Yes |
+| Java | tree-sitter | Yes | Enclosing classes and their supertypes, imports, receiver types, overloads | Yes |
+| C# | tree-sitter | Yes | Namespaces, usings, receiver types, overloads, partial types | Yes |
+| Ruby | tree-sitter | Yes | Constants, ancestors and mixins, `self`, receivers made by `Foo.new` | Yes, where the analyser knows the receiver |
+| PHP | tree-sitter | Yes | Namespaces, `use` imports, `$this`, `self::`, `static::`, `parent::`, declared types | Yes, where the analyser knows the receiver |
 | C | tree-sitter | Yes | Linkage, includes, a declaration in sight | Yes |
 | C++ | tree-sitter | Yes | Namespaces, includes, class members, receiver types, overloads | Yes |
 | Kotlin | tree-sitter | Yes | Scope, imports, receiver types, extensions, overloads | Yes |
