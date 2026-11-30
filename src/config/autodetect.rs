@@ -141,7 +141,7 @@ pub fn detect(root: &Path) -> DetectedConfig {
     }
 
     let mut detected_languages: Vec<(&str, usize)> = lang_counts.into_iter().collect();
-    detected_languages.sort_by(|a, b| b.1.cmp(&a.1));
+    detected_languages.sort_by_key(|b| std::cmp::Reverse(b.1));
 
     let detected_languages: Vec<String> = detected_languages
         .into_iter()

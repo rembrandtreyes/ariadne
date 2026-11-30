@@ -22,7 +22,9 @@ CREATE TABLE IF NOT EXISTS files (
     last_modified REAL NOT NULL,
     last_indexed REAL NOT NULL,
     community_id INTEGER,
-    parse_error_count INTEGER NOT NULL DEFAULT 0
+    parse_error_count INTEGER NOT NULL DEFAULT 0,
+    line_count INTEGER NOT NULL DEFAULT 0,
+    commit_count INTEGER NOT NULL DEFAULT 0
 );
 
 -- Symbols table
@@ -227,6 +229,23 @@ pub fn create_tables(conn: &Connection) -> anyhow::Result<()> {
             "ALTER TABLE files ADD COLUMN parse_error_count INTEGER NOT NULL DEFAULT 0",
             [],
         )?;
+    }
+
+    // files.line_count (set at parse time) and files.commit_count (distinct
+    // commits in the walked git window) feed the dashboard's file metrics.
+    // Older databases read 0 until the next index.
+    for column in ["line_count", "commit_count"] {
+        let has_column: bool = conn.query_row(
+            "SELECT COUNT(*) > 0 FROM pragma_table_info('files') WHERE name = ?1",
+            [column],
+            |row| row.get(0),
+        )?;
+        if !has_column {
+            conn.execute(
+                &format!("ALTER TABLE files ADD COLUMN {column} INTEGER NOT NULL DEFAULT 0"),
+                [],
+            )?;
+        }
     }
 
     // imports.original_name postdates shipped databases (renamed-import

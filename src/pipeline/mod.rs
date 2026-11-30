@@ -9,6 +9,7 @@ pub mod framework_entry_points;
 pub mod git_history;
 pub mod heritage;
 pub mod import_resolution;
+pub mod metadata;
 pub mod parsing;
 pub mod schema_resolution;
 pub mod search_index;
@@ -47,6 +48,9 @@ pub fn run_full_pipeline(
     }
     let phase_durations = result?;
 
+    let duration_ms = start.elapsed().as_millis() as u64;
+    metadata::record_index_run(db, duration_ms)?;
+
     let sym_count = crate::db::query::count_symbols(db).unwrap_or(0);
     let call_count = crate::db::query::count_calls(db).unwrap_or(0);
 
@@ -60,7 +64,7 @@ pub fn run_full_pipeline(
         calls_resolved: call_count as usize,
         dead_functions: dead_count as usize,
         resolution_rate: rate,
-        duration_ms: start.elapsed().as_millis() as u64,
+        duration_ms,
         phase_durations,
         parse_error_files,
     })

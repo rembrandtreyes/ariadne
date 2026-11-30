@@ -42,7 +42,7 @@ pub fn cmd_plugin(action: PluginAction) -> anyhow::Result<()> {
                     println!(
                         "  {} v{} ({})",
                         style(&p.name).bold(),
-                        &p.version,
+                        p.version,
                         if p.extensions.is_empty() {
                             "no extensions".to_string()
                         } else {

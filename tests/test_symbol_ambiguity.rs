@@ -265,7 +265,7 @@ async fn mcp_propose_edit_plan_soft_reply_on_ambiguity() {
 #[tokio::test]
 async fn dashboard_endpoints_reject_ambiguous_names_with_candidates() {
     use ariadne::dashboard::api::{
-        dependency_path, propose_edit_plan, DependencyPathQuery, ProposeEditPlanQuery,
+        dependency_path, propose_edit_plan, ApiQuery, DependencyPathQuery, ProposeEditPlanQuery,
     };
     use axum::extract::{Query, State};
 
@@ -298,8 +298,9 @@ async fn dashboard_endpoints_reject_ambiguous_names_with_candidates() {
 
     let err = match propose_edit_plan(
         State(state),
-        Query(ProposeEditPlanQuery {
-            symbol: "process".to_string(),
+        ApiQuery(ProposeEditPlanQuery {
+            symbol: Some("process".to_string()),
+            id: None,
         }),
     )
     .await

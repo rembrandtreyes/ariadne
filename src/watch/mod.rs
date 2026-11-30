@@ -92,6 +92,7 @@ pub fn watch_and_reindex(
             // of autocommits, and readers (MCP, dashboard) never observe a
             // half-applied batch. BEGIN IMMEDIATE takes the write lock up
             // front so the transaction cannot deadlock on lock upgrade.
+            let batch_start = std::time::Instant::now();
             let batch = || -> anyhow::Result<()> {
                 if !deleted_paths.is_empty() {
                     tracing::info!(count = deleted_paths.len(), "Cleaning up deleted files");
@@ -104,6 +105,11 @@ pub fn watch_and_reindex(
                 // Re-run resolution phases and bump generation so MCP cache refreshes
                 incremental::run_post_reindex_resolution(&db, root, config)?;
                 incremental::bump_generation(&db)?;
+                // Freshness for the dashboard (last_indexed / duration).
+                crate::pipeline::metadata::record_index_run(
+                    &db,
+                    batch_start.elapsed().as_millis() as u64,
+                )?;
                 Ok(())
             };
 

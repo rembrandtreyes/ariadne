@@ -1487,7 +1487,7 @@ pub fn get_module_summaries(db: &Database) -> anyhow::Result<Vec<ModuleSummary>>
         });
     }
 
-    modules.sort_by(|a, b| b.symbol_count.cmp(&a.symbol_count));
+    modules.sort_by_key(|b| std::cmp::Reverse(b.symbol_count));
 
     Ok(modules)
 }
@@ -1585,12 +1585,11 @@ fn compute_god_objects_per_module(
 }
 
 /// Extract module name from a file path (e.g., "src/pipeline/foo.rs" → "pipeline").
+///
+/// Delegates to the single shared definition so every dashboard surface
+/// groups files identically.
 fn extract_module_name(path: &str) -> String {
-    let path = path.strip_prefix("src/").unwrap_or(path);
-    match path.split('/').next() {
-        Some(first) if path.contains('/') => first.to_string(),
-        _ => "root".to_string(),
-    }
+    crate::analysis::scope::module_of(path)
 }
 
 /// Get all API endpoints with handler information.

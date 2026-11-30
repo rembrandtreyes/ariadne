@@ -50,6 +50,24 @@ pub fn set_file_parse_error_count(db: &Database, file_id: i64, count: usize) -> 
     Ok(())
 }
 
+/// Record a file's line count (taken from its content at parse time).
+pub fn set_file_line_count(db: &Database, file_id: i64, line_count: i64) -> anyhow::Result<()> {
+    db.conn().execute(
+        "UPDATE files SET line_count = ?1 WHERE id = ?2",
+        params![line_count, file_id],
+    )?;
+    Ok(())
+}
+
+/// Record how many distinct commits in the walked git window touched a file.
+pub fn set_file_commit_count(db: &Database, file_id: i64, commit_count: i64) -> anyhow::Result<()> {
+    db.conn().execute(
+        "UPDATE files SET commit_count = ?1 WHERE id = ?2",
+        params![commit_count, file_id],
+    )?;
+    Ok(())
+}
+
 /// Insert a single symbol record and return its row id.
 // TODO(P3): Refactor into a SymbolInsert builder struct to reduce argument count.
 #[allow(clippy::too_many_arguments)]

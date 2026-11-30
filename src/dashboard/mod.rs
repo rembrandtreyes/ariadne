@@ -1,11 +1,14 @@
 pub mod api;
+pub mod assets;
 pub mod describe;
+pub mod metrics;
+pub mod v3;
 
 use std::net::SocketAddr;
 use std::path::Path;
 use std::sync::Arc;
 
-use axum::extract::State;
+use axum::routing::get;
 use tower_http::cors::CorsLayer;
 
 /// Configuration for the web dashboard server.
@@ -19,7 +22,57 @@ impl Default for DashboardConfig {
     }
 }
 
-/// Start the web dashboard server.
+/// Build the dashboard router for a server listening on `port`.
+///
+/// `port` pins the `Host` allowlist (`127.0.0.1:<port>`, `localhost:<port>`)
+/// and the CORS origins. Every route is `GET`; anything that is not an API
+/// route is served from the embedded static assets.
+pub fn router(state: api::DbState, port: u16) -> anyhow::Result<axum::Router> {
+    let origin_127 = format!("http://127.0.0.1:{port}").parse::<axum::http::HeaderValue>()?;
+    let origin_localhost = format!("http://localhost:{port}").parse::<axum::http::HeaderValue>()?;
+
+    let cors = CorsLayer::new()
+        .allow_origin([origin_127, origin_localhost])
+        .allow_methods([axum::http::Method::GET])
+        .allow_headers([axum::http::header::CONTENT_TYPE]);
+
+    let allowlist = Arc::new(assets::HostAllowlist::new(port));
+
+    Ok(axum::Router::new()
+        .route("/api/health", get(api::health))
+        .route("/api/stats", get(api::stats))
+        .route("/api/graph", get(api::graph_data))
+        .route("/api/search", get(api::search_symbols))
+        .route("/api/graph/neighborhood", get(api::neighborhood))
+        .route("/api/graph/insights", get(api::insights))
+        .route("/api/source", get(api::source))
+        .route("/api/modules", get(api::modules))
+        .route("/api/coupling", get(api::coupling))
+        .route("/api/describe", get(api::describe))
+        .route("/api/entry_points", get(api::entry_points))
+        .route("/api/complexity_hotspots", get(api::complexity_hotspots))
+        .route("/api/god_objects", get(api::god_objects))
+        .route("/api/dependency_path", get(api::dependency_path))
+        .route("/api/propose_edit_plan", get(api::propose_edit_plan))
+        .route("/api/files", get(v3::files))
+        .route("/api/overview", get(v3::overview))
+        .route("/api/architecture", get(v3::architecture))
+        .route("/api/symbol", get(v3::symbol))
+        .route("/api/blast_radius", get(v3::blast_radius))
+        .route("/api/file", get(v3::file))
+        .route("/api/module", get(v3::module))
+        .fallback(get(assets::static_handler))
+        .layer(cors)
+        // Outermost: the Host check and security headers cover every
+        // response, assets and errors included.
+        .layer(axum::middleware::from_fn_with_state(
+            allowlist,
+            assets::guard,
+        ))
+        .with_state(state))
+}
+
+/// Start the web dashboard server on 127.0.0.1.
 ///
 /// Serves an embedded single-page application with interactive
 /// graph visualization, search, and analysis tools.
@@ -27,193 +80,11 @@ pub async fn serve(config: DashboardConfig, db_path: &Path) -> anyhow::Result<()
     let state: api::DbState = Arc::new(db_path.to_path_buf());
 
     let addr = SocketAddr::from(([127, 0, 0, 1], config.port));
-
-    let origin_127 =
-        format!("http://127.0.0.1:{}", config.port).parse::<axum::http::HeaderValue>()?;
-    let origin_localhost =
-        format!("http://localhost:{}", config.port).parse::<axum::http::HeaderValue>()?;
-
-    let cors = CorsLayer::new()
-        .allow_origin([origin_127, origin_localhost])
-        .allow_methods([axum::http::Method::GET])
-        .allow_headers([axum::http::header::CONTENT_TYPE]);
-
-    let app = axum::Router::new()
-        .route("/api/health", axum::routing::get(health_handler))
-        .route("/api/stats", axum::routing::get(api::stats))
-        .route("/api/graph", axum::routing::get(api::graph_data))
-        .route("/api/search", axum::routing::get(api::search_symbols))
-        .route(
-            "/api/graph/neighborhood",
-            axum::routing::get(api::neighborhood),
-        )
-        .route("/api/graph/insights", axum::routing::get(api::insights))
-        .route("/api/source", axum::routing::get(api::source))
-        .route("/api/modules", axum::routing::get(api::modules))
-        .route("/api/coupling", axum::routing::get(api::coupling))
-        .route("/api/describe", axum::routing::get(api::describe))
-        .route("/api/entry_points", axum::routing::get(api::entry_points))
-        .route(
-            "/api/complexity_hotspots",
-            axum::routing::get(api::complexity_hotspots),
-        )
-        .route("/api/god_objects", axum::routing::get(api::god_objects))
-        .route(
-            "/api/dependency_path",
-            axum::routing::get(api::dependency_path),
-        )
-        .route(
-            "/api/propose_edit_plan",
-            axum::routing::get(api::propose_edit_plan),
-        )
-        .route(
-            "/graph-renderer.js",
-            axum::routing::get(graph_renderer_js_handler),
-        )
-        .route("/style.css", axum::routing::get(style_css_handler))
-        .route("/signal.js", axum::routing::get(signal_js_handler))
-        .route(
-            "/void-renderer.js",
-            axum::routing::get(void_renderer_js_handler),
-        )
-        .route(
-            "/detail-panel.js",
-            axum::routing::get(detail_panel_js_handler),
-        )
-        .route("/search.js", axum::routing::get(search_js_handler))
-        .route(
-            "/source-modal.js",
-            axum::routing::get(source_modal_js_handler),
-        )
-        .fallback(axum::routing::get(index_handler))
-        .layer(cors)
-        .with_state(state);
-
     let listener = tokio::net::TcpListener::bind(addr).await?;
-    println!("Dashboard running at http://{}", addr);
+    let bound = listener.local_addr()?;
+    let app = router(state, bound.port())?;
+
+    println!("Dashboard running at http://{}", bound);
     axum::serve(listener, app).await?;
     Ok(())
 }
-
-async fn health_handler(
-    State(db_path): State<api::DbState>,
-) -> (axum::http::StatusCode, axum::Json<serde_json::Value>) {
-    let db_result = crate::db::Database::open(db_path.as_ref());
-    let db_ok = db_result.is_ok();
-    let last_indexed = db_result
-        .ok()
-        .and_then(|db| db.get_metadata("last_indexed").ok().flatten())
-        .unwrap_or_default();
-
-    let status = if db_ok {
-        axum::http::StatusCode::OK
-    } else {
-        axum::http::StatusCode::SERVICE_UNAVAILABLE
-    };
-    (
-        status,
-        axum::Json(serde_json::json!({
-            "status": if db_ok { "ok" } else { "error" },
-            "version": env!("CARGO_PKG_VERSION"),
-            "db": if db_ok { "connected" } else { "unavailable" },
-            "last_indexed": last_indexed,
-        })),
-    )
-}
-
-async fn index_handler() -> axum::response::Html<&'static str> {
-    axum::response::Html(INDEX_HTML)
-}
-
-async fn graph_renderer_js_handler() -> (
-    axum::http::StatusCode,
-    [(axum::http::header::HeaderName, &'static str); 1],
-    &'static str,
-) {
-    (
-        axum::http::StatusCode::OK,
-        [(axum::http::header::CONTENT_TYPE, "application/javascript")],
-        GRAPH_RENDERER_JS,
-    )
-}
-
-async fn style_css_handler() -> (
-    axum::http::StatusCode,
-    [(axum::http::header::HeaderName, &'static str); 1],
-    &'static str,
-) {
-    (
-        axum::http::StatusCode::OK,
-        [(axum::http::header::CONTENT_TYPE, "text/css")],
-        STYLE_CSS,
-    )
-}
-
-async fn signal_js_handler() -> (
-    axum::http::StatusCode,
-    [(axum::http::header::HeaderName, &'static str); 1],
-    &'static str,
-) {
-    (
-        axum::http::StatusCode::OK,
-        [(axum::http::header::CONTENT_TYPE, "application/javascript")],
-        SIGNAL_JS,
-    )
-}
-
-async fn void_renderer_js_handler() -> (
-    axum::http::StatusCode,
-    [(axum::http::header::HeaderName, &'static str); 1],
-    &'static str,
-) {
-    (
-        axum::http::StatusCode::OK,
-        [(axum::http::header::CONTENT_TYPE, "application/javascript")],
-        VOID_RENDERER_JS,
-    )
-}
-
-async fn detail_panel_js_handler() -> (
-    axum::http::StatusCode,
-    [(axum::http::header::HeaderName, &'static str); 1],
-    &'static str,
-) {
-    (
-        axum::http::StatusCode::OK,
-        [(axum::http::header::CONTENT_TYPE, "application/javascript")],
-        DETAIL_PANEL_JS,
-    )
-}
-
-async fn search_js_handler() -> (
-    axum::http::StatusCode,
-    [(axum::http::header::HeaderName, &'static str); 1],
-    &'static str,
-) {
-    (
-        axum::http::StatusCode::OK,
-        [(axum::http::header::CONTENT_TYPE, "application/javascript")],
-        SEARCH_JS,
-    )
-}
-
-async fn source_modal_js_handler() -> (
-    axum::http::StatusCode,
-    [(axum::http::header::HeaderName, &'static str); 1],
-    &'static str,
-) {
-    (
-        axum::http::StatusCode::OK,
-        [(axum::http::header::CONTENT_TYPE, "application/javascript")],
-        SOURCE_MODAL_JS,
-    )
-}
-
-const INDEX_HTML: &str = include_str!("static/index.html");
-const GRAPH_RENDERER_JS: &str = include_str!("static/graph-renderer.js");
-const STYLE_CSS: &str = include_str!("static/style.css");
-const SIGNAL_JS: &str = include_str!("static/signal.js");
-const VOID_RENDERER_JS: &str = include_str!("static/void-renderer.js");
-const DETAIL_PANEL_JS: &str = include_str!("static/detail-panel.js");
-const SEARCH_JS: &str = include_str!("static/search.js");
-const SOURCE_MODAL_JS: &str = include_str!("static/source-modal.js");
