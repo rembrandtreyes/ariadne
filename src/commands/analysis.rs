@@ -362,8 +362,8 @@ pub fn cmd_check_rules(json: bool) -> anyhow::Result<()> {
                 "  {} [{}] {} -> {}",
                 sev,
                 style(&v.rule_name).bold(),
-                &v.from_file,
-                &v.to_file,
+                v.from_file,
+                v.to_file,
             );
             if let Some(line) = v.line {
                 println!("       at line {}", line);

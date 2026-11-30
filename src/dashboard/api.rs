@@ -36,10 +36,37 @@ pub struct ApiError {
 }
 
 impl ApiError {
-    fn query_failed(message: &'static str) -> Self {
+    pub(crate) fn query_failed(message: &'static str) -> Self {
         Self {
             code: "query_failed",
             message,
+            candidates: None,
+        }
+    }
+
+    /// 400: missing or malformed query parameters.
+    pub(crate) fn bad_request(message: &'static str) -> Self {
+        Self {
+            code: "bad_request",
+            message,
+            candidates: None,
+        }
+    }
+
+    /// 404: the requested symbol, file, module, or route does not exist.
+    pub(crate) fn not_found(message: &'static str) -> Self {
+        Self {
+            code: "not_found",
+            message,
+            candidates: None,
+        }
+    }
+
+    /// 421: the request's Host is not this dashboard's loopback origin.
+    pub(crate) fn misdirected() -> Self {
+        Self {
+            code: "misdirected_request",
+            message: "Host not allowed. Open the dashboard at 127.0.0.1 or localhost.",
             candidates: None,
         }
     }
@@ -68,7 +95,9 @@ impl ApiError {
 /// Log the underlying error before flattening it into a client-safe
 /// ApiError. The static messages keep internals off the wire; without a
 /// server-side log line the real failure is undiagnosable in production.
-fn log_query_failure<E: std::fmt::Display>(message: &'static str) -> impl FnOnce(E) -> ApiError {
+pub(crate) fn log_query_failure<E: std::fmt::Display>(
+    message: &'static str,
+) -> impl FnOnce(E) -> ApiError {
     move |e| {
         tracing::warn!(error = %e, message, "Dashboard query failed");
         ApiError::query_failed(message)
@@ -80,13 +109,44 @@ impl IntoResponse for ApiError {
         let status = match self.code {
             "db_unavailable" => StatusCode::SERVICE_UNAVAILABLE,
             "ambiguous_symbol" => StatusCode::CONFLICT,
+            "bad_request" => StatusCode::BAD_REQUEST,
+            "not_found" => StatusCode::NOT_FOUND,
+            "misdirected_request" => StatusCode::MISDIRECTED_REQUEST,
             _ => StatusCode::INTERNAL_SERVER_ERROR,
         };
         (status, Json(self)).into_response()
     }
 }
 
-fn open_db(state: &DbState) -> Result<Database, ApiError> {
+/// Query-string extractor whose rejection is a 400 [`ApiError`] instead of
+/// axum's plain-text body, so every API error has the same JSON shape.
+#[derive(Debug, Clone, Default)]
+pub struct ApiQuery<T>(pub T);
+
+impl<T, S> axum::extract::FromRequestParts<S> for ApiQuery<T>
+where
+    T: serde::de::DeserializeOwned + Send,
+    S: Send + Sync,
+{
+    type Rejection = ApiError;
+
+    async fn from_request_parts(
+        parts: &mut axum::http::request::Parts,
+        state: &S,
+    ) -> Result<Self, Self::Rejection> {
+        match <Query<T> as axum::extract::FromRequestParts<S>>::from_request_parts(parts, state)
+            .await
+        {
+            Ok(Query(value)) => Ok(ApiQuery(value)),
+            Err(e) => {
+                tracing::debug!(error = %e, "Rejected dashboard query string");
+                Err(ApiError::bad_request("Invalid query parameters."))
+            }
+        }
+    }
+}
+
+pub(crate) fn open_db(state: &DbState) -> Result<Database, ApiError> {
     Database::open(state.as_ref()).map_err(|_| ApiError {
         code: "db_unavailable",
         message: "Database is unavailable. Ensure ariadne index has been run.",
@@ -151,10 +211,42 @@ pub struct Stats {
     pub languages: Vec<String>,
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, Default)]
 pub struct SearchQuery {
     pub q: Option<String>,
+    /// Defaults to 20; capped at 50.
+    pub limit: Option<usize>,
 }
+
+/// A `/api/search` result: the `GraphNode` fields (with real degrees) plus
+/// the symbol's qualified name, module, scope, and production fan-in.
+#[derive(Serialize, Clone, Debug)]
+pub struct SearchNode {
+    pub id: String,
+    pub name: String,
+    pub kind: String,
+    pub file: String,
+    pub group: u32,
+    /// Resolved call edges into the symbol.
+    pub in_degree: u32,
+    /// Resolved call edges out of the symbol.
+    pub out_degree: u32,
+    pub is_dead: bool,
+    pub line_start: u32,
+    pub line_end: u32,
+    pub signature: String,
+    pub qualified_name: String,
+    pub module: String,
+    pub scope: crate::analysis::scope::Scope,
+    /// Distinct production caller symbols (same definition as
+    /// `/api/symbol` `metrics.callers_prod`).
+    pub callers_prod: u32,
+}
+
+const SEARCH_DEFAULT_LIMIT: usize = 20;
+const SEARCH_MAX_LIMIT: usize = 50;
+/// Candidates fetched per match strategy before ranking.
+const SEARCH_CANDIDATES: i64 = 200;
 
 #[derive(Deserialize)]
 pub struct NeighborhoodQuery {
@@ -165,6 +257,9 @@ pub struct NeighborhoodQuery {
 #[derive(Serialize)]
 pub struct Insights {
     pub circular_deps: Vec<Vec<String>>,
+    /// Symbol call cycles (SCCs of size > 1) with names resolved; prod and
+    /// test code, fixtures excluded.
+    pub cycles: Vec<crate::dashboard::v3::SymbolCycle>,
     pub most_connected: Vec<InsightNode>,
     pub dead_code_count: u64,
     pub god_files: Vec<InsightNode>,
@@ -190,6 +285,58 @@ pub struct DeadCodeEntry {
     pub line_start: u32,
 }
 
+/// `/api/health` body.
+#[derive(Debug, Serialize)]
+pub struct HealthStatus {
+    pub status: &'static str,
+    pub version: &'static str,
+    pub db: &'static str,
+    /// RFC 3339 UTC time of the last full or incremental index, if any.
+    pub last_indexed: Option<String>,
+    /// `pipeline_generation` metadata (bumped by watch-mode re-indexes), or 0.
+    pub generation: u64,
+}
+
+pub async fn health(State(db_path): State<DbState>) -> (StatusCode, Json<HealthStatus>) {
+    match Database::open(db_path.as_ref()) {
+        Ok(db) => {
+            let last_indexed = db
+                .get_metadata(crate::pipeline::metadata::LAST_INDEXED)
+                .ok()
+                .flatten();
+            let generation = db
+                .get_metadata(crate::pipeline::metadata::PIPELINE_GENERATION)
+                .ok()
+                .flatten()
+                .and_then(|v| v.parse().ok())
+                .unwrap_or(0);
+            (
+                StatusCode::OK,
+                Json(HealthStatus {
+                    status: "ok",
+                    version: env!("CARGO_PKG_VERSION"),
+                    db: "connected",
+                    last_indexed,
+                    generation,
+                }),
+            )
+        }
+        Err(e) => {
+            tracing::warn!(error = %e, "Dashboard health check could not open the database");
+            (
+                StatusCode::SERVICE_UNAVAILABLE,
+                Json(HealthStatus {
+                    status: "error",
+                    version: env!("CARGO_PKG_VERSION"),
+                    db: "unavailable",
+                    last_indexed: None,
+                    generation: 0,
+                }),
+            )
+        }
+    }
+}
+
 pub async fn graph_data(State(db_path): State<DbState>) -> Result<Json<GraphData>, ApiError> {
     let db = open_db(&db_path)?;
     let data = build_graph_data(&db).map_err(log_query_failure("Failed to build graph data."))?;
@@ -204,8 +351,8 @@ pub async fn stats(State(db_path): State<DbState>) -> Result<Json<Stats>, ApiErr
 
 pub async fn search_symbols(
     State(db_path): State<DbState>,
-    Query(query): Query<SearchQuery>,
-) -> Result<Json<Vec<GraphNode>>, ApiError> {
+    ApiQuery(query): ApiQuery<SearchQuery>,
+) -> Result<Json<Vec<SearchNode>>, ApiError> {
     let q = query.q.unwrap_or_default();
     if q.is_empty() {
         return Ok(Json(Vec::new()));
@@ -213,8 +360,12 @@ pub async fn search_symbols(
     if q.len() > 500 {
         return Ok(Json(vec![]));
     }
+    let limit = query
+        .limit
+        .unwrap_or(SEARCH_DEFAULT_LIMIT)
+        .clamp(1, SEARCH_MAX_LIMIT);
     let db = open_db(&db_path)?;
-    let results = do_search(&db, &q).map_err(log_query_failure("Search query failed."))?;
+    let results = do_search(&db, &q, limit).map_err(log_query_failure("Search query failed."))?;
     Ok(Json(results))
 }
 
@@ -352,7 +503,7 @@ fn build_neighborhood(
             .query_map(params![current_id_num], |row| row.get(0))?
             .collect::<Result<Vec<_>, _>>()?;
 
-        for neighbor_id in outgoing.into_iter().chain(incoming.into_iter()) {
+        for neighbor_id in outgoing.into_iter().chain(incoming) {
             if visited.insert(neighbor_id.clone()) {
                 queue.push_back((neighbor_id, current_depth + 1));
             }
@@ -568,8 +719,18 @@ fn build_insights(db: &Database) -> anyhow::Result<Insights> {
         })?
         .collect::<Result<Vec<_>, _>>()?;
 
+    let files = crate::dashboard::metrics::FileTable::load(db)?;
+    let graph = crate::db::query::build_call_graph(db, None)?;
+    let cycles = crate::dashboard::v3::symbol_cycles(
+        db,
+        &graph,
+        &files,
+        crate::analysis::scope::ScopeFilter::All,
+    )?;
+
     Ok(Insights {
         circular_deps,
+        cycles,
         most_connected,
         dead_code_count,
         god_files,
@@ -845,12 +1006,15 @@ pub async fn dependency_path(
     Ok(Json(response))
 }
 
-#[derive(Deserialize)]
+/// Target by `symbol` name or by `id`; `id` wins when both are given and
+/// never yields an ambiguity 409.
+#[derive(Deserialize, Default)]
 pub struct ProposeEditPlanQuery {
-    pub symbol: String,
+    pub symbol: Option<String>,
+    pub id: Option<i64>,
 }
 
-#[derive(Serialize)]
+#[derive(Debug, Serialize)]
 pub struct PlanSymbol {
     pub name: String,
     pub qualified_name: String,
@@ -858,7 +1022,7 @@ pub struct PlanSymbol {
     pub file: String,
 }
 
-#[derive(Serialize)]
+#[derive(Debug, Serialize)]
 pub struct EditOrderStep {
     pub step: usize,
     pub symbol_id: i64,
@@ -870,14 +1034,14 @@ pub struct EditOrderStep {
     pub is_test: bool,
 }
 
-#[derive(Serialize)]
+#[derive(Debug, Serialize)]
 pub struct AffectedTestEntry {
     pub name: String,
     pub qualified_name: String,
     pub file: String,
 }
 
-#[derive(Serialize)]
+#[derive(Debug, Serialize)]
 pub struct ExecutionFlowStep {
     pub step: i32,
     pub depth: i32,
@@ -887,7 +1051,7 @@ pub struct ExecutionFlowStep {
     pub kind: String,
 }
 
-#[derive(Serialize)]
+#[derive(Debug, Serialize)]
 pub struct ProposeEditPlanResponse {
     pub symbol: Option<PlanSymbol>,
     pub total_dependents: usize,
@@ -903,14 +1067,24 @@ pub struct ProposeEditPlanResponse {
 
 pub async fn propose_edit_plan(
     State(db_path): State<DbState>,
-    Query(query): Query<ProposeEditPlanQuery>,
+    ApiQuery(query): ApiQuery<ProposeEditPlanQuery>,
 ) -> Result<Json<ProposeEditPlanResponse>, ApiError> {
+    let requested = match (query.id, query.symbol.as_deref()) {
+        (Some(id), _) => id.to_string(),
+        (None, Some(name)) => name.to_string(),
+        (None, None) => return Err(ApiError::bad_request("Provide `id` or `symbol`.")),
+    };
     let db = open_db(&db_path)?;
 
     // Resolve target — missing symbol returns a structured 200 (mirrors
     // dependency_path so dashboards can render "not found" without a 5xx);
-    // an ambiguous name is a 409 listing the candidates.
-    let target = resolve_endpoint_symbol(&db, &query.symbol, "Failed to resolve symbol.")?;
+    // an ambiguous name is a 409 listing the candidates. An id is exact.
+    let target = match (query.id, query.symbol.as_deref()) {
+        (Some(id), _) => crate::db::query::symbol_by_id(&db, id)
+            .map_err(log_query_failure("Failed to resolve symbol."))?,
+        (None, Some(name)) => resolve_endpoint_symbol(&db, name, "Failed to resolve symbol.")?,
+        (None, None) => None,
+    };
     let target = match target {
         Some(t) => t,
         None => {
@@ -924,7 +1098,7 @@ pub async fn propose_edit_plan(
                 flow_count: 0,
                 cycle_detected: false,
                 ordering_strategy: "topological".to_string(),
-                summary: format!("Symbol not found: {}", query.symbol),
+                summary: format!("Symbol not found: {requested}"),
             }));
         }
     };
@@ -1072,43 +1246,165 @@ fn fetch_source(db: &Database, symbol_id: i64, context: u32) -> anyhow::Result<S
     })
 }
 
-fn do_search(db: &Database, query: &str) -> anyhow::Result<Vec<GraphNode>> {
+fn kind_group(kind: &str) -> u32 {
+    match kind {
+        "function" => 0,
+        "class" => 1,
+        "method" => 2,
+        "interface" => 3,
+        _ => 4,
+    }
+}
+
+/// Collect symbol ids from a single-column id query.
+fn collect_ids(
+    conn: &rusqlite::Connection,
+    sql: &str,
+    params: impl rusqlite::Params,
+) -> rusqlite::Result<Vec<i64>> {
+    let mut stmt = conn.prepare(sql)?;
+    let ids = stmt
+        .query_map(params, |row| row.get(0))?
+        .collect::<Result<Vec<i64>, _>>()?;
+    Ok(ids)
+}
+
+/// Count resolved call edges per symbol, grouped by `column`
+/// (`callee_symbol_id` for in-degree, `caller_symbol_id` for out-degree).
+fn degree_counts(db: &Database, column: &str, ids: &[i64]) -> anyhow::Result<HashMap<i64, u32>> {
+    let mut out = HashMap::new();
+    for chunk in ids.chunks(500) {
+        let placeholders = vec!["?"; chunk.len()].join(",");
+        let sql = format!(
+            "SELECT {column}, COUNT(*) FROM calls
+             WHERE callee_symbol_id IS NOT NULL AND {column} IN ({placeholders})
+             GROUP BY {column}"
+        );
+        let mut stmt = db.conn().prepare(&sql)?;
+        let rows = stmt.query_map(rusqlite::params_from_iter(chunk.iter()), |row| {
+            Ok((row.get::<_, i64>(0)?, row.get::<_, u32>(1)?))
+        })?;
+        for row in rows {
+            let (id, n) = row?;
+            out.insert(id, n);
+        }
+    }
+    Ok(out)
+}
+
+/// Ranked symbol search: exact name matches, then name-prefix matches, then
+/// the FTS (bm25) order, with production fan-in breaking ties. Substring
+/// matches the FTS tokenizer cannot see rank after FTS hits. Fixture
+/// symbols are excluded.
+fn do_search(db: &Database, query: &str, limit: usize) -> anyhow::Result<Vec<SearchNode>> {
+    use crate::analysis::scope::Scope;
+    use crate::dashboard::metrics;
+
     let conn = db.conn();
+    let escaped = crate::db::escape_like(query);
 
-    let pattern = format!("%{}%", crate::db::escape_like(query));
-    let mut stmt = conn.prepare(
-        "SELECT s.id, s.name, s.kind, f.path, s.is_dead, s.line_start, s.line_end, s.signature
-         FROM symbols s JOIN files f ON s.file_id = f.id
-         WHERE s.name LIKE ?1 ESCAPE '\\' OR s.qualified_name LIKE ?1 ESCAPE '\\'
-         LIMIT 50",
-    )?;
+    let mut candidates: Vec<i64> = Vec::new();
+    let mut fts_pos: HashMap<i64, usize> = HashMap::new();
 
-    let results: Vec<GraphNode> = stmt
-        .query_map(params![pattern], |row| {
-            let id: i64 = row.get(0)?;
-            let kind: String = row.get(2)?;
-            let group = match kind.as_str() {
-                "function" => 0,
-                "class" => 1,
-                "method" => 2,
-                "interface" => 3,
-                _ => 4,
+    candidates.extend(collect_ids(
+        conn,
+        "SELECT id FROM symbols WHERE name = ?1 COLLATE NOCASE ORDER BY id LIMIT ?2",
+        params![query, SEARCH_CANDIDATES],
+    )?);
+    candidates.extend(collect_ids(
+        conn,
+        "SELECT id FROM symbols WHERE name LIKE ?1 ESCAPE '\\' ORDER BY id LIMIT ?2",
+        params![format!("{escaped}%"), SEARCH_CANDIDATES],
+    )?);
+    // FTS5 token-prefix query, as in the CLI search. A query FTS cannot
+    // parse just contributes nothing; the LIKE passes still cover it.
+    let fts_query = format!("\"{}\"*", query.replace('"', "\"\""));
+    match collect_ids(
+        conn,
+        "SELECT rowid FROM symbols_fts WHERE symbols_fts MATCH ?1 ORDER BY rank LIMIT ?2",
+        params![fts_query, SEARCH_CANDIDATES],
+    ) {
+        Ok(ids) => {
+            for (pos, id) in ids.into_iter().enumerate() {
+                fts_pos.entry(id).or_insert(pos);
+                candidates.push(id);
+            }
+        }
+        Err(e) => tracing::debug!(error = %e, "FTS search skipped"),
+    }
+    candidates.extend(collect_ids(
+        conn,
+        "SELECT id FROM symbols
+         WHERE name LIKE ?1 ESCAPE '\\' OR qualified_name LIKE ?1 ESCAPE '\\'
+         ORDER BY id LIMIT ?2",
+        params![format!("%{escaped}%"), SEARCH_CANDIDATES],
+    )?);
+    let mut seen = HashSet::new();
+    candidates.retain(|id| seen.insert(*id));
+
+    let files = metrics::FileTable::load(db)?;
+    let symbols = metrics::symbols_by_ids(db, &candidates)?;
+    let kept: Vec<&metrics::SymbolBasics> = candidates
+        .iter()
+        .filter_map(|id| symbols.get(id))
+        .filter(|s| files.scope(s.file_id) != Scope::Fixture)
+        .collect();
+    let ids: Vec<i64> = kept.iter().map(|s| s.id).collect();
+    let in_deg = degree_counts(db, "callee_symbol_id", &ids)?;
+    let out_deg = degree_counts(db, "caller_symbol_id", &ids)?;
+    let callers = metrics::distinct_caller_counts(db, &files, &ids)?;
+
+    let q_lower = query.to_lowercase();
+    let mut ranked: Vec<(u8, usize, i64, usize, SearchNode)> = kept
+        .into_iter()
+        .map(|s| {
+            let name_lower = s.name.to_lowercase();
+            let tier: u8 = if name_lower == q_lower {
+                0
+            } else if name_lower.starts_with(&q_lower) {
+                1
+            } else {
+                2
             };
-            Ok(GraphNode {
-                id: id.to_string(),
-                name: row.get(1)?,
-                kind,
-                file: row.get(3)?,
-                group,
-                in_degree: 0,
-                out_degree: 0,
-                is_dead: row.get(4).unwrap_or(false),
-                line_start: row.get(5).unwrap_or(0),
-                line_end: row.get(6).unwrap_or(0),
-                signature: row.get(7).unwrap_or_default(),
-            })
-        })?
-        .collect::<Result<Vec<_>, _>>()?;
-
-    Ok(results)
+            let pos = fts_pos.get(&s.id).copied().unwrap_or(usize::MAX);
+            let callers_prod = callers.get(&s.id).map(|c| c.prod).unwrap_or(0);
+            let file = files.get(s.file_id);
+            let path = file.map(|f| f.path.clone()).unwrap_or_default();
+            let node = SearchNode {
+                id: s.id.to_string(),
+                name: s.name.clone(),
+                group: kind_group(&s.kind),
+                kind: s.kind.clone(),
+                module: crate::analysis::scope::module_of(&path),
+                scope: files.scope(s.file_id),
+                file: path,
+                in_degree: in_deg.get(&s.id).copied().unwrap_or(0),
+                out_degree: out_deg.get(&s.id).copied().unwrap_or(0),
+                is_dead: s.is_dead,
+                line_start: s.line_start,
+                line_end: s.line_end,
+                signature: s.signature.clone(),
+                qualified_name: s.qualified_name.clone(),
+                callers_prod: u32::try_from(callers_prod).unwrap_or(u32::MAX),
+            };
+            // Within exact/prefix tiers fan-in decides; in the FTS tier the
+            // bm25 order leads and fan-in breaks ties.
+            let primary_pos = if tier == 2 { pos } else { 0 };
+            (tier, primary_pos, callers_prod, pos, node)
+        })
+        .collect();
+    ranked.sort_by(|a, b| {
+        a.0.cmp(&b.0)
+            .then(a.1.cmp(&b.1))
+            .then(b.2.cmp(&a.2))
+            .then(a.3.cmp(&b.3))
+            .then_with(|| a.4.qualified_name.cmp(&b.4.qualified_name))
+            .then_with(|| a.4.file.cmp(&b.4.file))
+            .then_with(|| a.4.line_start.cmp(&b.4.line_start))
+    });
+    Ok(ranked
+        .into_iter()
+        .take(limit)
+        .map(|(_, _, _, _, node)| node)
+        .collect())
 }

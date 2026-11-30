@@ -113,22 +113,23 @@ fn reindex_single_file(db: &Database, root: &Path, path: &Path) -> anyhow::Resul
     let abs_path = path.to_string_lossy().to_string();
 
     // Find and delete existing file data, remembering its service assignment
-    let existing: Option<(i64, i64)> = db
+    // and git churn (commit counts refresh only on a full index).
+    let existing: Option<(i64, i64, i64)> = db
         .conn()
         .query_row(
-            "SELECT id, service_id FROM files WHERE absolute_path = ?1",
+            "SELECT id, service_id, commit_count FROM files WHERE absolute_path = ?1",
             rusqlite::params![abs_path],
-            |row| Ok((row.get(0)?, row.get(1)?)),
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
         )
         .ok();
 
-    if let Some((fid, _)) = existing {
+    if let Some((fid, _, _)) = existing {
         crate::db::write::delete_file_data(db, fid)?;
     }
 
     // Re-insert file record
     let rel_path = path.strip_prefix(root).unwrap_or(path);
-    let service_id = resolve_service_id(db, &abs_path, existing.map(|(_, sid)| sid))?;
+    let service_id = resolve_service_id(db, &abs_path, existing.map(|(_, sid, _)| sid))?;
 
     let modified = path
         .metadata()?
@@ -145,13 +146,23 @@ fn reindex_single_file(db: &Database, root: &Path, path: &Path) -> anyhow::Resul
         &lang.to_string(),
         modified,
     )?;
+    if let Some((_, _, commit_count)) = existing {
+        crate::db::write::set_file_commit_count(db, new_file_id, commit_count)?;
+    }
 
     // Parse and ingest through the same path as the full pipeline, so
     // watch-mode files get identical treatment (test marking, caller
-    // mapping, FTS upkeep via insert_symbol).
+    // mapping, FTS upkeep via insert_symbol, line count).
     let parser = crate::parse::get_parser(lang);
     let mut result = parser.parse_file(&source, &abs_path)?;
-    for err in crate::pipeline::parsing::ingest_parse_result(db, new_file_id, path, &mut result)? {
+    let line_count = crate::pipeline::parsing::count_lines(&source);
+    for err in crate::pipeline::parsing::ingest_parse_result(
+        db,
+        new_file_id,
+        path,
+        line_count,
+        &mut result,
+    )? {
         tracing::warn!(error = %err, "Incremental ingest error");
     }
 

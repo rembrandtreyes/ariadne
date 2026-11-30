@@ -24,7 +24,19 @@ fn mark_test_file_symbols(path: &Path, result: &mut ParseResult) {
     }
 }
 
-/// Ingest one parsed file: symbols, imports, parse-error count, and calls.
+/// Line count of a file's content: the number of `\n`, plus one when the
+/// content is non-empty and does not end in `\n`.
+pub fn count_lines(source: &str) -> i64 {
+    let newlines = source.bytes().filter(|&b| b == b'\n').count() as i64;
+    if !source.is_empty() && !source.ends_with('\n') {
+        newlines + 1
+    } else {
+        newlines
+    }
+}
+
+/// Ingest one parsed file: symbols, imports, parse-error count, line count,
+/// and calls.
 ///
 /// Shared by the full pipeline and watch-mode incremental reindex so the two
 /// ingestion paths cannot drift — test-file marking, caller mapping, and
@@ -34,12 +46,17 @@ pub fn ingest_parse_result(
     db: &Database,
     file_id: i64,
     path: &Path,
+    line_count: i64,
     result: &mut ParseResult,
 ) -> anyhow::Result<Vec<String>> {
     let abs_path = path.to_string_lossy();
     let mut errors = Vec::new();
 
     mark_test_file_symbols(path, result);
+
+    if let Err(e) = write::set_file_line_count(db, file_id, line_count) {
+        errors.push(format!("Line-count update for {}: {}", abs_path, e));
+    }
 
     if let Err(e) = write::insert_symbols_batch(db, file_id, &result.symbols) {
         errors.push(format!("Symbol insert error for {}: {}", abs_path, e));
@@ -120,7 +137,7 @@ pub fn parse_all(db: &Database, discovery: &DiscoveryResult) -> anyhow::Result<(
             let parser = parse::get_parser(file.language);
             let file_path = file.path.to_string_lossy().to_string();
             match parser.parse_file(&source, &file_path) {
-                Ok(result) => Some((file.path.clone(), result)),
+                Ok(result) => Some((file.path.clone(), count_lines(&source), result)),
                 Err(e) => {
                     // I/O-level parser failure (tree-sitter is error-tolerant, so
                     // syntax problems come back Ok with a syntax_error_count).
@@ -136,7 +153,7 @@ pub fn parse_all(db: &Database, discovery: &DiscoveryResult) -> anyhow::Result<(
     // Insert results sequentially (SQLite is single-writer)
     let mut errors = Vec::<String>::new();
 
-    for (path, mut result) in results {
+    for (path, line_count, mut result) in results {
         let abs_path = path.to_string_lossy().to_string();
 
         // Look up file_id by absolute_path
@@ -157,7 +174,13 @@ pub fn parse_all(db: &Database, discovery: &DiscoveryResult) -> anyhow::Result<(
             }
         };
 
-        errors.extend(ingest_parse_result(db, file_id, &path, &mut result)?);
+        errors.extend(ingest_parse_result(
+            db,
+            file_id,
+            &path,
+            line_count,
+            &mut result,
+        )?);
     }
 
     if !errors.is_empty() {

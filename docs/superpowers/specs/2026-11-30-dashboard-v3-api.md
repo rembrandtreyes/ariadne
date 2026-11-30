@@ -191,6 +191,43 @@ Sorted by `path`.
 
 `items` is sorted by depth, then by scope (prod first), then by file. It is capped at 600 items, with `truncated: true` when the cap is hit. `depth` defaults to 4 and is clamped to 1..6.
 
+### `GET /api/file?path=<repo-relative path>` (new)
+
+```json
+{
+  "file": {"path":"src/db/mod.rs","absolute_path":"/abs/src/db/mod.rs","module":"db","scope":"prod","language":"rust",
+           "lines":119,"symbols":7,"dead":0,"commits":5,"callers_prod":150,"callers_test":96,"risk":0.452},
+  "symbols": [{"id":322,"name":"conn","qualified_name":"Database::conn","kind":"method","line_start":51,"line_end":53,
+               "callers_prod":139,"callers_test":86,"is_dead":false}]
+}
+```
+
+- **`file`:** the same object as an `/api/files` entry.
+- **`symbols`:** every symbol in the file, sorted by `line_start`.
+- **`callers_prod` and `callers_test`:** count distinct caller symbols, the same definition as `/api/symbol` metrics.
+- A fixture path is still allowed here.
+- **Unknown path:** `404` with the `ApiError` shape.
+
+### `GET /api/module?name=<module>&scope=prod|all` (new)
+
+```json
+{
+  "module": {"name":"db","layer":0,"in_cycle":true,"cycle_id":1,"files":4,"symbols":120,"lines":2300,
+             "commits":40,"dead":1,"calls_in":300,"calls_out":12,"calls_in_test":500},
+  "files": [FileMetrics…],
+  "top_symbols": [{"id":322,"name":"conn","qualified_name":"Database::conn","kind":"method","file":"src/db/mod.rs","line":51,
+                   "callers_prod":139,"callers_test":86}],
+  "uses": [{"module":"graph","calls":12}],
+  "used_by": [{"module":"mcp","calls":120}]
+}
+```
+
+- **`module`:** the same object as an `/api/architecture` `modules` entry. With `scope=all`, a module that has only test files (such as `tests`) returns a minimal equivalent with the same fields, where `layer` and `cycle_id` are `null` and `in_cycle` is `false`.
+- **`files`:** the module's files in scope, as `FileMetrics`, sorted by `risk` descending.
+- **`top_symbols`:** up to 15 symbols in the module, sorted by `callers_prod` descending. `callers_prod` and `callers_test` count distinct caller symbols, as in `/api/symbol`.
+- **`uses` and `used_by`:** cross-module call counts to and from other modules, sorted by `calls` descending. With `scope=prod` they cover prod modules only. With `scope=all`, `used_by` may also contain test modules, such as `{"module":"tests","calls":N}`.
+- **Unknown module** (or no files in scope): `404` with the `ApiError` shape.
+
 ### `GET /api/search?q=&limit=` (changed, backward compatible)
 
 The response is still an array of the existing `GraphNode` objects, with these changes:
