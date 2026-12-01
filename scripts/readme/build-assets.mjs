@@ -696,7 +696,7 @@ function stats(theme) {
   const p = THEMES[theme];
   const W = 1100, H = 214;
   const cards = [
-    ['98.4–100%', ["of Ariadne's call edges", 'confirmed by a compiler'], '18 repos · 7 languages', p.gold],
+    ['98.6–100%', ["of Ariadne's call edges", 'confirmed by a compiler'], '33 repos · 13 languages', p.gold],
     ['3 vs 9', ['median turns for an agent', 'to answer who calls what'], '44% of tokens · same accuracy', p.blue],
     ['0 of 1,200', ['references missed when', 'an agent renames'], 'with the MCP tools · 64 runs', p.green],
     ['48 of 48', ['callers left behind by a', 'rename, blocked'], 'ariadne check · 8 renames', p.red],
@@ -722,7 +722,7 @@ function stats(theme) {
   return svg({
     w: W, h: H, css, body,
     title: 'What has been measured',
-    desc: 'Call edges: 98.4% to 100% precision against compilers over 18 repositories. An agent answers in 3 turns instead of 9 with 44% of the tokens and the same accuracy. 0 of 1,200 references missed in renames with the MCP tools over 64 runs. ariadne check blocked 48 of 48 callers left behind.',
+    desc: 'Call edges: 98.6% to 100% precision against compilers over 33 repositories in all 13 languages. An agent answers in 3 turns instead of 9 with 44% of the tokens and the same accuracy. 0 of 1,200 references missed in renames with the MCP tools over 64 runs. ariadne check blocked 48 of 48 callers left behind.',
   });
 }
 
@@ -1183,7 +1183,7 @@ ${nodes}`;
 function statsNarrow(theme) {
   const p = THEMES[theme];
   const cards = [
-    ['98.4–100%', ["of Ariadne's call edges", 'confirmed by a compiler'], '18 repos · 7 languages', p.gold],
+    ['98.6–100%', ["of Ariadne's call edges", 'confirmed by a compiler'], '33 repos · 13 languages', p.gold],
     ['3 vs 9', ['median turns for an agent', 'to answer who calls what'], '44% of tokens · same accuracy', p.blue],
     ['0 of 1,200', ['references missed when', 'an agent renames'], 'with the MCP tools · 64 runs', p.green],
     ['48 of 48', ['callers left behind by a', 'rename, blocked'], 'ariadne check · 8 renames', p.red],
@@ -1208,7 +1208,7 @@ function statsNarrow(theme) {
   return svg({
     w: NW, h: H, css, body,
     title: 'What has been measured',
-    desc: 'Call edges: 98.4% to 100% precision against compilers over 18 repositories. An agent answers in 3 turns instead of 9 with 44% of the tokens and the same accuracy. 0 of 1,200 references missed in renames with the MCP tools over 64 runs. ariadne check blocked 48 of 48 callers left behind.',
+    desc: 'Call edges: 98.6% to 100% precision against compilers over 33 repositories in all 13 languages. An agent answers in 3 turns instead of 9 with 44% of the tokens and the same accuracy. 0 of 1,200 references missed in renames with the MCP tools over 64 runs. ariadne check blocked 48 of 48 callers left behind.',
   });
 }
 

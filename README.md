@@ -53,7 +53,7 @@ Four MCP tools the agent calls instead of searching: **who calls this**, **what 
   <source media="(max-width: 600px) and (prefers-color-scheme: dark)" srcset="docs/assets/readme/stats-mobile-dark.svg">
   <source media="(max-width: 600px)" srcset="docs/assets/readme/stats-mobile-light.svg">
   <source media="(prefers-color-scheme: dark)" srcset="docs/assets/readme/stats-dark.svg">
-  <img alt="98.4% to 100% of Ariadne's call edges confirmed by a compiler over 18 repositories. 3 turns instead of 9 for an agent, with 44% of the tokens and the same accuracy. 0 of 1,200 references missed in renames with the MCP tools, over 64 runs. 48 of 48 callers left behind by a rename blocked by ariadne check." src="docs/assets/readme/stats-light.svg">
+  <img alt="98.6% to 100% of Ariadne's call edges confirmed by a compiler over 33 repositories in all 13 languages. 3 turns instead of 9 for an agent, with 44% of the tokens and the same accuracy. 0 of 1,200 references missed in renames with the MCP tools, over 64 runs. 48 of 48 callers left behind by a rename blocked by ariadne check." src="docs/assets/readme/stats-light.svg">
 </picture>
 
 Every figure comes from a committed script over pinned public repositories, and the command beside it prints it again. Where a result is not what was hoped for, it is in the table as it came out.

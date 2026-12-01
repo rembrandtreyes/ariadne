@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 460 454" width="460" height="454" role="img" aria-labelledby="t d" xml:space="preserve">
 <title id="t">What has been measured</title>
-<desc id="d">Call edges: 98.4% to 100% precision against compilers over 18 repositories. An agent answers in 3 turns instead of 9 with 44% of the tokens and the same accuracy. 0 of 1,200 references missed in renames with the MCP tools over 64 runs. ariadne check blocked 48 of 48 callers left behind.</desc>
+<desc id="d">Call edges: 98.6% to 100% precision against compilers over 33 repositories in all 13 languages. An agent answers in 3 turns instead of 9 with 44% of the tokens and the same accuracy. 0 of 1,200 references missed in renames with the MCP tools over 64 runs. ariadne check blocked 48 of 48 callers left behind.</desc>
 <style>
 text{white-space:pre}.sans{font-family:-apple-system,BlinkMacSystemFont,'Segoe UI','Noto Sans',Helvetica,Arial,sans-serif}.mono{font-family:ui-monospace,SFMono-Regular,'SF Mono',Menlo,Consolas,'Liberation Mono',monospace}.serif{font-family:'Iowan Old Style','Palatino Linotype',Palatino,'Book Antiqua',Georgia,serif}
 .pivot{transform-box:fill-box;transform-origin:center}
@@ -10,8 +10,8 @@ text{white-space:pre}.sans{font-family:-apple-system,BlinkMacSystemFont,'Segoe U
 <defs><linearGradient id="shine" x1="0" x2="1"><stop offset="0" stop-color="#fff" stop-opacity="0"/><stop offset=".5" stop-color="#fff" stop-opacity="0.9"/><stop offset="1" stop-color="#fff" stop-opacity="0"/></linearGradient></defs><rect x=".5" y="0.5" width="459" height="105" rx="16" fill="#0A0D12" stroke="#1F2732"/>
 <rect x="20" y="18" width="420" height="3" rx="1.5" fill="#D4A853"/>
 <rect class="sh0 rm-hide" x="20" y="17" width="70" height="5" rx="2.5" fill="url(#shine)"/>
-<text class="sans" x="20" y="64" font-size="34" font-weight="700" fill="#E6E8EC" letter-spacing="-0.5">98.4–100%</text>
-<text class="mono" x="20" y="88" font-size="11" fill="#8A919E">18 repos · 7 languages</text>
+<text class="sans" x="20" y="64" font-size="34" font-weight="700" fill="#E6E8EC" letter-spacing="-0.5">98.6–100%</text>
+<text class="mono" x="20" y="88" font-size="11" fill="#8A919E">33 repos · 13 languages</text>
 <text class="sans" x="236" y="54" font-size="14" fill="#E6E8EC">of Ariadne's call edges</text>
 <text class="sans" x="236" y="74" font-size="14" fill="#E6E8EC">confirmed by a compiler</text>
 <rect x=".5" y="116.5" width="459" height="105" rx="16" fill="#0A0D12" stroke="#1F2732"/>
