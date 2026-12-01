@@ -1,0 +1,53 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1100 124" width="1100" height="124" role="img" aria-labelledby="t d" xml:space="preserve">
+<title id="t">Thirteen languages</title>
+<desc id="d">Rust, TypeScript, JavaScript, Python, Go, Java, C#, Ruby, PHP, C, C++, Kotlin and Swift, each checked against a compiler, plus parser plugins compiled to WebAssembly.</desc>
+<style>
+.sans{font-family:-apple-system,BlinkMacSystemFont,'Segoe UI','Noto Sans',Helvetica,Arial,sans-serif}.mono{font-family:ui-monospace,SFMono-Regular,'SF Mono',Menlo,Consolas,'Liberation Mono',monospace}.serif{font-family:'Iowan Old Style','Palatino Linotype',Palatino,'Book Antiqua',Georgia,serif}
+.pivot{transform-box:fill-box;transform-origin:center}
+@keyframes rise{from{opacity:0;transform:translateY(12px)}to{opacity:1;transform:none}}
+@keyframes fadein{from{opacity:0}to{opacity:1}}.l0{animation:rise 0.6s cubic-bezier(.2,.7,.2,1) 0.05s both}.l1{animation:rise 0.6s cubic-bezier(.2,.7,.2,1) 0.1s both}.l2{animation:rise 0.6s cubic-bezier(.2,.7,.2,1) 0.15000000000000002s both}.l3{animation:rise 0.6s cubic-bezier(.2,.7,.2,1) 0.2s both}.l4{animation:rise 0.6s cubic-bezier(.2,.7,.2,1) 0.25s both}.l5{animation:rise 0.6s cubic-bezier(.2,.7,.2,1) 0.3s both}.l6{animation:rise 0.6s cubic-bezier(.2,.7,.2,1) 0.35000000000000003s both}.l7{animation:rise 0.6s cubic-bezier(.2,.7,.2,1) 0.4s both}.l8{animation:rise 0.6s cubic-bezier(.2,.7,.2,1) 0.45s both}.l9{animation:rise 0.6s cubic-bezier(.2,.7,.2,1) 0.5s both}.l10{animation:rise 0.6s cubic-bezier(.2,.7,.2,1) 0.55s both}.l11{animation:rise 0.6s cubic-bezier(.2,.7,.2,1) 0.6000000000000001s both}.l12{animation:rise 0.6s cubic-bezier(.2,.7,.2,1) 0.6500000000000001s both}.l13{animation:rise 0.6s cubic-bezier(.2,.7,.2,1) 0.7000000000000001s both}
+@media (prefers-reduced-motion:reduce){*{animation:none!important}.rm-hide{display:none}}
+</style>
+<g class="l0"><rect x="184.2" y="10" width="82.8" height="44" rx="22" fill="#131922" stroke="#1F2732" />
+<circle cx="206.2" cy="32" r="6" fill="#DEA584"/>
+<text class="sans" x="220.2" y="38" font-size="16" font-weight="600" fill="#E6E8EC">Rust</text></g>
+<g class="l1"><rect x="277" y="10" width="138" height="44" rx="22" fill="#131922" stroke="#1F2732" />
+<circle cx="299" cy="32" r="6" fill="#3178C6"/>
+<text class="sans" x="313" y="38" font-size="16" font-weight="600" fill="#E6E8EC">TypeScript</text></g>
+<g class="l2"><rect x="425" y="10" width="138" height="44" rx="22" fill="#131922" stroke="#1F2732" />
+<circle cx="447" cy="32" r="6" fill="#F1E05A"/>
+<text class="sans" x="461" y="38" font-size="16" font-weight="600" fill="#E6E8EC">JavaScript</text></g>
+<g class="l3"><rect x="573" y="10" width="101.2" height="44" rx="22" fill="#131922" stroke="#1F2732" />
+<circle cx="595" cy="32" r="6" fill="#3572A5"/>
+<text class="sans" x="609" y="38" font-size="16" font-weight="600" fill="#E6E8EC">Python</text></g>
+<g class="l4"><rect x="684.2" y="10" width="64.4" height="44" rx="22" fill="#131922" stroke="#1F2732" />
+<circle cx="706.2" cy="32" r="6" fill="#00ADD8"/>
+<text class="sans" x="720.2" y="38" font-size="16" font-weight="600" fill="#E6E8EC">Go</text></g>
+<g class="l5"><rect x="758.6" y="10" width="82.8" height="44" rx="22" fill="#131922" stroke="#1F2732" />
+<circle cx="780.6" cy="32" r="6" fill="#B07219"/>
+<text class="sans" x="794.6" y="38" font-size="16" font-weight="600" fill="#E6E8EC">Java</text></g>
+<g class="l6"><rect x="851.4" y="10" width="64.4" height="44" rx="22" fill="#131922" stroke="#1F2732" />
+<circle cx="873.4" cy="32" r="6" fill="#178600"/>
+<text class="sans" x="887.4" y="38" font-size="16" font-weight="600" fill="#E6E8EC">C#</text></g>
+<g class="l7"><rect x="178.4" y="66" width="82.8" height="44" rx="22" fill="#131922" stroke="#1F2732" />
+<circle cx="200.4" cy="88" r="6" fill="#CC342D"/>
+<text class="sans" x="214.4" y="94" font-size="16" font-weight="600" fill="#E6E8EC">Ruby</text></g>
+<g class="l8"><rect x="271.2" y="66" width="73.6" height="44" rx="22" fill="#131922" stroke="#1F2732" />
+<circle cx="293.2" cy="88" r="6" fill="#4F5D95"/>
+<text class="sans" x="307.2" y="94" font-size="16" font-weight="600" fill="#E6E8EC">PHP</text></g>
+<g class="l9"><rect x="354.8" y="66" width="55.2" height="44" rx="22" fill="#131922" stroke="#1F2732" />
+<circle cx="376.8" cy="88" r="6" fill="#A8B9CC"/>
+<text class="sans" x="390.8" y="94" font-size="16" font-weight="600" fill="#E6E8EC">C</text></g>
+<g class="l10"><rect x="420" y="66" width="73.6" height="44" rx="22" fill="#131922" stroke="#1F2732" />
+<circle cx="442" cy="88" r="6" fill="#F34B7D"/>
+<text class="sans" x="456" y="94" font-size="16" font-weight="600" fill="#E6E8EC">C++</text></g>
+<g class="l11"><rect x="503.6" y="66" width="101.2" height="44" rx="22" fill="#131922" stroke="#1F2732" />
+<circle cx="525.6" cy="88" r="6" fill="#A97BFF"/>
+<text class="sans" x="539.6" y="94" font-size="16" font-weight="600" fill="#E6E8EC">Kotlin</text></g>
+<g class="l12"><rect x="614.8" y="66" width="92" height="44" rx="22" fill="#131922" stroke="#1F2732" />
+<circle cx="636.8" cy="88" r="6" fill="#F05138"/>
+<text class="sans" x="650.8" y="94" font-size="16" font-weight="600" fill="#E6E8EC">Swift</text></g>
+<g class="l13"><rect x="716.8" y="66" width="204.8" height="44" rx="22" fill="none" stroke="#2B3441" stroke-dasharray="4 4"/>
+
+<text class="sans" x="731.8" y="94" font-size="16" font-weight="400" fill="#8A919E">+ your own, as WASM</text></g>
+</svg>

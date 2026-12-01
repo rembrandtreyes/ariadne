@@ -1,0 +1,740 @@
+#!/usr/bin/env node
+// Builds the animated SVGs the README shows, into docs/assets/readme/.
+//
+//     node scripts/readme/build-assets.mjs
+//
+// No dependencies. Every animation is CSS inside the SVG, so it plays where
+// GitHub shows the file as an image, needs no third-party service, and stops
+// for readers who ask for reduced motion. Numbers and terminal text live in
+// this file: change them here and rerun, never edit the SVGs by hand.
+//
+// The terminal text is what `ariadne check` printed on a three-file Python
+// repository (billing/tax.py, billing/report.py, tests/test_report.py) with
+// `tax_for` renamed to `compute_tax` in its definition only, then with the
+// caller fixed. The blast-radius graph is `ariadne blast-radius plural` on
+// this repository.
+
+import { mkdirSync, writeFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
+const OUT = join(ROOT, 'docs', 'assets', 'readme');
+
+// ---------------------------------------------------------------------------
+// Shared
+// ---------------------------------------------------------------------------
+
+const SANS = "-apple-system,BlinkMacSystemFont,'Segoe UI','Noto Sans',Helvetica,Arial,sans-serif";
+const MONO = "ui-monospace,SFMono-Regular,'SF Mono',Menlo,Consolas,'Liberation Mono',monospace";
+const SERIF = "'Iowan Old Style','Palatino Linotype',Palatino,'Book Antiqua',Georgia,serif";
+
+const THEMES = {
+  dark: {
+    bg: '#0A0D12', panel: '#10141B', card: '#131922', border: '#1F2732',
+    wall: '#2B3441', wallSoft: '#1A2029', grid: '#151B23',
+    text: '#E6E8EC', muted: '#8A919E', faint: '#4E5562',
+    gold: '#D4A853', goldHi: '#F6D78E', goldSoft: 'rgba(212,168,83,0.14)',
+    red: '#F87171', orange: '#FB923C', yellow: '#FACC15', green: '#4ADE80', blue: '#60A5FA',
+    redSoft: 'rgba(248,113,113,0.12)', orangeSoft: 'rgba(251,146,60,0.12)', greenSoft: 'rgba(74,222,128,0.12)',
+  },
+  light: {
+    bg: '#FBFAF6', panel: '#F5F2EA', card: '#FFFFFF', border: '#E6E0D4',
+    wall: '#CBC2B0', wallSoft: '#E9E4D9', grid: '#EFEBE2',
+    text: '#1F2328', muted: '#57606A', faint: '#9AA1A9',
+    gold: '#A87527', goldHi: '#D9A441', goldSoft: 'rgba(168,117,39,0.10)',
+    red: '#D93636', orange: '#DD6B20', yellow: '#B7860B', green: '#1A8F47', blue: '#2563EB',
+    redSoft: 'rgba(217,54,54,0.08)', orangeSoft: 'rgba(221,107,32,0.09)', greenSoft: 'rgba(26,143,71,0.09)',
+  },
+};
+
+// The terminal is dark in both themes, as terminals are.
+const TERM = {
+  bg: '#0B0F14', bar: '#121821', border: '#222B37',
+  text: '#D7DBE0', dim: '#5B6473', faint: '#3A4250',
+  gold: '#E2B865', blue: '#7CB7FF', cyan: '#67E8F9', red: '#FF7B7B', green: '#5EE08F', yellow: '#F5D061',
+};
+
+const esc = (s) => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+const n3 = (x) => +x.toFixed(3);
+const pct = (t, T) => `${n3(Math.min(100, Math.max(0, (t / T) * 100)))}%`;
+
+/** `@keyframes` over a cycle of T seconds, from [seconds, css] stops. */
+function keyframes(name, T, stops) {
+  return `@keyframes ${name}{${stops.map(([t, css]) => `${pct(t, T)}{${css}}`).join('')}}`;
+}
+
+/** Opacity 0, then 1 from `on` until `off`, inside a cycle of T seconds. */
+function showBetween(name, T, on, off, fade = 0.25) {
+  return keyframes(name, T, [
+    [0, 'opacity:0'],
+    [on, 'opacity:0'],
+    [on + fade, 'opacity:1'],
+    [off, 'opacity:1'],
+    [off + fade, 'opacity:0'],
+    [T, 'opacity:0'],
+  ]);
+}
+
+function svg({ w, h, title, desc, css, body }) {
+  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${w} ${h}" width="${w}" height="${h}" role="img" aria-labelledby="t d" xml:space="preserve">
+<title id="t">${esc(title)}</title>
+<desc id="d">${esc(desc)}</desc>
+<style>
+.sans{font-family:${SANS}}.mono{font-family:${MONO}}.serif{font-family:${SERIF}}
+.pivot{transform-box:fill-box;transform-origin:center}
+${css}
+@media (prefers-reduced-motion:reduce){*{animation:none!important}.rm-hide{display:none}}
+</style>
+${body}
+</svg>
+`;
+}
+
+const rise = `@keyframes rise{from{opacity:0;transform:translateY(12px)}to{opacity:1;transform:none}}
+@keyframes fadein{from{opacity:0}to{opacity:1}}`;
+const riseAt = (delay, dur = 0.9) => `animation:rise ${dur}s cubic-bezier(.2,.7,.2,1) ${delay}s both`;
+
+// ---------------------------------------------------------------------------
+// Hero: the wordmark, and a thread drawn through a labyrinth
+// ---------------------------------------------------------------------------
+
+function hero(theme) {
+  const p = THEMES[theme];
+  const W = 1280, H = 440, T = 10;
+  const cx = 1010, cy = 220;
+  const rings = [36, 64, 92, 120, 148, 176];
+  const gaps = [200, 15, 250, 110, 330, 180]; // the opening in each ring, degrees clockwise from east
+  const turn = [+1, -1, +1, -1, +1]; // which way the thread runs in corridor i, between ring i and i+1
+  const gapPx = 26;
+  const rad = (d) => (d * Math.PI) / 180;
+  const at = (r, d) => [cx + r * Math.cos(rad(d)), cy + r * Math.sin(rad(d))];
+  const corridor = (i) => (rings[i] + rings[i + 1]) / 2;
+  const sweep = (a, b, dir) => (dir > 0 ? (((b - a) % 360) + 360) % 360 : -((((a - b) % 360) + 360) % 360));
+
+  // The thread as segments, each with a length and a point at fraction u.
+  const segs = [];
+  const line = (a, b) => segs.push({
+    len: Math.hypot(b[0] - a[0], b[1] - a[1]),
+    at: (u) => [a[0] + (b[0] - a[0]) * u, a[1] + (b[1] - a[1]) * u],
+    d: `L${n3(b[0])} ${n3(b[1])}`,
+  });
+  const cubic = (a, c1, c2, b) => {
+    const f = (u) => {
+      const v = 1 - u;
+      return [
+        v * v * v * a[0] + 3 * v * v * u * c1[0] + 3 * v * u * u * c2[0] + u * u * u * b[0],
+        v * v * v * a[1] + 3 * v * v * u * c1[1] + 3 * v * u * u * c2[1] + u * u * u * b[1],
+      ];
+    };
+    let len = 0, prev = a;
+    for (let k = 1; k <= 200; k++) { const q = f(k / 200); len += Math.hypot(q[0] - prev[0], q[1] - prev[1]); prev = q; }
+    segs.push({ len, at: f, d: `C${c1.join(' ')} ${c2.join(' ')} ${n3(b[0])} ${n3(b[1])}` });
+  };
+  const arc = (r, a, b, dir) => {
+    const delta = sweep(a, b, dir);
+    const end = at(r, b);
+    segs.push({
+      len: Math.abs(rad(delta)) * r,
+      at: (u) => at(r, a + delta * u),
+      d: `A${r} ${r} 0 ${Math.abs(delta) > 180 ? 1 : 0} ${delta > 0 ? 1 : 0} ${n3(end[0])} ${n3(end[1])}`,
+    });
+  };
+
+  const start = [92, 240];
+  const entry = at(corridor(4), 180);
+  line(start, [600, 240]);
+  cubic([600, 240], [700, 240], [720, 220], [800, 220]);
+  line([800, 220], entry);
+  const lengthSoFar = () => segs.reduce((s, g) => s + g.len, 0);
+  // Doors are the openings the thread passes, with the length along the
+  // thread at which it reaches each. The outer one is on the run in.
+  const doors = [[...at(rings[5], 180), lengthSoFar() - (rings[5] - corridor(4))]];
+  for (let i = 4; i >= 0; i--) {
+    arc(corridor(i), gaps[i + 1], gaps[i], turn[i]);
+    const from = at(corridor(i), gaps[i]);
+    const to = i > 0 ? at(corridor(i - 1), gaps[i]) : at(13, gaps[i]);
+    const before = lengthSoFar();
+    line(from, to);
+    doors.push([...at(rings[i], gaps[i]), before + (corridor(i) - rings[i])]);
+  }
+  const L = lengthSoFar();
+  const d = `M${start.join(' ')} ${segs.map((s) => s.d).join(' ')}`;
+
+  const drawOn = 0.6, drawOff = 6.4, fadeOut = 8.7;
+  const tAt = (len) => drawOn + (len / L) * (drawOff - drawOn);
+  const pointAt = (len) => {
+    let acc = 0;
+    for (const s of segs) {
+      if (acc + s.len >= len) return s.at((len - acc) / s.len);
+      acc += s.len;
+    }
+    return segs[segs.length - 1].at(1);
+  };
+
+  // Walls: each ring with its opening, and radial walls in the parts of each
+  // corridor the thread does not run through.
+  const walls = [];
+  rings.forEach((r, i) => {
+    const h = ((gapPx / 2) / r) * (180 / Math.PI);
+    const a = gaps[i] + h, b = gaps[i] - h + 360;
+    const s = at(r, a), e = at(r, b);
+    walls.push(`<path d="M${n3(s[0])} ${n3(s[1])}A${r} ${r} 0 1 1 ${n3(e[0])} ${n3(e[1])}"/>`);
+  });
+  for (let i = 0; i < 5; i++) {
+    const a = gaps[i + 1], delta = sweep(a, gaps[i], turn[i]);
+    const rest = 360 - Math.abs(delta);
+    const marks = rest > 200 ? [0.3, 0.7] : [0.5];
+    for (const m of marks) {
+      const ang = gaps[i] + turn[i] * rest * m;
+      const s = at(rings[i], ang), e = at(rings[i + 1], ang);
+      walls.push(`<path d="M${n3(s[0])} ${n3(s[1])}L${n3(e[0])} ${n3(e[1])}"/>`);
+    }
+  }
+
+  // The spark at the head of the thread, sampled along the path.
+  const samples = 120;
+  const spark = [[0, `opacity:0;transform:translate(${start[0]}px,${start[1]}px)`], [drawOn - 0.01, `opacity:0;transform:translate(${start[0]}px,${start[1]}px)`]];
+  for (let k = 0; k <= samples; k++) {
+    const q = pointAt((k / samples) * L);
+    spark.push([drawOn + (k / samples) * (drawOff - drawOn), `opacity:1;transform:translate(${n3(q[0])}px,${n3(q[1])}px)`]);
+  }
+  const end = pointAt(L);
+  spark.push([drawOff + 0.5, `opacity:0;transform:translate(${n3(end[0])}px,${n3(end[1])}px)`]);
+  spark.push([T, `opacity:0;transform:translate(${n3(end[0])}px,${n3(end[1])}px)`]);
+
+  let css = rise;
+  css += keyframes('thread', T, [
+    [0, `stroke-dashoffset:${n3(L)};opacity:1`],
+    [drawOn, `stroke-dashoffset:${n3(L)};opacity:1`],
+    [drawOff, 'stroke-dashoffset:0;opacity:1'],
+    [fadeOut, 'stroke-dashoffset:0;opacity:1'],
+    [fadeOut + 0.8, 'stroke-dashoffset:0;opacity:0'],
+    [T, `stroke-dashoffset:0;opacity:0`],
+  ]);
+  css += `.thread{stroke-dasharray:${n3(L)} ${n3(L + 10)};animation:thread ${T}s linear infinite both}`;
+  css += keyframes('spark', T, spark) + `.spark{animation:spark ${T}s linear infinite both}`;
+  doors.forEach(([, , len], k) => {
+    const t = tAt(len);
+    css += keyframes(`door${k}`, T, [
+      [0, `fill:${p.wall};r:4px`], [t - 0.05, `fill:${p.wall};r:4px`], [t + 0.15, `fill:${p.goldHi};r:6px`],
+      [t + 0.6, `fill:${p.gold};r:5px`], [fadeOut, `fill:${p.gold};r:5px`], [fadeOut + 0.8, `fill:${p.wall};r:4px`], [T, `fill:${p.wall};r:4px`],
+    ]);
+    css += `.door${k}{animation:door${k} ${T}s linear infinite both}`;
+  });
+  css += keyframes('core', T, [
+    [0, `fill:${p.bg}`], [drawOff - 0.05, `fill:${p.bg}`], [drawOff + 0.2, `fill:${p.goldHi}`],
+    [fadeOut, `fill:${p.gold}`], [fadeOut + 0.8, `fill:${p.bg}`], [T, `fill:${p.bg}`],
+  ]) + `.core{animation:core ${T}s linear infinite both}`;
+  css += keyframes('pulse', T, [
+    [0, 'opacity:0;transform:scale(1)'], [drawOff, 'opacity:0;transform:scale(1)'], [drawOff + 0.05, 'opacity:.9;transform:scale(1)'],
+    [drawOff + 1.6, 'opacity:0;transform:scale(5)'], [T, 'opacity:0;transform:scale(5)'],
+  ]) + `.pulse{animation:pulse ${T}s cubic-bezier(.1,.6,.3,1) infinite both}`;
+  css += keyframes('pulse2', T, [
+    [0, 'opacity:0;transform:scale(1)'], [drawOff + 0.35, 'opacity:0;transform:scale(1)'], [drawOff + 0.4, 'opacity:.6;transform:scale(1)'],
+    [drawOff + 2.2, 'opacity:0;transform:scale(7)'], [T, 'opacity:0;transform:scale(7)'],
+  ]) + `.pulse2{animation:pulse2 ${T}s cubic-bezier(.1,.6,.3,1) infinite both}`;
+  css += `.e1{${riseAt(0.05)}}.e2{${riseAt(0.2)}}.e3{${riseAt(0.45)}}.e4{${riseAt(0.6)}}.e5{${riseAt(0.8)}}.e6{${riseAt(0.9)}}.e7{${riseAt(1.0)}}`;
+  css += `@media (prefers-reduced-motion:reduce){.thread{stroke-dasharray:none}.core{fill:${p.gold}}}`;
+
+  // Chips under the tagline.
+  const chips = [
+    [['13 languages', p.muted]],
+    [['4 MCP tools', p.muted]],
+    [['PASS', p.green], [' · ', p.faint], ['WARN', p.yellow], [' · ', p.faint], ['BLOCK', p.red]],
+  ];
+  let cx0 = 92;
+  const chipSvg = chips.map((parts, k) => {
+    const text = parts.map(([s]) => s).join('');
+    const w = text.length * 9 + 30;
+    const out = `<g class="e${5 + k}"><rect x="${cx0}" y="330" width="${w}" height="34" rx="17" fill="${p.card}" stroke="${p.border}"/>
+<text class="mono" x="${cx0 + 15}" y="352" font-size="15" textLength="${text.length * 9}" lengthAdjust="spacingAndGlyphs">${parts.map(([s, c]) => `<tspan fill="${c}">${esc(s)}</tspan>`).join('')}</text></g>`;
+    cx0 += w + 10;
+    return out;
+  }).join('\n');
+
+  const body = `<defs>
+<pattern id="dots" width="22" height="22" patternUnits="userSpaceOnUse"><circle cx="1.5" cy="1.5" r="1.2" fill="${p.grid}"/></pattern>
+<radialGradient id="halo" cx="${cx}" cy="${cy}" r="260" gradientUnits="userSpaceOnUse"><stop offset="0" stop-color="${p.gold}" stop-opacity="${theme === 'dark' ? 0.16 : 0.12}"/><stop offset="1" stop-color="${p.gold}" stop-opacity="0"/></radialGradient>
+<linearGradient id="gold" x1="92" y1="0" x2="1180" y2="0" gradientUnits="userSpaceOnUse"><stop offset="0" stop-color="${p.gold}" stop-opacity=".55"/><stop offset=".45" stop-color="${p.gold}"/><stop offset="1" stop-color="${p.goldHi}"/></linearGradient>
+<filter id="glow" x="-20%" y="-20%" width="140%" height="140%"><feGaussianBlur stdDeviation="${theme === 'dark' ? 3.2 : 2.2}" result="b"/><feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge></filter>
+<clipPath id="card"><rect width="${W}" height="${H}" rx="22"/></clipPath>
+</defs>
+<g clip-path="url(#card)">
+<rect width="${W}" height="${H}" fill="${p.bg}"/>
+<rect width="${W}" height="${H}" fill="url(#dots)"/>
+<circle cx="${cx}" cy="${cy}" r="260" fill="url(#halo)"/>
+<g fill="none" stroke="${p.wall}" stroke-width="3" stroke-linecap="round">${walls.join('')}</g>
+<circle cx="${cx}" cy="${cy}" r="204" fill="none" stroke="${p.wallSoft}" stroke-width="1.5" stroke-dasharray="2 9"/>
+<g fill="none" stroke="url(#gold)" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round" filter="url(#glow)"><path class="thread" d="${d}"/></g>
+${doors.map(([x, y], k) => `<circle class="door${k}" cx="${n3(x)}" cy="${n3(y)}" r="4" fill="${p.wall}"/>`).join('')}
+<circle class="pulse pivot rm-hide" cx="${cx}" cy="${cy}" r="12" fill="none" stroke="${p.gold}" stroke-width="2"/>
+<circle class="pulse2 pivot rm-hide" cx="${cx}" cy="${cy}" r="12" fill="none" stroke="${p.gold}" stroke-width="1"/>
+<circle class="core" cx="${cx}" cy="${cy}" r="12" fill="${p.bg}" stroke="${p.gold}" stroke-width="2.5"/>
+<circle class="spark rm-hide" r="4.5" fill="${p.goldHi}" filter="url(#glow)"/>
+<text class="mono e1" x="94" y="128" font-size="15" letter-spacing="3.5" fill="${p.gold}">CODE GRAPH FOR AI CODING AGENTS</text>
+<text class="serif e2" x="86" y="222" font-size="112" fill="${p.text}" letter-spacing="-1">Ariadne</text>
+<text class="sans e3" x="92" y="284" font-size="26" fill="${p.text}" font-weight="500">The thread through the labyrinth.</text>
+<text class="sans e4" x="92" y="316" font-size="21" fill="${p.muted}">Know what a change touches before it lands.</text>
+${chipSvg}
+</g>
+<rect x=".5" y=".5" width="${W - 1}" height="${H - 1}" rx="22" fill="none" stroke="${p.border}"/>`;
+
+  return svg({
+    w: W, h: H, css, body,
+    title: 'Ariadne — the thread through the labyrinth',
+    desc: 'A golden thread runs from the word Ariadne into a circular labyrinth and lights its centre: know what a change touches before it lands.',
+  });
+}
+
+// ---------------------------------------------------------------------------
+// Terminal: `ariadne check` blocks a half-done rename, then passes it
+// ---------------------------------------------------------------------------
+
+const BLOCK_RUN = [
+  { dim: 'Call resolution: 3/6 call sites linked on evidence (50%); the rest are labelled' },
+  '## Ariadne check: BLOCK',
+  '',
+  '1 file changed against `origin/main`. 1 function touched, 0 tests to run.',
+  '',
+  '### Findings',
+  '',
+  '- **BLOCK** `broken-callers`: `tax_for` (billing/tax.py) is removed or renamed by',
+  '  this change, but 1 function still calls it. (billing/report.py:4)',
+  '  - `tax_line` at billing/report.py:4',
+  '',
+  '### What the change touches',
+  '',
+  '| Function | File | Callers | Not in this change | Reached by |',
+  '|---|---|---|---|---|',
+  '| `compute_tax` | billing/tax.py:4 | 0 | 0 | 0 |',
+];
+
+const PASS_RUN = [
+  { dim: 'Call resolution: 4/6 call sites linked on evidence (67%); the rest are labelled' },
+  '## Ariadne check: PASS',
+  '',
+  '2 files changed against `origin/main`. 2 functions touched, 1 test to run.',
+  '',
+  '### What the change touches',
+  '',
+  '| Function | File | Callers | Not in this change | Reached by |',
+  '|---|---|---|---|---|',
+  '| `tax_line` | billing/report.py:4 | 1 | 1 | 2 |',
+  '| `compute_tax` | billing/tax.py:4 | 1 | 0 | 3 |',
+  '',
+  '### Tests to run, nearest first',
+  '',
+  '- `test_summary_includes_tax` in tests/test_report.py (2 calls away)',
+];
+
+/** Colour one line of the report as Markdown would read, keeping every character. */
+function mdSpans(line) {
+  const c = TERM;
+  if (typeof line === 'object') return [[line.dim, c.dim]];
+  if (line.startsWith('## ')) {
+    const verdict = line.slice('## Ariadne check: '.length);
+    const col = verdict === 'BLOCK' ? c.red : verdict === 'WARN' ? c.yellow : c.green;
+    return [['## ', c.faint], ['Ariadne check: ', c.text, 700], [verdict, col, 700]];
+  }
+  if (line.startsWith('### ')) return [['### ', c.faint], [line.slice(4), c.gold, 700]];
+  if (/^\|[-|]+\|$/.test(line)) return [[line, c.faint]];
+  const out = [];
+  for (const tok of line.split(/(`[^`]+`|\*\*[^*]+\*\*|\|)/)) {
+    if (!tok) continue;
+    if (tok.startsWith('`')) out.push([tok, c.cyan]);
+    else if (tok.startsWith('**')) out.push([tok, tok.includes('BLOCK') ? c.red : c.text, 700]);
+    else if (tok === '|') out.push([tok, c.faint]);
+    else out.push([tok, c.text]);
+  }
+  return out;
+}
+
+function terminal() {
+  const W = 940, T = 19, FS = 15, CW = 9, LH = 22.5;
+  const padX = 26, top = 64;
+  const promptText = '~/shop $ ';
+  const lines = Math.max(BLOCK_RUN.length + 1, PASS_RUN.length + 2);
+  const H = Math.ceil(top + lines * LH + 30);
+  const c = TERM;
+  let css = '';
+  const parts = [];
+  let uid = 0;
+
+  const textLine = (spans, x, y, cls = '') => {
+    const len = spans.reduce((s, [t]) => s + [...t].length, 0);
+    if (!len) return '';
+    return `<text class="mono ${cls}" x="${x}" y="${n3(y)}" font-size="${FS}" textLength="${len * CW}" lengthAdjust="spacingAndGlyphs">${spans
+      .map(([t, col, wt]) => `<tspan fill="${col}"${wt ? ` font-weight="${wt}"` : ''}>${esc(t)}</tspan>`)
+      .join('')}</text>`;
+  };
+
+  // A command typed after the prompt, and shown from `on` until `off`.
+  const command = (row, cmd, on, typeFrom, off, sceneCls) => {
+    const y = top + row * LH;
+    const k = uid++;
+    const x0 = padX + promptText.length * CW;
+    const typeTo = typeFrom + cmd.length * 0.045;
+    css += showBetween(`ln${k}`, T, on, off, 0.15) + `.ln${k}{animation:ln${k} ${T}s linear infinite both}`;
+    css += keyframes(`cv${k}`, T, [
+      [0, 'transform:scaleX(1)'], [typeFrom, `transform:scaleX(1);animation-timing-function:steps(${cmd.length},end)`],
+      [typeTo, 'transform:scaleX(0)'], [T, 'transform:scaleX(0)'],
+    ]) + `.cv${k}{transform-box:fill-box;transform-origin:right center;animation:cv${k} ${T}s linear infinite both}`;
+    css += keyframes(`cu${k}`, T, [
+      [0, 'opacity:0;transform:translateX(0)'], [on, 'opacity:1;transform:translateX(0)'],
+      [typeFrom, `opacity:1;transform:translateX(0);animation-timing-function:steps(${cmd.length},end)`],
+      [typeTo, `opacity:1;transform:translateX(${cmd.length * CW}px)`],
+      [typeTo + 0.25, `opacity:0;transform:translateX(${cmd.length * CW}px)`], [T, `opacity:0;transform:translateX(${cmd.length * CW}px)`],
+    ]) + `.cu${k}{animation:cu${k} ${T}s linear infinite both}`;
+    parts.push(`<g class="ln${k} ${sceneCls}">
+${textLine([['~/shop', c.blue], [' $ ', c.gold], [cmd, c.text]], padX, y)}
+<rect class="cv${k} rm-hide" x="${x0 - 1}" y="${n3(y - FS)}" width="${cmd.length * CW + 2}" height="${LH}" fill="${c.bg}"/>
+<rect class="cu${k} rm-hide" x="${x0}" y="${n3(y - FS + 1)}" width="${CW}" height="${FS + 3}" fill="${c.gold}" opacity=".85"/>
+</g>`);
+    return typeTo;
+  };
+
+  const output = (row0, run, from, off, sceneCls) => {
+    run.forEach((line, i) => {
+      const spans = mdSpans(line);
+      const lead = typeof line === 'string' ? line.length - line.trimStart().length : 0;
+      if (lead) spans[0][0] = spans[0][0].slice(lead);
+      const k = uid++;
+      const on = from + (i === 0 ? 0 : 0.35 + i * 0.05);
+      css += showBetween(`ln${k}`, T, on, off, 0.12) + `.ln${k}{animation:ln${k} ${T}s linear infinite both}`;
+      const s = textLine(spans, padX + lead * CW, top + (row0 + i) * LH, `ln${k} ${sceneCls}`);
+      if (s) parts.push(s);
+    });
+  };
+
+  // Scene A: the rename stops at the definition.
+  const aOff = 8.4;
+  const aTyped = command(0, 'ariadne check --diff origin/main', 0.2, 0.7, aOff, 'sceneA');
+  output(1, BLOCK_RUN, aTyped + 0.45, aOff, 'sceneA');
+
+  // Scene B: fix the caller, ask again.
+  const bOff = 18.2;
+  const fix = command(0, "sed -i 's/tax_for/compute_tax/g' billing/report.py", 8.9, 9.3, bOff, 'sceneB rm-hide');
+  const bTyped = command(1, 'ariadne check --diff origin/main', fix + 0.35, fix + 0.7, bOff, 'sceneB rm-hide');
+  output(2, PASS_RUN, bTyped + 0.45, bOff, 'sceneB rm-hide');
+
+  // The verdict and exit code, as a badge in the title bar.
+  const badge = (label, col, on, off, cls) => {
+    const k = uid++;
+    const w = label.length * 8.4 + 34;
+    css += keyframes(`bd${k}`, T, [
+      [0, 'opacity:0;transform:scale(.6)'], [on, 'opacity:0;transform:scale(.6)'], [on + 0.18, 'opacity:1;transform:scale(1.12)'],
+      [on + 0.35, 'opacity:1;transform:scale(1)'], [off, 'opacity:1;transform:scale(1)'], [off + 0.2, 'opacity:0;transform:scale(1)'], [T, 'opacity:0'],
+    ]) + `.bd${k}{animation:bd${k} ${T}s ease-out infinite both}`;
+    return `<g class="bd${k} pivot ${cls}"><rect x="${W - 20 - w}" y="9" width="${w}" height="24" rx="12" fill="${col}" fill-opacity=".14" stroke="${col}" stroke-opacity=".55"/>
+<circle cx="${W - 20 - w + 14}" cy="21" r="4" fill="${col}"/>
+<text class="mono" x="${W - 20 - w + 25}" y="25.5" font-size="13" font-weight="700" fill="${col}" textLength="${label.length * 8.4 - 4}" lengthAdjust="spacingAndGlyphs">${label}</text></g>`;
+  };
+  const verdictA = aTyped + 0.45;
+  const verdictB = bTyped + 0.45;
+
+  css += `@media (prefers-reduced-motion:reduce){.sceneA{opacity:1}}`;
+
+  const body = `<defs><clipPath id="win"><rect width="${W}" height="${H}" rx="14"/></clipPath></defs>
+<g clip-path="url(#win)">
+<rect width="${W}" height="${H}" fill="${c.bg}"/>
+<rect width="${W}" height="42" fill="${c.bar}"/>
+<path d="M0 42.5H${W}" stroke="${c.border}"/>
+<circle cx="24" cy="21" r="6.5" fill="#FF5F57" fill-opacity=".85"/><circle cx="46" cy="21" r="6.5" fill="#FEBC2E" fill-opacity=".85"/><circle cx="68" cy="21" r="6.5" fill="#28C840" fill-opacity=".85"/>
+<text class="mono" x="${W / 2}" y="26" font-size="13" fill="${c.dim}" text-anchor="middle">ariadne check — ~/shop</text>
+${badge('BLOCK · exit 1', c.red, verdictA, aOff, '')}
+${badge('PASS · exit 0', c.green, verdictB, bOff, 'rm-hide')}
+${parts.join('\n')}
+</g>
+<rect x=".5" y=".5" width="${W - 1}" height="${H - 1}" rx="14" fill="none" stroke="${c.border}"/>`;
+
+  return svg({
+    w: W, h: H, css, body,
+    title: 'ariadne check: BLOCK, then PASS',
+    desc: 'A terminal runs ariadne check --diff origin/main after tax_for was renamed only where it is defined. The verdict is BLOCK, naming tax_line at billing/report.py:4, exit 1. After the caller is fixed, the same command gives PASS, exit 0, and names the test to run.',
+  });
+}
+
+// ---------------------------------------------------------------------------
+// Blast radius: what changing `plural` reaches, from this repository
+// ---------------------------------------------------------------------------
+
+function blast(theme) {
+  const p = THEMES[theme];
+  const W = 1100, H = 600, T = 9;
+  const NH = 54;
+  const nodes = {
+    plural: { x: 128, y: 340, label: 'plural', sub: 'src/analysis/check.rs:506', kind: 'target' },
+    to_markdown: { x: 390, y: 240, label: 'to_markdown', sub: 'analysis/check.rs', kind: 'will' },
+    check: { x: 390, y: 440, label: 'check', sub: 'analysis/check.rs', kind: 'will' },
+    a_report: { x: 655, y: 160, label: 'a_report_renders_as_…', sub: 'tests/test_check.rs', kind: 'test' },
+    cmd_check: { x: 655, y: 295, label: 'cmd_check', sub: 'commands/check.rs', kind: 'may' },
+    check_repository: { x: 655, y: 440, label: 'check_repository', sub: 'analysis/check.rs', kind: 'may' },
+    api_check: { x: 935, y: 355, label: 'check', sub: 'dashboard/api.rs', kind: 'may' },
+    verdict_of: { x: 935, y: 445, label: 'verdict_of', sub: 'tests/test_check.rs', kind: 'test' },
+    a_range: { x: 935, y: 535, label: 'a_range_that_does_…', sub: 'tests/test_check.rs', kind: 'test' },
+  };
+  const level = { plural: 0, to_markdown: 1, check: 1, a_report: 2, cmd_check: 2, check_repository: 2, api_check: 3, verdict_of: 3, a_range: 3 };
+  const edges = [
+    ['plural', 'to_markdown'], ['plural', 'check'],
+    ['to_markdown', 'a_report'], ['to_markdown', 'cmd_check'], ['check', 'check_repository'],
+    ['check_repository', 'api_check'], ['check_repository', 'verdict_of'], ['check_repository', 'a_range'],
+  ];
+  const col = { target: p.gold, will: p.red, may: p.orange, test: p.green };
+  const soft = { target: p.goldSoft, will: p.redSoft, may: p.orangeSoft, test: p.greenSoft };
+  for (const n of Object.values(nodes)) n.w = Math.round(Math.max(n.label.length * 9.4, n.sub.length * 7.2) + 58);
+
+  const tLevel = (l) => 0.5 + l * 1.05; // when ring l lights
+  const off = 7.6;
+  let css = rise;
+
+  const edgeSvg = edges.map(([a, b], k) => {
+    const A = nodes[a], B = nodes[b];
+    const x1 = A.x + A.w / 2, y1 = A.y, x2 = B.x - B.w / 2, y2 = B.y;
+    const mx = (x1 + x2) / 2;
+    const d = `M${x1} ${y1}C${mx} ${y1} ${mx} ${y2} ${x2} ${y2}`;
+    const len = Math.hypot(x2 - x1, y2 - y1) * 1.15 + 20;
+    const t0 = tLevel(level[a]) + 0.15, t1 = tLevel(level[b]);
+    css += keyframes(`ed${k}`, T, [
+      [0, `stroke-dashoffset:${n3(len)};opacity:1`], [t0, `stroke-dashoffset:${n3(len)};opacity:1`], [t1, 'stroke-dashoffset:0;opacity:1'],
+      [off, 'stroke-dashoffset:0;opacity:1'], [off + 0.6, 'stroke-dashoffset:0;opacity:0'], [T, `stroke-dashoffset:${n3(len)};opacity:0`],
+    ]) + `.ed${k}{stroke-dasharray:${n3(len)} ${n3(len)};animation:ed${k} ${T}s cubic-bezier(.4,0,.2,1) infinite both}`;
+    const kind = nodes[b].kind;
+    return `<path d="M${x1} ${y1}C${mx} ${y1} ${mx} ${y2} ${x2} ${y2}" stroke="${p.wallSoft}" stroke-width="2" fill="none"/>
+<path class="ed${k}" d="${d}" stroke="${col[kind]}" stroke-width="2.2" fill="none" stroke-linecap="round"/>`;
+  }).join('\n');
+
+  const nodeSvg = Object.entries(nodes).map(([id, n], k) => {
+    const t = tLevel(level[id]);
+    const c = col[n.kind];
+    css += keyframes(`nd${k}`, T, [
+      [0, `opacity:.35;transform:scale(.96)`], [t, `opacity:.35;transform:scale(.96)`], [t + 0.15, 'opacity:1;transform:scale(1.06)'],
+      [t + 0.4, 'opacity:1;transform:scale(1)'], [off, 'opacity:1;transform:scale(1)'], [off + 0.6, 'opacity:.35;transform:scale(.96)'], [T, 'opacity:.35;transform:scale(.96)'],
+    ]) + `.nd${k}{animation:nd${k} ${T}s ease-out infinite both}`;
+    const x = n.x - n.w / 2, y = n.y - NH / 2;
+    const icon = n.kind === 'test'
+      ? `<path d="M${x + 15} ${n.y - 1}l4 4 7-8" stroke="${c}" stroke-width="2.4" fill="none" stroke-linecap="round" stroke-linejoin="round"/>`
+      : `<circle cx="${x + 20}" cy="${n.y}" r="5" fill="${c}"/>`;
+    return `<g class="nd${k} pivot">
+<rect x="${x}" y="${y}" width="${n.w}" height="${NH}" rx="12" fill="${p.card}" stroke="${c}" stroke-opacity="${n.kind === 'target' ? 1 : 0.6}" stroke-width="${n.kind === 'target' ? 2 : 1.4}"/>
+<rect x="${x}" y="${y}" width="${n.w}" height="${NH}" rx="12" fill="${soft[n.kind]}"/>
+${icon}
+<text class="mono" x="${x + 36}" y="${n.y - 3}" font-size="15" font-weight="600" fill="${p.text}">${esc(n.label)}</text>
+<text class="mono" x="${x + 36}" y="${n.y + 15}" font-size="11.5" fill="${p.muted}">${esc(n.sub)}</text>
+</g>`;
+  }).join('\n');
+
+  // A ripple leaves the changed function each cycle.
+  const P = nodes.plural;
+  css += keyframes('ripple', T, [
+    [0, 'opacity:0;transform:scale(.4)'], [0.3, 'opacity:.55;transform:scale(.4)'], [3.6, 'opacity:0;transform:scale(6)'], [T, 'opacity:0;transform:scale(6)'],
+  ]) + `.ripple{animation:ripple ${T}s cubic-bezier(.2,.6,.3,1) infinite both}`;
+
+  const tiers = [
+    [380, 'WILL BREAK', '2 direct callers', p.red, 1],
+    [770, 'MAY BREAK', '6 further out, 3 of them in tests', p.orange, 2],
+  ];
+  const tierSvg = tiers.map(([x, h, s, c, l]) => {
+    css += `.tier${l}{${riseAt(0.2 + l * 0.15)}}`;
+    return `<g class="tier${l}"><text class="mono" x="${x}" y="96" font-size="13" font-weight="700" letter-spacing="2.5" fill="${c}" text-anchor="middle">${h}</text>
+<text class="sans" x="${x}" y="114" font-size="13" fill="${p.muted}" text-anchor="middle">${s}</text></g>`;
+  }).join('');
+
+  css += `@media (prefers-reduced-motion:reduce){[class^=nd]{opacity:1}}`;
+
+  const body = `<defs><clipPath id="card"><rect width="${W}" height="${H}" rx="20"/></clipPath>
+<pattern id="dots" width="22" height="22" patternUnits="userSpaceOnUse"><circle cx="1.5" cy="1.5" r="1.1" fill="${p.grid}"/></pattern></defs>
+<g clip-path="url(#card)">
+<rect width="${W}" height="${H}" fill="${p.bg}"/>
+<rect width="${W}" height="${H}" fill="url(#dots)"/>
+${[260, 520, 780].map((r) => `<circle cx="${P.x}" cy="${P.y}" r="${r}" fill="none" stroke="${p.wallSoft}" stroke-width="1.5" stroke-dasharray="3 8"/>`).join('')}
+<circle class="ripple pivot rm-hide" cx="${P.x}" cy="${P.y}" r="60" fill="none" stroke="${p.gold}" stroke-width="1.5" vector-effect="non-scaling-stroke"/>
+<text class="mono" x="32" y="46" font-size="15" fill="${p.muted}"><tspan fill="${p.gold}">$</tspan> ariadne blast-radius plural</text>
+<text class="mono" x="${W - 32}" y="46" font-size="13" fill="${p.faint}" text-anchor="end">8 symbols · 4 files · run on this repository</text>
+${tierSvg}
+${edgeSvg}
+${nodeSvg}
+</g>
+<rect x=".5" y=".5" width="${W - 1}" height="${H - 1}" rx="20" fill="none" stroke="${p.border}"/>`;
+
+  return svg({
+    w: W, h: H, css, body,
+    title: 'Blast radius of plural',
+    desc: 'ariadne blast-radius plural on this repository: changing plural will break its 2 direct callers, to_markdown and check, and may break 6 functions further out (cmd_check, check_repository, the dashboard check handler, and 3 functions in tests/test_check.rs).',
+  });
+}
+
+// ---------------------------------------------------------------------------
+// Pipeline: parse → store → resolve → graph → query → serve
+// ---------------------------------------------------------------------------
+
+function pipeline(theme) {
+  const p = THEMES[theme];
+  const W = 1100, H = 200, T = 6.5;
+  const stages = [
+    ['Parse', 'tree-sitter'],
+    ['Store', 'SQLite'],
+    ['Resolve', 'imports → calls'],
+    ['Graph', 'petgraph'],
+    ['Query', 'impact · trace'],
+    ['Serve', 'MCP · LSP · CLI'],
+  ];
+  const cw = 150, gap = (W - 60 - stages.length * cw) / (stages.length - 1);
+  const y = 58, ch = 96;
+  let css = rise;
+  const travel = 4.8, t0 = 0.4;
+  const xs = stages.map((_, i) => 30 + i * (cw + gap));
+  const lineX0 = xs[0] + cw / 2, lineX1 = xs[xs.length - 1] + cw / 2;
+  const tAtX = (x) => t0 + ((x - lineX0) / (lineX1 - lineX0)) * travel;
+
+  css += keyframes('dot', T, [
+    [0, `opacity:0;transform:translateX(0)`], [t0, 'opacity:1;transform:translateX(0)'],
+    [t0 + travel, `opacity:1;transform:translateX(${n3(lineX1 - lineX0)}px)`], [t0 + travel + 0.4, `opacity:0;transform:translateX(${n3(lineX1 - lineX0)}px)`],
+    [T, `opacity:0;transform:translateX(${n3(lineX1 - lineX0)}px)`],
+  ]) + `.dot{animation:dot ${T}s linear infinite both}`;
+  css += keyframes('fill', T, [
+    [0, 'transform:scaleX(0)'], [t0, 'transform:scaleX(0)'], [t0 + travel, 'transform:scaleX(1)'], [T - 0.4, 'transform:scaleX(1);opacity:1'], [T, 'transform:scaleX(1);opacity:0'],
+  ]) + `.fill{transform-box:fill-box;transform-origin:left center;animation:fill ${T}s linear infinite both}`;
+
+  const cards = stages.map(([h, s], i) => {
+    const x = xs[i], t = tAtX(x + cw / 2);
+    css += keyframes(`st${i}`, T, [
+      [0, `stroke:${p.border}`], [t - 0.1, `stroke:${p.border}`], [t + 0.1, `stroke:${p.goldHi}`], [t + 0.8, `stroke:${p.gold}`], [T - 0.4, `stroke:${p.gold}`], [T, `stroke:${p.border}`],
+    ]) + `.st${i}{animation:st${i} ${T}s linear infinite both}`;
+    css += keyframes(`gl${i}`, T, [
+      [0, 'opacity:0'], [t - 0.1, 'opacity:0'], [t + 0.1, 'opacity:1'], [t + 1.2, 'opacity:.35'], [T - 0.4, 'opacity:.35'], [T, 'opacity:0'],
+    ]) + `.gl${i}{animation:gl${i} ${T}s linear infinite both}`;
+    css += `.in${i}{${riseAt(0.05 + i * 0.08, 0.7)}}`;
+    return `<g class="in${i}">
+<rect class="gl${i}" x="${x}" y="${y}" width="${cw}" height="${ch}" rx="14" fill="${p.goldSoft}"/>
+<rect class="st${i}" x="${x}" y="${y}" width="${cw}" height="${ch}" rx="14" fill="none" stroke="${p.border}" stroke-width="1.5"/>
+<text class="mono" x="${x + 18}" y="${y + 28}" font-size="12" fill="${p.gold}" letter-spacing="1.5">0${i + 1}</text>
+<text class="sans" x="${x + 18}" y="${y + 58}" font-size="21" font-weight="600" fill="${p.text}">${h}</text>
+<text class="mono" x="${x + 18}" y="${y + 80}" font-size="12" fill="${p.muted}">${esc(s)}</text>
+</g>`;
+  }).join('\n');
+
+  const lineY = y + ch + 22;
+  const body = `<defs><filter id="glow" x="-50%" y="-50%" width="200%" height="200%"><feGaussianBlur stdDeviation="3" result="b"/><feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge></filter></defs>
+<rect width="${W}" height="${H}" rx="20" fill="${p.bg}" stroke="${p.border}"/>
+<text class="mono" x="30" y="34" font-size="12.5" letter-spacing="2.5" fill="${p.muted}">HOW AN INDEX IS BUILT AND ANSWERED</text>
+${cards}
+<path d="M${lineX0} ${lineY}H${lineX1}" stroke="${p.wallSoft}" stroke-width="2"/>
+<path class="fill" d="M${lineX0} ${lineY}H${lineX1}" stroke="${p.gold}" stroke-width="2"/>
+${xs.map((x) => `<circle cx="${x + cw / 2}" cy="${lineY}" r="4" fill="${p.bg}" stroke="${p.wall}" stroke-width="1.5"/>`).join('')}
+<circle class="dot rm-hide" cx="${lineX0}" cy="${lineY}" r="5.5" fill="${p.goldHi}" filter="url(#glow)"/>`;
+
+  return svg({
+    w: W, h: H, css, body,
+    title: 'How Ariadne works',
+    desc: 'Six stages: parse with tree-sitter, store in SQLite, resolve imports and calls, build an in-memory petgraph, answer queries such as impact and trace, and serve them over MCP, LSP, the CLI and a dashboard.',
+  });
+}
+
+// ---------------------------------------------------------------------------
+// Measured: four results, each from a committed script
+// ---------------------------------------------------------------------------
+
+function stats(theme) {
+  const p = THEMES[theme];
+  const W = 1100, H = 214;
+  const cards = [
+    ['98.4–100%', ["of Ariadne's call edges", 'confirmed by a compiler'], '18 repos · 7 languages', p.gold],
+    ['3 vs 9', ['median turns for an agent', 'to answer who calls what'], '44% of tokens · same accuracy', p.blue],
+    ['0 of 1,200', ['references missed when', 'an agent renames'], 'with the MCP tools · 64 runs', p.green],
+    ['48 of 48', ['callers left behind by a', 'rename, blocked'], 'ariadne check · 8 renames', p.red],
+  ];
+  const gap = 16, cw = (W - gap * (cards.length - 1)) / cards.length;
+  let css = rise;
+  const body = cards.map(([big, cap, sub, c], i) => {
+    const x = i * (cw + gap);
+    css += `.c${i}{${riseAt(0.1 + i * 0.12)}}`;
+    css += `@keyframes bar${i}{from{transform:scaleX(0)}to{transform:scaleX(1)}}.bar${i}{transform-box:fill-box;transform-origin:left center;animation:bar${i} 1.2s cubic-bezier(.2,.7,.2,1) ${0.5 + i * 0.12}s both}`;
+    return `<g class="c${i}">
+<rect x="${x + 0.5}" y=".5" width="${cw - 1}" height="${H - 1}" rx="18" fill="${p.bg}" stroke="${p.border}"/>
+<rect class="bar${i}" x="${x + 24}" y="26" width="${cw - 48}" height="3" rx="1.5" fill="${c}"/>
+<text class="sans" x="${x + 24}" y="90" font-size="40" font-weight="700" fill="${p.text}" letter-spacing="-0.5">${esc(big)}</text>
+<text class="sans" x="${x + 24}" y="125" font-size="15.5" fill="${p.text}">${esc(cap[0])}</text>
+<text class="sans" x="${x + 24}" y="146" font-size="15.5" fill="${p.text}">${esc(cap[1])}</text>
+<text class="mono" x="${x + 24}" y="184" font-size="12" fill="${p.muted}">${esc(sub)}</text>
+</g>`;
+  }).join('\n');
+  return svg({
+    w: W, h: H, css, body,
+    title: 'What has been measured',
+    desc: 'Call edges: 98.4% to 100% precision against compilers over 18 repositories. An agent answers in 3 turns instead of 9 with 44% of the tokens and the same accuracy. 0 of 1,200 references missed in renames with the MCP tools over 64 runs. ariadne check blocked 48 of 48 callers left behind.',
+  });
+}
+
+// ---------------------------------------------------------------------------
+// Languages
+// ---------------------------------------------------------------------------
+
+function languages(theme) {
+  const p = THEMES[theme];
+  const W = 1100, H = 124;
+  const langs = [
+    ['Rust', '#DEA584'], ['TypeScript', '#3178C6'], ['JavaScript', '#F1E05A'], ['Python', '#3572A5'], ['Go', '#00ADD8'],
+    ['Java', '#B07219'], ['C#', '#178600'], ['Ruby', '#CC342D'], ['PHP', '#4F5D95'], ['C', '#A8B9CC'],
+    ['C++', '#F34B7D'], ['Kotlin', '#A97BFF'], ['Swift', '#F05138'],
+  ];
+  const rows = [langs.slice(0, 7), langs.slice(7)];
+  rows[1].push(['+ your own, as WASM', null]);
+  let css = rise;
+  let k = 0;
+  const body = rows.map((row, r) => {
+    const widths = row.map(([n, c]) => n.length * 9.2 + (c ? 46 : 30));
+    const total = widths.reduce((a, b) => a + b, 0) + (row.length - 1) * 10;
+    let x = (W - total) / 2;
+    return row.map(([name, c], i) => {
+      const w = widths[i], y = 10 + r * 56;
+      css += `.l${k}{${riseAt(0.05 + k * 0.05, 0.6)}}`;
+      const out = `<g class="l${k++}"><rect x="${n3(x)}" y="${y}" width="${n3(w)}" height="44" rx="22" fill="${c ? p.card : 'none'}" stroke="${c ? p.border : p.wall}" ${c ? '' : 'stroke-dasharray="4 4"'}/>
+${c ? `<circle cx="${n3(x + 22)}" cy="${y + 22}" r="6" fill="${c}"/>` : ''}
+<text class="sans" x="${n3(x + (c ? 36 : 15))}" y="${y + 28}" font-size="16" font-weight="${c ? 600 : 400}" fill="${c ? p.text : p.muted}">${esc(name)}</text></g>`;
+      x += w + 10;
+      return out;
+    }).join('\n');
+  }).join('\n');
+  return svg({
+    w: W, h: H, css, body,
+    title: 'Thirteen languages',
+    desc: 'Rust, TypeScript, JavaScript, Python, Go, Java, C#, Ruby, PHP, C, C++, Kotlin and Swift, each checked against a compiler, plus parser plugins compiled to WebAssembly.',
+  });
+}
+
+// ---------------------------------------------------------------------------
+// Divider: a short thread between sections
+// ---------------------------------------------------------------------------
+
+function divider(theme) {
+  const p = THEMES[theme];
+  const W = 1100, H = 28, T = 5;
+  const css = keyframes('run', T, [[0, 'transform:translateX(-120px)'], [T, `transform:translateX(${W + 120}px)`]]) +
+    `.run{animation:run ${T}s cubic-bezier(.5,0,.5,1) infinite}`;
+  const body = `<defs><linearGradient id="g" x1="0" x2="1"><stop offset="0" stop-color="${p.gold}" stop-opacity="0"/><stop offset=".5" stop-color="${p.goldHi}"/><stop offset="1" stop-color="${p.gold}" stop-opacity="0"/></linearGradient>
+<linearGradient id="base" x1="0" x2="1"><stop offset="0" stop-color="${p.gold}" stop-opacity="0"/><stop offset=".5" stop-color="${p.gold}" stop-opacity=".45"/><stop offset="1" stop-color="${p.gold}" stop-opacity="0"/></linearGradient></defs>
+<path d="M0 14H${W}" stroke="url(#base)" stroke-width="1.5"/>
+<rect class="run rm-hide" x="0" y="12.5" width="120" height="3" rx="1.5" fill="url(#g)"/>
+<circle cx="${W / 2}" cy="14" r="3.5" fill="${p.bg}" stroke="${p.gold}" stroke-width="1.5"/>`;
+  return svg({ w: W, h: H, css, body, title: 'Section divider', desc: 'A thin golden thread.' });
+}
+
+// ---------------------------------------------------------------------------
+
+mkdirSync(OUT, { recursive: true });
+const files = {
+  'check-demo.svg': terminal(),
+};
+for (const theme of ['dark', 'light']) {
+  files[`hero-${theme}.svg`] = hero(theme);
+  files[`blast-radius-${theme}.svg`] = blast(theme);
+  files[`pipeline-${theme}.svg`] = pipeline(theme);
+  files[`stats-${theme}.svg`] = stats(theme);
+  files[`languages-${theme}.svg`] = languages(theme);
+  files[`divider-${theme}.svg`] = divider(theme);
+}
+for (const [name, content] of Object.entries(files)) {
+  writeFileSync(join(OUT, name), content);
+  console.log(`${String(content.length).padStart(7)}  docs/assets/readme/${name}`);
+}

@@ -1,0 +1,104 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1100 600" width="1100" height="600" role="img" aria-labelledby="t d" xml:space="preserve">
+<title id="t">Blast radius of plural</title>
+<desc id="d">ariadne blast-radius plural on this repository: changing plural will break its 2 direct callers, to_markdown and check, and may break 6 functions further out (cmd_check, check_repository, the dashboard check handler, and 3 functions in tests/test_check.rs).</desc>
+<style>
+.sans{font-family:-apple-system,BlinkMacSystemFont,'Segoe UI','Noto Sans',Helvetica,Arial,sans-serif}.mono{font-family:ui-monospace,SFMono-Regular,'SF Mono',Menlo,Consolas,'Liberation Mono',monospace}.serif{font-family:'Iowan Old Style','Palatino Linotype',Palatino,'Book Antiqua',Georgia,serif}
+.pivot{transform-box:fill-box;transform-origin:center}
+@keyframes rise{from{opacity:0;transform:translateY(12px)}to{opacity:1;transform:none}}
+@keyframes fadein{from{opacity:0}to{opacity:1}}@keyframes ed0{0%{stroke-dashoffset:150.153;opacity:1}7.222%{stroke-dashoffset:150.153;opacity:1}17.222%{stroke-dashoffset:0;opacity:1}84.444%{stroke-dashoffset:0;opacity:1}91.111%{stroke-dashoffset:0;opacity:0}100%{stroke-dashoffset:150.153;opacity:0}}.ed0{stroke-dasharray:150.153 150.153;animation:ed0 9s cubic-bezier(.4,0,.2,1) infinite both}@keyframes ed1{0%{stroke-dashoffset:150.153;opacity:1}7.222%{stroke-dashoffset:150.153;opacity:1}17.222%{stroke-dashoffset:0;opacity:1}84.444%{stroke-dashoffset:0;opacity:1}91.111%{stroke-dashoffset:0;opacity:0}100%{stroke-dashoffset:150.153;opacity:0}}.ed1{stroke-dasharray:150.153 150.153;animation:ed1 9s cubic-bezier(.4,0,.2,1) infinite both}@keyframes ed2{0%{stroke-dashoffset:126.995;opacity:1}18.889%{stroke-dashoffset:126.995;opacity:1}28.889%{stroke-dashoffset:0;opacity:1}84.444%{stroke-dashoffset:0;opacity:1}91.111%{stroke-dashoffset:0;opacity:0}100%{stroke-dashoffset:126.995;opacity:0}}.ed2{stroke-dasharray:126.995 126.995;animation:ed2 9s cubic-bezier(.4,0,.2,1) infinite both}@keyframes ed3{0%{stroke-dashoffset:136.429;opacity:1}18.889%{stroke-dashoffset:136.429;opacity:1}28.889%{stroke-dashoffset:0;opacity:1}84.444%{stroke-dashoffset:0;opacity:1}91.111%{stroke-dashoffset:0;opacity:0}100%{stroke-dashoffset:136.429;opacity:0}}.ed3{stroke-dasharray:136.429 136.429;animation:ed3 9s cubic-bezier(.4,0,.2,1) infinite both}@keyframes ed4{0%{stroke-dashoffset:101.65;opacity:1}18.889%{stroke-dashoffset:101.65;opacity:1}28.889%{stroke-dashoffset:0;opacity:1}84.444%{stroke-dashoffset:0;opacity:1}91.111%{stroke-dashoffset:0;opacity:0}100%{stroke-dashoffset:101.65;opacity:0}}.ed4{stroke-dasharray:101.65 101.65;animation:ed4 9s cubic-bezier(.4,0,.2,1) infinite both}@keyframes ed5{0%{stroke-dashoffset:161.946;opacity:1}30.556%{stroke-dashoffset:161.946;opacity:1}40.556%{stroke-dashoffset:0;opacity:1}84.444%{stroke-dashoffset:0;opacity:1}91.111%{stroke-dashoffset:0;opacity:0}100%{stroke-dashoffset:161.946;opacity:0}}.ed5{stroke-dasharray:161.946 161.946;animation:ed5 9s cubic-bezier(.4,0,.2,1) infinite both}@keyframes ed6{0%{stroke-dashoffset:110.458;opacity:1}30.556%{stroke-dashoffset:110.458;opacity:1}40.556%{stroke-dashoffset:0;opacity:1}84.444%{stroke-dashoffset:0;opacity:1}91.111%{stroke-dashoffset:0;opacity:0}100%{stroke-dashoffset:110.458;opacity:0}}.ed6{stroke-dasharray:110.458 110.458;animation:ed6 9s cubic-bezier(.4,0,.2,1) infinite both}@keyframes ed7{0%{stroke-dashoffset:147.703;opacity:1}30.556%{stroke-dashoffset:147.703;opacity:1}40.556%{stroke-dashoffset:0;opacity:1}84.444%{stroke-dashoffset:0;opacity:1}91.111%{stroke-dashoffset:0;opacity:0}100%{stroke-dashoffset:147.703;opacity:0}}.ed7{stroke-dasharray:147.703 147.703;animation:ed7 9s cubic-bezier(.4,0,.2,1) infinite both}@keyframes nd0{0%{opacity:.35;transform:scale(.96)}5.556%{opacity:.35;transform:scale(.96)}7.222%{opacity:1;transform:scale(1.06)}10%{opacity:1;transform:scale(1)}84.444%{opacity:1;transform:scale(1)}91.111%{opacity:.35;transform:scale(.96)}100%{opacity:.35;transform:scale(.96)}}.nd0{animation:nd0 9s ease-out infinite both}@keyframes nd1{0%{opacity:.35;transform:scale(.96)}17.222%{opacity:.35;transform:scale(.96)}18.889%{opacity:1;transform:scale(1.06)}21.667%{opacity:1;transform:scale(1)}84.444%{opacity:1;transform:scale(1)}91.111%{opacity:.35;transform:scale(.96)}100%{opacity:.35;transform:scale(.96)}}.nd1{animation:nd1 9s ease-out infinite both}@keyframes nd2{0%{opacity:.35;transform:scale(.96)}17.222%{opacity:.35;transform:scale(.96)}18.889%{opacity:1;transform:scale(1.06)}21.667%{opacity:1;transform:scale(1)}84.444%{opacity:1;transform:scale(1)}91.111%{opacity:.35;transform:scale(.96)}100%{opacity:.35;transform:scale(.96)}}.nd2{animation:nd2 9s ease-out infinite both}@keyframes nd3{0%{opacity:.35;transform:scale(.96)}28.889%{opacity:.35;transform:scale(.96)}30.556%{opacity:1;transform:scale(1.06)}33.333%{opacity:1;transform:scale(1)}84.444%{opacity:1;transform:scale(1)}91.111%{opacity:.35;transform:scale(.96)}100%{opacity:.35;transform:scale(.96)}}.nd3{animation:nd3 9s ease-out infinite both}@keyframes nd4{0%{opacity:.35;transform:scale(.96)}28.889%{opacity:.35;transform:scale(.96)}30.556%{opacity:1;transform:scale(1.06)}33.333%{opacity:1;transform:scale(1)}84.444%{opacity:1;transform:scale(1)}91.111%{opacity:.35;transform:scale(.96)}100%{opacity:.35;transform:scale(.96)}}.nd4{animation:nd4 9s ease-out infinite both}@keyframes nd5{0%{opacity:.35;transform:scale(.96)}28.889%{opacity:.35;transform:scale(.96)}30.556%{opacity:1;transform:scale(1.06)}33.333%{opacity:1;transform:scale(1)}84.444%{opacity:1;transform:scale(1)}91.111%{opacity:.35;transform:scale(.96)}100%{opacity:.35;transform:scale(.96)}}.nd5{animation:nd5 9s ease-out infinite both}@keyframes nd6{0%{opacity:.35;transform:scale(.96)}40.556%{opacity:.35;transform:scale(.96)}42.222%{opacity:1;transform:scale(1.06)}45%{opacity:1;transform:scale(1)}84.444%{opacity:1;transform:scale(1)}91.111%{opacity:.35;transform:scale(.96)}100%{opacity:.35;transform:scale(.96)}}.nd6{animation:nd6 9s ease-out infinite both}@keyframes nd7{0%{opacity:.35;transform:scale(.96)}40.556%{opacity:.35;transform:scale(.96)}42.222%{opacity:1;transform:scale(1.06)}45%{opacity:1;transform:scale(1)}84.444%{opacity:1;transform:scale(1)}91.111%{opacity:.35;transform:scale(.96)}100%{opacity:.35;transform:scale(.96)}}.nd7{animation:nd7 9s ease-out infinite both}@keyframes nd8{0%{opacity:.35;transform:scale(.96)}40.556%{opacity:.35;transform:scale(.96)}42.222%{opacity:1;transform:scale(1.06)}45%{opacity:1;transform:scale(1)}84.444%{opacity:1;transform:scale(1)}91.111%{opacity:.35;transform:scale(.96)}100%{opacity:.35;transform:scale(.96)}}.nd8{animation:nd8 9s ease-out infinite both}@keyframes ripple{0%{opacity:0;transform:scale(.4)}3.333%{opacity:.55;transform:scale(.4)}40%{opacity:0;transform:scale(6)}100%{opacity:0;transform:scale(6)}}.ripple{animation:ripple 9s cubic-bezier(.2,.6,.3,1) infinite both}.tier1{animation:rise 0.9s cubic-bezier(.2,.7,.2,1) 0.35s both}.tier2{animation:rise 0.9s cubic-bezier(.2,.7,.2,1) 0.5s both}@media (prefers-reduced-motion:reduce){[class^=nd]{opacity:1}}
+@media (prefers-reduced-motion:reduce){*{animation:none!important}.rm-hide{display:none}}
+</style>
+<defs><clipPath id="card"><rect width="1100" height="600" rx="20"/></clipPath>
+<pattern id="dots" width="22" height="22" patternUnits="userSpaceOnUse"><circle cx="1.5" cy="1.5" r="1.1" fill="#EFEBE2"/></pattern></defs>
+<g clip-path="url(#card)">
+<rect width="1100" height="600" fill="#FBFAF6"/>
+<rect width="1100" height="600" fill="url(#dots)"/>
+<circle cx="128" cy="340" r="260" fill="none" stroke="#E9E4D9" stroke-width="1.5" stroke-dasharray="3 8"/><circle cx="128" cy="340" r="520" fill="none" stroke="#E9E4D9" stroke-width="1.5" stroke-dasharray="3 8"/><circle cx="128" cy="340" r="780" fill="none" stroke="#E9E4D9" stroke-width="1.5" stroke-dasharray="3 8"/>
+<circle class="ripple pivot rm-hide" cx="128" cy="340" r="60" fill="none" stroke="#A87527" stroke-width="1.5" vector-effect="non-scaling-stroke"/>
+<text class="mono" x="32" y="46" font-size="15" fill="#57606A"><tspan fill="#A87527">$</tspan> ariadne blast-radius plural</text>
+<text class="mono" x="1068" y="46" font-size="13" fill="#9AA1A9" text-anchor="end">8 symbols · 4 files · run on this repository</text>
+<g class="tier1"><text class="mono" x="380" y="96" font-size="13" font-weight="700" letter-spacing="2.5" fill="#D93636" text-anchor="middle">WILL BREAK</text>
+<text class="sans" x="380" y="114" font-size="13" fill="#57606A" text-anchor="middle">2 direct callers</text></g><g class="tier2"><text class="mono" x="770" y="96" font-size="13" font-weight="700" letter-spacing="2.5" fill="#DD6B20" text-anchor="middle">MAY BREAK</text>
+<text class="sans" x="770" y="114" font-size="13" fill="#57606A" text-anchor="middle">6 further out, 3 of them in tests</text></g>
+<path d="M247 340C273.5 340 273.5 240 300 240" stroke="#E9E4D9" stroke-width="2" fill="none"/>
+<path class="ed0" d="M247 340C273.5 340 273.5 240 300 240" stroke="#D93636" stroke-width="2.2" fill="none" stroke-linecap="round"/>
+<path d="M247 340C273.5 340 273.5 440 300 440" stroke="#E9E4D9" stroke-width="2" fill="none"/>
+<path class="ed1" d="M247 340C273.5 340 273.5 440 300 440" stroke="#D93636" stroke-width="2.2" fill="none" stroke-linecap="round"/>
+<path d="M480 240C503.75 240 503.75 160 527.5 160" stroke="#E9E4D9" stroke-width="2" fill="none"/>
+<path class="ed2" d="M480 240C503.75 240 503.75 160 527.5 160" stroke="#1A8F47" stroke-width="2.2" fill="none" stroke-linecap="round"/>
+<path d="M480 240C522.5 240 522.5 295 565 295" stroke="#E9E4D9" stroke-width="2" fill="none"/>
+<path class="ed3" d="M480 240C522.5 240 522.5 295 565 295" stroke="#DD6B20" stroke-width="2.2" fill="none" stroke-linecap="round"/>
+<path d="M480 440C515.5 440 515.5 440 551 440" stroke="#E9E4D9" stroke-width="2" fill="none"/>
+<path class="ed4" d="M480 440C515.5 440 515.5 440 551 440" stroke="#DD6B20" stroke-width="2.2" fill="none" stroke-linecap="round"/>
+<path d="M759 440C803.75 440 803.75 355 848.5 355" stroke="#E9E4D9" stroke-width="2" fill="none"/>
+<path class="ed5" d="M759 440C803.75 440 803.75 355 848.5 355" stroke="#DD6B20" stroke-width="2.2" fill="none" stroke-linecap="round"/>
+<path d="M759 440C798.25 440 798.25 445 837.5 445" stroke="#E9E4D9" stroke-width="2" fill="none"/>
+<path class="ed6" d="M759 440C798.25 440 798.25 445 837.5 445" stroke="#1A8F47" stroke-width="2.2" fill="none" stroke-linecap="round"/>
+<path d="M759 440C787.75 440 787.75 535 816.5 535" stroke="#E9E4D9" stroke-width="2" fill="none"/>
+<path class="ed7" d="M759 440C787.75 440 787.75 535 816.5 535" stroke="#1A8F47" stroke-width="2.2" fill="none" stroke-linecap="round"/>
+<g class="nd0 pivot">
+<rect x="9" y="313" width="238" height="54" rx="12" fill="#FFFFFF" stroke="#A87527" stroke-opacity="1" stroke-width="2"/>
+<rect x="9" y="313" width="238" height="54" rx="12" fill="rgba(168,117,39,0.10)"/>
+<circle cx="29" cy="340" r="5" fill="#A87527"/>
+<text class="mono" x="45" y="337" font-size="15" font-weight="600" fill="#1F2328">plural</text>
+<text class="mono" x="45" y="355" font-size="11.5" fill="#57606A">src/analysis/check.rs:506</text>
+</g>
+<g class="nd1 pivot">
+<rect x="300" y="213" width="180" height="54" rx="12" fill="#FFFFFF" stroke="#D93636" stroke-opacity="0.6" stroke-width="1.4"/>
+<rect x="300" y="213" width="180" height="54" rx="12" fill="rgba(217,54,54,0.08)"/>
+<circle cx="320" cy="240" r="5" fill="#D93636"/>
+<text class="mono" x="336" y="237" font-size="15" font-weight="600" fill="#1F2328">to_markdown</text>
+<text class="mono" x="336" y="255" font-size="11.5" fill="#57606A">analysis/check.rs</text>
+</g>
+<g class="nd2 pivot">
+<rect x="300" y="413" width="180" height="54" rx="12" fill="#FFFFFF" stroke="#D93636" stroke-opacity="0.6" stroke-width="1.4"/>
+<rect x="300" y="413" width="180" height="54" rx="12" fill="rgba(217,54,54,0.08)"/>
+<circle cx="320" cy="440" r="5" fill="#D93636"/>
+<text class="mono" x="336" y="437" font-size="15" font-weight="600" fill="#1F2328">check</text>
+<text class="mono" x="336" y="455" font-size="11.5" fill="#57606A">analysis/check.rs</text>
+</g>
+<g class="nd3 pivot">
+<rect x="527.5" y="133" width="255" height="54" rx="12" fill="#FFFFFF" stroke="#1A8F47" stroke-opacity="0.6" stroke-width="1.4"/>
+<rect x="527.5" y="133" width="255" height="54" rx="12" fill="rgba(26,143,71,0.09)"/>
+<path d="M542.5 159l4 4 7-8" stroke="#1A8F47" stroke-width="2.4" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<text class="mono" x="563.5" y="157" font-size="15" font-weight="600" fill="#1F2328">a_report_renders_as_…</text>
+<text class="mono" x="563.5" y="175" font-size="11.5" fill="#57606A">tests/test_check.rs</text>
+</g>
+<g class="nd4 pivot">
+<rect x="565" y="268" width="180" height="54" rx="12" fill="#FFFFFF" stroke="#DD6B20" stroke-opacity="0.6" stroke-width="1.4"/>
+<rect x="565" y="268" width="180" height="54" rx="12" fill="rgba(221,107,32,0.09)"/>
+<circle cx="585" cy="295" r="5" fill="#DD6B20"/>
+<text class="mono" x="601" y="292" font-size="15" font-weight="600" fill="#1F2328">cmd_check</text>
+<text class="mono" x="601" y="310" font-size="11.5" fill="#57606A">commands/check.rs</text>
+</g>
+<g class="nd5 pivot">
+<rect x="551" y="413" width="208" height="54" rx="12" fill="#FFFFFF" stroke="#DD6B20" stroke-opacity="0.6" stroke-width="1.4"/>
+<rect x="551" y="413" width="208" height="54" rx="12" fill="rgba(221,107,32,0.09)"/>
+<circle cx="571" cy="440" r="5" fill="#DD6B20"/>
+<text class="mono" x="587" y="437" font-size="15" font-weight="600" fill="#1F2328">check_repository</text>
+<text class="mono" x="587" y="455" font-size="11.5" fill="#57606A">analysis/check.rs</text>
+</g>
+<g class="nd6 pivot">
+<rect x="848.5" y="328" width="173" height="54" rx="12" fill="#FFFFFF" stroke="#DD6B20" stroke-opacity="0.6" stroke-width="1.4"/>
+<rect x="848.5" y="328" width="173" height="54" rx="12" fill="rgba(221,107,32,0.09)"/>
+<circle cx="868.5" cy="355" r="5" fill="#DD6B20"/>
+<text class="mono" x="884.5" y="352" font-size="15" font-weight="600" fill="#1F2328">check</text>
+<text class="mono" x="884.5" y="370" font-size="11.5" fill="#57606A">dashboard/api.rs</text>
+</g>
+<g class="nd7 pivot">
+<rect x="837.5" y="418" width="195" height="54" rx="12" fill="#FFFFFF" stroke="#1A8F47" stroke-opacity="0.6" stroke-width="1.4"/>
+<rect x="837.5" y="418" width="195" height="54" rx="12" fill="rgba(26,143,71,0.09)"/>
+<path d="M852.5 444l4 4 7-8" stroke="#1A8F47" stroke-width="2.4" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<text class="mono" x="873.5" y="442" font-size="15" font-weight="600" fill="#1F2328">verdict_of</text>
+<text class="mono" x="873.5" y="460" font-size="11.5" fill="#57606A">tests/test_check.rs</text>
+</g>
+<g class="nd8 pivot">
+<rect x="816.5" y="508" width="237" height="54" rx="12" fill="#FFFFFF" stroke="#1A8F47" stroke-opacity="0.6" stroke-width="1.4"/>
+<rect x="816.5" y="508" width="237" height="54" rx="12" fill="rgba(26,143,71,0.09)"/>
+<path d="M831.5 534l4 4 7-8" stroke="#1A8F47" stroke-width="2.4" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<text class="mono" x="852.5" y="532" font-size="15" font-weight="600" fill="#1F2328">a_range_that_does_…</text>
+<text class="mono" x="852.5" y="550" font-size="11.5" fill="#57606A">tests/test_check.rs</text>
+</g>
+</g>
+<rect x=".5" y=".5" width="1099" height="599" rx="20" fill="none" stroke="#E6E0D4"/>
+</svg>

@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1100 28" width="1100" height="28" role="img" aria-labelledby="t d" xml:space="preserve">
+<title id="t">Section divider</title>
+<desc id="d">A thin golden thread.</desc>
+<style>
+.sans{font-family:-apple-system,BlinkMacSystemFont,'Segoe UI','Noto Sans',Helvetica,Arial,sans-serif}.mono{font-family:ui-monospace,SFMono-Regular,'SF Mono',Menlo,Consolas,'Liberation Mono',monospace}.serif{font-family:'Iowan Old Style','Palatino Linotype',Palatino,'Book Antiqua',Georgia,serif}
+.pivot{transform-box:fill-box;transform-origin:center}
+@keyframes run{0%{transform:translateX(-120px)}100%{transform:translateX(1220px)}}.run{animation:run 5s cubic-bezier(.5,0,.5,1) infinite}
+@media (prefers-reduced-motion:reduce){*{animation:none!important}.rm-hide{display:none}}
+</style>
+<defs><linearGradient id="g" x1="0" x2="1"><stop offset="0" stop-color="#A87527" stop-opacity="0"/><stop offset=".5" stop-color="#D9A441"/><stop offset="1" stop-color="#A87527" stop-opacity="0"/></linearGradient>
+<linearGradient id="base" x1="0" x2="1"><stop offset="0" stop-color="#A87527" stop-opacity="0"/><stop offset=".5" stop-color="#A87527" stop-opacity=".45"/><stop offset="1" stop-color="#A87527" stop-opacity="0"/></linearGradient></defs>
+<path d="M0 14H1100" stroke="url(#base)" stroke-width="1.5"/>
+<rect class="run rm-hide" x="0" y="12.5" width="120" height="3" rx="1.5" fill="url(#g)"/>
+<circle cx="550" cy="14" r="3.5" fill="#FBFAF6" stroke="#A87527" stroke-width="1.5"/>
+</svg>

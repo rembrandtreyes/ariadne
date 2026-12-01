@@ -1,4 +1,4 @@
-.PHONY: build install uninstall clean test
+.PHONY: build install uninstall clean test readme-assets
 
 PREFIX ?= /usr/local
 
@@ -26,6 +26,9 @@ uninstall:
 
 test:
 	cargo test
+
+readme-assets:
+	node scripts/readme/build-assets.mjs
 
 clean:
 	cargo clean

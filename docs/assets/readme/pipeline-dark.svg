@@ -1,0 +1,60 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1100 200" width="1100" height="200" role="img" aria-labelledby="t d" xml:space="preserve">
+<title id="t">How Ariadne works</title>
+<desc id="d">Six stages: parse with tree-sitter, store in SQLite, resolve imports and calls, build an in-memory petgraph, answer queries such as impact and trace, and serve them over MCP, LSP, the CLI and a dashboard.</desc>
+<style>
+.sans{font-family:-apple-system,BlinkMacSystemFont,'Segoe UI','Noto Sans',Helvetica,Arial,sans-serif}.mono{font-family:ui-monospace,SFMono-Regular,'SF Mono',Menlo,Consolas,'Liberation Mono',monospace}.serif{font-family:'Iowan Old Style','Palatino Linotype',Palatino,'Book Antiqua',Georgia,serif}
+.pivot{transform-box:fill-box;transform-origin:center}
+@keyframes rise{from{opacity:0;transform:translateY(12px)}to{opacity:1;transform:none}}
+@keyframes fadein{from{opacity:0}to{opacity:1}}@keyframes dot{0%{opacity:0;transform:translateX(0)}6.154%{opacity:1;transform:translateX(0)}80%{opacity:1;transform:translateX(890px)}86.154%{opacity:0;transform:translateX(890px)}100%{opacity:0;transform:translateX(890px)}}.dot{animation:dot 6.5s linear infinite both}@keyframes fill{0%{transform:scaleX(0)}6.154%{transform:scaleX(0)}80%{transform:scaleX(1)}93.846%{transform:scaleX(1);opacity:1}100%{transform:scaleX(1);opacity:0}}.fill{transform-box:fill-box;transform-origin:left center;animation:fill 6.5s linear infinite both}@keyframes st0{0%{stroke:#1F2732}4.615%{stroke:#1F2732}7.692%{stroke:#F6D78E}18.462%{stroke:#D4A853}93.846%{stroke:#D4A853}100%{stroke:#1F2732}}.st0{animation:st0 6.5s linear infinite both}@keyframes gl0{0%{opacity:0}4.615%{opacity:0}7.692%{opacity:1}24.615%{opacity:.35}93.846%{opacity:.35}100%{opacity:0}}.gl0{animation:gl0 6.5s linear infinite both}.in0{animation:rise 0.7s cubic-bezier(.2,.7,.2,1) 0.05s both}@keyframes st1{0%{stroke:#1F2732}19.385%{stroke:#1F2732}22.462%{stroke:#F6D78E}33.231%{stroke:#D4A853}93.846%{stroke:#D4A853}100%{stroke:#1F2732}}.st1{animation:st1 6.5s linear infinite both}@keyframes gl1{0%{opacity:0}19.385%{opacity:0}22.462%{opacity:1}39.385%{opacity:.35}93.846%{opacity:.35}100%{opacity:0}}.gl1{animation:gl1 6.5s linear infinite both}.in1{animation:rise 0.7s cubic-bezier(.2,.7,.2,1) 0.13s both}@keyframes st2{0%{stroke:#1F2732}34.154%{stroke:#1F2732}37.231%{stroke:#F6D78E}48%{stroke:#D4A853}93.846%{stroke:#D4A853}100%{stroke:#1F2732}}.st2{animation:st2 6.5s linear infinite both}@keyframes gl2{0%{opacity:0}34.154%{opacity:0}37.231%{opacity:1}54.154%{opacity:.35}93.846%{opacity:.35}100%{opacity:0}}.gl2{animation:gl2 6.5s linear infinite both}.in2{animation:rise 0.7s cubic-bezier(.2,.7,.2,1) 0.21000000000000002s both}@keyframes st3{0%{stroke:#1F2732}48.923%{stroke:#1F2732}52%{stroke:#F6D78E}62.769%{stroke:#D4A853}93.846%{stroke:#D4A853}100%{stroke:#1F2732}}.st3{animation:st3 6.5s linear infinite both}@keyframes gl3{0%{opacity:0}48.923%{opacity:0}52%{opacity:1}68.923%{opacity:.35}93.846%{opacity:.35}100%{opacity:0}}.gl3{animation:gl3 6.5s linear infinite both}.in3{animation:rise 0.7s cubic-bezier(.2,.7,.2,1) 0.29s both}@keyframes st4{0%{stroke:#1F2732}63.692%{stroke:#1F2732}66.769%{stroke:#F6D78E}77.538%{stroke:#D4A853}93.846%{stroke:#D4A853}100%{stroke:#1F2732}}.st4{animation:st4 6.5s linear infinite both}@keyframes gl4{0%{opacity:0}63.692%{opacity:0}66.769%{opacity:1}83.692%{opacity:.35}93.846%{opacity:.35}100%{opacity:0}}.gl4{animation:gl4 6.5s linear infinite both}.in4{animation:rise 0.7s cubic-bezier(.2,.7,.2,1) 0.37s both}@keyframes st5{0%{stroke:#1F2732}78.462%{stroke:#1F2732}81.538%{stroke:#F6D78E}92.308%{stroke:#D4A853}93.846%{stroke:#D4A853}100%{stroke:#1F2732}}.st5{animation:st5 6.5s linear infinite both}@keyframes gl5{0%{opacity:0}78.462%{opacity:0}81.538%{opacity:1}98.462%{opacity:.35}93.846%{opacity:.35}100%{opacity:0}}.gl5{animation:gl5 6.5s linear infinite both}.in5{animation:rise 0.7s cubic-bezier(.2,.7,.2,1) 0.45s both}
+@media (prefers-reduced-motion:reduce){*{animation:none!important}.rm-hide{display:none}}
+</style>
+<defs><filter id="glow" x="-50%" y="-50%" width="200%" height="200%"><feGaussianBlur stdDeviation="3" result="b"/><feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge></filter></defs>
+<rect width="1100" height="200" rx="20" fill="#0A0D12" stroke="#1F2732"/>
+<text class="mono" x="30" y="34" font-size="12.5" letter-spacing="2.5" fill="#8A919E">HOW AN INDEX IS BUILT AND ANSWERED</text>
+<g class="in0">
+<rect class="gl0" x="30" y="58" width="150" height="96" rx="14" fill="rgba(212,168,83,0.14)"/>
+<rect class="st0" x="30" y="58" width="150" height="96" rx="14" fill="none" stroke="#1F2732" stroke-width="1.5"/>
+<text class="mono" x="48" y="86" font-size="12" fill="#D4A853" letter-spacing="1.5">01</text>
+<text class="sans" x="48" y="116" font-size="21" font-weight="600" fill="#E6E8EC">Parse</text>
+<text class="mono" x="48" y="138" font-size="12" fill="#8A919E">tree-sitter</text>
+</g>
+<g class="in1">
+<rect class="gl1" x="208" y="58" width="150" height="96" rx="14" fill="rgba(212,168,83,0.14)"/>
+<rect class="st1" x="208" y="58" width="150" height="96" rx="14" fill="none" stroke="#1F2732" stroke-width="1.5"/>
+<text class="mono" x="226" y="86" font-size="12" fill="#D4A853" letter-spacing="1.5">02</text>
+<text class="sans" x="226" y="116" font-size="21" font-weight="600" fill="#E6E8EC">Store</text>
+<text class="mono" x="226" y="138" font-size="12" fill="#8A919E">SQLite</text>
+</g>
+<g class="in2">
+<rect class="gl2" x="386" y="58" width="150" height="96" rx="14" fill="rgba(212,168,83,0.14)"/>
+<rect class="st2" x="386" y="58" width="150" height="96" rx="14" fill="none" stroke="#1F2732" stroke-width="1.5"/>
+<text class="mono" x="404" y="86" font-size="12" fill="#D4A853" letter-spacing="1.5">03</text>
+<text class="sans" x="404" y="116" font-size="21" font-weight="600" fill="#E6E8EC">Resolve</text>
+<text class="mono" x="404" y="138" font-size="12" fill="#8A919E">imports → calls</text>
+</g>
+<g class="in3">
+<rect class="gl3" x="564" y="58" width="150" height="96" rx="14" fill="rgba(212,168,83,0.14)"/>
+<rect class="st3" x="564" y="58" width="150" height="96" rx="14" fill="none" stroke="#1F2732" stroke-width="1.5"/>
+<text class="mono" x="582" y="86" font-size="12" fill="#D4A853" letter-spacing="1.5">04</text>
+<text class="sans" x="582" y="116" font-size="21" font-weight="600" fill="#E6E8EC">Graph</text>
+<text class="mono" x="582" y="138" font-size="12" fill="#8A919E">petgraph</text>
+</g>
+<g class="in4">
+<rect class="gl4" x="742" y="58" width="150" height="96" rx="14" fill="rgba(212,168,83,0.14)"/>
+<rect class="st4" x="742" y="58" width="150" height="96" rx="14" fill="none" stroke="#1F2732" stroke-width="1.5"/>
+<text class="mono" x="760" y="86" font-size="12" fill="#D4A853" letter-spacing="1.5">05</text>
+<text class="sans" x="760" y="116" font-size="21" font-weight="600" fill="#E6E8EC">Query</text>
+<text class="mono" x="760" y="138" font-size="12" fill="#8A919E">impact · trace</text>
+</g>
+<g class="in5">
+<rect class="gl5" x="920" y="58" width="150" height="96" rx="14" fill="rgba(212,168,83,0.14)"/>
+<rect class="st5" x="920" y="58" width="150" height="96" rx="14" fill="none" stroke="#1F2732" stroke-width="1.5"/>
+<text class="mono" x="938" y="86" font-size="12" fill="#D4A853" letter-spacing="1.5">06</text>
+<text class="sans" x="938" y="116" font-size="21" font-weight="600" fill="#E6E8EC">Serve</text>
+<text class="mono" x="938" y="138" font-size="12" fill="#8A919E">MCP · LSP · CLI</text>
+</g>
+<path d="M105 176H995" stroke="#1A2029" stroke-width="2"/>
+<path class="fill" d="M105 176H995" stroke="#D4A853" stroke-width="2"/>
+<circle cx="105" cy="176" r="4" fill="#0A0D12" stroke="#2B3441" stroke-width="1.5"/><circle cx="283" cy="176" r="4" fill="#0A0D12" stroke="#2B3441" stroke-width="1.5"/><circle cx="461" cy="176" r="4" fill="#0A0D12" stroke="#2B3441" stroke-width="1.5"/><circle cx="639" cy="176" r="4" fill="#0A0D12" stroke="#2B3441" stroke-width="1.5"/><circle cx="817" cy="176" r="4" fill="#0A0D12" stroke="#2B3441" stroke-width="1.5"/><circle cx="995" cy="176" r="4" fill="#0A0D12" stroke="#2B3441" stroke-width="1.5"/>
+<circle class="dot rm-hide" cx="105" cy="176" r="5.5" fill="#F6D78E" filter="url(#glow)"/>
+</svg>
