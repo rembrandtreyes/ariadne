@@ -271,5 +271,41 @@ class Ledger(unittest.TestCase):
         self.assertEqual(self.entries(), [{"run": "private-1", "what": harness.UNPUBLISHED}])
 
 
+class Offline(unittest.TestCase):
+    arm = {"name": "tool", "mcp": {"tool": {"command": "tool", "args": [], "env": {"HOME": "/h"}}}}
+
+    def config(self):
+        import json
+        import tempfile
+
+        with tempfile.TemporaryDirectory() as directory:
+            path, _ = harness.mcp_config(self.arm, "/checkout", directory)
+            with open(path) as handle:
+                return json.load(handle)["mcpServers"]["tool"]["env"]
+
+    def test_an_offline_server_has_no_way_out(self):
+        saved = harness.common.OFFLINE
+        try:
+            harness.common.OFFLINE = True
+            env = self.config()
+            indexer = harness.indexer_env({"HOME": "/h"})
+        finally:
+            harness.common.OFFLINE = saved
+        self.assertEqual(env["HOME"], "/h")
+        for name in ("HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy", "ALL_PROXY", "all_proxy"):
+            self.assertEqual(env[name], harness.CLOSED_PORT, name)
+            self.assertEqual(indexer[name], harness.CLOSED_PORT, name)
+        self.assertEqual(env["NO_PROXY"], "")
+        self.assertEqual(indexer["HOME"], "/h")
+
+    def test_otherwise_a_server_keeps_its_own_environment(self):
+        saved = harness.common.OFFLINE
+        try:
+            harness.common.OFFLINE = False
+            self.assertEqual(self.config(), {"HOME": "/h"})
+        finally:
+            harness.common.OFFLINE = saved
+
+
 if __name__ == "__main__":
     unittest.main()

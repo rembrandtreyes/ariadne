@@ -912,3 +912,32 @@ fn test_readme_check_rules_match_the_code() {
         "README's rule table and `check::RULES` differ"
     );
 }
+
+/// The README's headline on the compiler check names as many repositories
+/// and languages as `bench/oracle/repos.json` measures. It fell behind once,
+/// naming 18 repositories in 7 languages after the check covered 33 in 13.
+#[test]
+fn the_headline_compiler_check_names_every_repository_measured() {
+    let repos: serde_json::Value =
+        serde_json::from_str(&read_repo_file("bench/oracle/repos.json")).expect("repos.json");
+    let repos = repos["repos"].as_array().expect("repos array");
+    let languages: std::collections::HashSet<&str> = repos
+        .iter()
+        .map(|r| r["language"].as_str().expect("language"))
+        .collect();
+    let readme = read_repo_file("README.md");
+    let row = readme
+        .lines()
+        .find(|l| l.starts_with("| Do the call edges agree with a compiler? |"))
+        .expect("the README's headline row on the compiler check");
+    assert!(
+        row.contains(&format!("over {} repositories", repos.len())),
+        "the headline should say `over {} repositories`: {row}",
+        repos.len()
+    );
+    assert!(
+        row.contains(&format!("in all {} languages", languages.len())),
+        "the headline should say `in all {} languages`: {row}",
+        languages.len()
+    );
+}

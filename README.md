@@ -65,7 +65,7 @@ Every figure comes from a committed script over pinned public repositories, and 
 
 | Question | What came out | Rerun |
 |---|---|---|
-| Do the call edges agree with a compiler? | Precision 98.4% to 100% and recall 81.6% to 100% over eighteen repositories in Rust, TypeScript, Python, C, C++, Kotlin and Swift | `bench/oracle/run.sh` ([Accuracy](#accuracy)) |
+| Do the call edges agree with a compiler? | Precision 98.6% to 100% and recall 82.2% to 100% over 33 repositories in all 13 languages, each against its language's compiler or type checker: 13 the resolvers were built against, 20 measured afterwards | `bench/oracle/run.sh` ([Accuracy](#accuracy)) |
 | Does an agent answer "who calls this" questions better with Ariadne? | As accurately as with text search, 0.924 against 0.918, in 3 turns against 9 and 44% of the tokens. Not more accurately | `bench/agent/harness.py gate` ([With a coding agent](#with-a-coding-agent)) |
 | Does an agent leave callers behind when it renames a function? | With Ariadne's tools, none: 0 of 1,200 references over 64 runs. Without them, 3 runs in 32 renamed the definition and nothing else | `bench/agent/edits.py gate` ([Change safety](#change-safety)) |
 | Does `ariadne check` catch a caller that was left behind? | 48 of 48, each left behind alone in an otherwise complete rename (44 on the first run, before the fixes it led to). On the same renames done in full, it named no broken caller in any of 8 | `bench/agent/leftbehind.py run` ([Change safety](#change-safety)) |
@@ -83,7 +83,7 @@ Three open-source code-graph servers lead this field. The table records what eac
 |---|---|---|---|---|
 | Licence | MIT or Apache-2.0 | MIT | MIT | PolyForm Noncommercial |
 | Languages | 13 | 164 languages and file formats | 20+ | 18 |
-| Call resolution uses types | Rust, TypeScript, JavaScript, Python, C, C++, Kotlin, Swift; other languages by scope and import | Yes | Not stated | Yes |
+| Call resolution uses types | Yes, in all 13 languages; in Ruby and PHP, whose source states few types, only where it does | Yes | Not stated | Yes |
 | Installer writes agent config | Yes | Yes | Yes | Yes |
 | File watcher | Yes | Yes | Yes | Yes |
 | Community detection | Yes | Yes | Not stated | Not stated |

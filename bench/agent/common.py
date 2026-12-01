@@ -13,6 +13,10 @@ ROOT = os.path.dirname(os.path.dirname(HERE))
 # and cache. Unset, the published benchmark of this directory.
 HOME = os.path.abspath(os.environ.get("ARIADNE_BENCH_HOME") or HERE)
 PRIVATE = HOME != HERE
+# ARIADNE_BENCH_OFFLINE=1 gives every tool under test (indexers and MCP
+# servers, not the agent) a proxy on a closed port, so none can send the
+# code it reads anywhere. For repositories that are not published.
+OFFLINE = os.environ.get("ARIADNE_BENCH_OFFLINE") == "1"
 CACHE = os.path.join(HOME, ".cache")
 
 
