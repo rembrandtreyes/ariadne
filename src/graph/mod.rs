@@ -3,7 +3,7 @@ pub mod call_chain;
 pub mod circular;
 pub mod traversal;
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{HashMap, HashSet, VecDeque};
 
 use petgraph::graph::{DiGraph, NodeIndex};
 use serde::{Deserialize, Serialize};
@@ -180,25 +180,23 @@ impl DependencyGraph {
         self.graph.edge_count()
     }
 
-    /// Compute the blast radius of a node: all transitively reachable nodes.
+    /// Compute the blast radius of a node: every node reachable from it in
+    /// at most `max_depth` steps, nearest first.
     pub fn blast_radius(&self, start: NodeIndex, max_depth: u32) -> Vec<NodeIndex> {
-        let mut visited = HashSet::new();
-        let mut frontier = vec![(start, 0u32)];
+        // Breadth-first, so a node is met at its shortest distance and one
+        // first seen down a longer path is not cut off by the depth limit.
+        let mut visited = HashSet::from([start]);
+        let mut frontier = VecDeque::from([(start, 0u32)]);
         let mut result = Vec::new();
 
-        while let Some((node, depth)) = frontier.pop() {
-            if depth > max_depth {
+        while let Some((node, depth)) = frontier.pop_front() {
+            if depth >= max_depth {
                 continue;
-            }
-            if !visited.insert(node) {
-                continue;
-            }
-            if node != start {
-                result.push(node);
             }
             for neighbor in self.graph.neighbors(node) {
-                if !visited.contains(&neighbor) {
-                    frontier.push((neighbor, depth + 1));
+                if visited.insert(neighbor) {
+                    result.push(neighbor);
+                    frontier.push_back((neighbor, depth + 1));
                 }
             }
         }
@@ -291,6 +289,56 @@ mod tests {
         // Depth 2 should reach both b and c
         let radius = g.blast_radius(a, 2);
         assert_eq!(radius.len(), 2);
+    }
+
+    #[test]
+    fn blast_radius_follows_a_node_from_its_shortest_path() {
+        // a reaches f in two steps through c, and in three through b and d;
+        // g is one step past f, so three steps from a and inside depth 3,
+        // though four steps down the longer path.
+        let edges = [
+            ('a', 'b'),
+            ('a', 'c'),
+            ('b', 'd'),
+            ('d', 'f'),
+            ('c', 'f'),
+            ('f', 'g'),
+        ];
+        for reversed in [false, true] {
+            let mut g = DependencyGraph::new();
+            let mut idx = HashMap::new();
+            for (k, name) in ["a", "b", "c", "d", "f", "g"].into_iter().enumerate() {
+                idx.insert(
+                    name.chars().next().unwrap(),
+                    g.add_node(make_node(k as u64, name)),
+                );
+            }
+            let mut ordered = edges.to_vec();
+            if reversed {
+                ordered.reverse();
+            }
+            for (from, to) in ordered {
+                g.add_edge(
+                    idx[&from],
+                    idx[&to],
+                    GraphEdge {
+                        kind: EdgeKind::Calls,
+                        weight: 1.0,
+                    },
+                );
+            }
+            let mut reached: Vec<char> = g
+                .blast_radius(idx[&'a'], 3)
+                .into_iter()
+                .map(|n| g.node_data(n).unwrap().name.chars().next().unwrap())
+                .collect();
+            reached.sort_unstable();
+            assert_eq!(
+                reached,
+                vec!['b', 'c', 'd', 'f', 'g'],
+                "reversed: {reversed}"
+            );
+        }
     }
 
     #[test]

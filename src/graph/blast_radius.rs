@@ -1,6 +1,6 @@
 use super::CallGraph;
 use serde::{Deserialize, Serialize};
-use std::collections::HashSet;
+use std::collections::{HashSet, VecDeque};
 
 /// Result of analyzing the blast radius of changing a symbol.
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
@@ -81,12 +81,14 @@ pub fn analyze_blast_radius(
     let mut transitive = Vec::new();
     let mut file_set: HashSet<String> = HashSet::new();
 
-    // BFS traversal of reverse edges (callers of the target)
-    let mut frontier: Vec<(usize, u32)> = vec![(target_idx, 0)];
+    // Breadth-first over reverse edges (callers of the target), so each
+    // dependent is first met, and recorded, at its shortest distance, and
+    // nothing further than `effective_max_depth` calls away is reached.
+    let mut frontier: VecDeque<(usize, u32)> = VecDeque::from([(target_idx, 0)]);
     visited.insert(target_idx);
 
-    while let Some((node_idx, depth)) = frontier.pop() {
-        if depth > effective_max_depth {
+    while let Some((node_idx, depth)) = frontier.pop_front() {
+        if depth >= effective_max_depth {
             continue;
         }
 
@@ -113,7 +115,7 @@ pub fn analyze_blast_radius(
                         transitive.push(affected);
                     }
 
-                    frontier.push((caller_idx, depth + 1));
+                    frontier.push_back((caller_idx, depth + 1));
                 }
             }
         }
