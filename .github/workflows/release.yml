@@ -104,6 +104,7 @@ jobs:
       - name: The release notes are the changelog's section for this version
         run: |
           python3 scripts/release/test_release_notes.py
+          python3 scripts/release/test_update_tap.py
           tag=""
           case "$GITHUB_REF" in refs/tags/v*) tag="--tag $GITHUB_REF_NAME" ;; esac
           python3 scripts/release/release_notes.py $tag > release-notes.md
@@ -198,3 +199,31 @@ jobs:
           files: dist/*
           body_path: notes/release-notes.md
           generate_release_notes: true
+
+  homebrew:
+    name: homebrew tap
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: release
+    runs-on: ubuntu-latest
+    env:
+      # A fine-grained token with write access to OWNER/homebrew-ariadne only.
+      TAP_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: release-files
+          path: dist
+      - name: Put the release's formula in the tap
+        if: env.TAP_TOKEN != ''
+        env:
+          GIT_AUTHOR_NAME: github-actions[bot]
+          GIT_AUTHOR_EMAIL: 41898282+github-actions[bot]@users.noreply.github.com
+          GIT_COMMITTER_NAME: github-actions[bot]
+          GIT_COMMITTER_EMAIL: 41898282+github-actions[bot]@users.noreply.github.com
+        run: |
+          scripts/release/update_tap.sh "${GITHUB_REF_NAME#v}" dist/checksums.txt \
+            "https://x-access-token:${TAP_TOKEN}@github.com/${{ github.repository_owner }}/homebrew-ariadne.git"
+      - name: No tap token
+        if: env.TAP_TOKEN == ''
+        run: echo "::notice::HOMEBREW_TAP_TOKEN is not set, so the Homebrew tap was not updated."
