@@ -455,6 +455,9 @@ pub struct ParseResult {
     /// so graph answers for this file may be incomplete.
     #[serde(default)]
     pub syntax_error_count: usize,
+    /// Line (1-based) of the first ERROR/MISSING node, when there is one.
+    #[serde(default)]
+    pub syntax_error_line: Option<u32>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -478,8 +481,8 @@ impl Language {
     pub fn from_extension(ext: &str) -> Option<Self> {
         match ext {
             "py" => Some(Self::Python),
-            "js" | "jsx" => Some(Self::JavaScript),
-            "ts" | "tsx" => Some(Self::TypeScript),
+            "js" | "jsx" | "mjs" | "cjs" => Some(Self::JavaScript),
+            "ts" | "tsx" | "mts" | "cts" => Some(Self::TypeScript),
             "go" => Some(Self::Go),
             "java" => Some(Self::Java),
             "rs" => Some(Self::Rust),
@@ -499,8 +502,8 @@ impl Language {
     pub fn extensions(&self) -> &[&str] {
         match self {
             Self::Python => &["py"],
-            Self::JavaScript => &["js", "jsx"],
-            Self::TypeScript => &["ts", "tsx"],
+            Self::JavaScript => &["js", "jsx", "mjs", "cjs"],
+            Self::TypeScript => &["ts", "tsx", "mts", "cts"],
             Self::Go => &["go"],
             Self::Java => &["java"],
             Self::Rust => &["rs"],

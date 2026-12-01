@@ -164,6 +164,8 @@ Both ends are indexed, the base from a copy of its files, so the repository is n
 
 Around the findings the report lists the functions the change touches, how many callers each has outside the change, and the tests to run, nearest first. `--format json` and `--format sarif` are for programs; the exit code is 1 on BLOCK, or on WARN as well with `--fail-on warn`.
 
+A test is what the language's runner runs: a `#[test]` function in Rust, a `test…` function of a test module in Python, a `Test…` function of a `_test.go` file, and in JavaScript and TypeScript a function passed to `it`, `test` or `describe` (and their `.each`, `.only`, `.skip`, `.todo` and `.concurrent` forms) in a `*.test.*`, `*.spec.*` or `__tests__/` file, named by its string and nested under its suite (`cart > totals`). A test file the change touches is listed as changed itself, at distance 0. Runners pick tests by file, so every test file the change reaches is in the list: past the nearest 200 tests, by the nearest test of each further file.
+
 How much a BLOCK can be relied on was measured without an agent, on the eight renames of the edit track below. Each rename was made in full; then, one reference at a time, a reference was put back as it was and the verdict asked for:
 
 ```bash

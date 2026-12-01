@@ -15,6 +15,7 @@ pub mod schema_resolution;
 pub mod search_index;
 pub mod service_topology;
 pub mod structure;
+pub mod tsconfig;
 
 use crate::config::RepoConfig;
 use crate::db::Database;
