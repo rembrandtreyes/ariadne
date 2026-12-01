@@ -182,7 +182,7 @@ def prepare(args):
             built = os.path.exists(expand(arm.get("artifact", "{checkout}"), context))
             if not steps or (key in log and log[key]["exit"] == 0 and built and not args.force):
                 continue
-            env = dict(os.environ, **expand(arm.get("index_env", {}), context))
+            env = indexer_env(expand(arm.get("index_env", {}), context))
             total, code, peak, tail = 0.0, 0, 0, ""
             for step in expand(steps, context):
                 code, wall, rss, tail = common.timed(
@@ -246,8 +246,25 @@ def prompt_for(task, repo):
     )
 
 
+# Where an offline tool's network requests go: a port nothing listens on.
+CLOSED_PORT = "http://127.0.0.1:9"
+OFFLINE_ENV = {
+    **{name: CLOSED_PORT for name in ("HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy", "ALL_PROXY", "all_proxy")},
+    "NO_PROXY": "",
+    "no_proxy": "",
+}
+
+
+def indexer_env(index_env):
+    """An indexer's environment: this process's, its arm's, and offline when asked."""
+    return dict(os.environ, **index_env, **(OFFLINE_ENV if common.OFFLINE else {}))
+
+
 def mcp_config(arm, checkout, directory):
     servers = expand(arm.get("mcp", {}), context_for(checkout))
+    if common.OFFLINE:
+        for server in servers.values():
+            server["env"] = {**server.get("env", {}), **OFFLINE_ENV}
     path = os.path.join(directory, f"mcp-{arm['name']}.json")
     with open(path, "w") as handle:
         json.dump({"mcpServers": servers}, handle)

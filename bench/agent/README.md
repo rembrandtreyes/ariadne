@@ -741,9 +741,14 @@ that install its packages for the type checker) and a `tasks.json`. The
 checkouts, compiler indexes, results and agent transcripts all stay in
 that directory. Runs are still counted in this directory's ledger, under
 the shared budget, with the repository and task left out of the entry.
+`ARIADNE_BENCH_OFFLINE=1` gives every tool under test, its indexer and its
+MCP server, a proxy on a closed port, so no tool can send the code it reads
+anywhere; the agent keeps its own connection. Use it for any repository
+whose code should not leave the machine.
 
     export ARIADNE_BENCH_HOME=/path/to/private-bench
     python3 bench/agent/resolved.py propose --repo NAME --fresh   # writes tasks.json
+    export ARIADNE_BENCH_OFFLINE=1
     python3 bench/agent/harness.py prepare --repos NAME --arms grep ariadne
     python3 bench/agent/harness.py run --run-id fresh-1 --arms grep ariadne
 
