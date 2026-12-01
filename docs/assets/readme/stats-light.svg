@@ -4,37 +4,40 @@
 <style>
 .sans{font-family:-apple-system,BlinkMacSystemFont,'Segoe UI','Noto Sans',Helvetica,Arial,sans-serif}.mono{font-family:ui-monospace,SFMono-Regular,'SF Mono',Menlo,Consolas,'Liberation Mono',monospace}.serif{font-family:'Iowan Old Style','Palatino Linotype',Palatino,'Book Antiqua',Georgia,serif}
 .pivot{transform-box:fill-box;transform-origin:center}
-@keyframes rise{from{opacity:0;transform:translateY(12px)}to{opacity:1;transform:none}}
-@keyframes fadein{from{opacity:0}to{opacity:1}}.c0{animation:rise 0.9s cubic-bezier(.2,.7,.2,1) 0.1s both}@keyframes bar0{from{transform:scaleX(0)}to{transform:scaleX(1)}}.bar0{transform-box:fill-box;transform-origin:left center;animation:bar0 1.2s cubic-bezier(.2,.7,.2,1) 0.5s both}.c1{animation:rise 0.9s cubic-bezier(.2,.7,.2,1) 0.22s both}@keyframes bar1{from{transform:scaleX(0)}to{transform:scaleX(1)}}.bar1{transform-box:fill-box;transform-origin:left center;animation:bar1 1.2s cubic-bezier(.2,.7,.2,1) 0.62s both}.c2{animation:rise 0.9s cubic-bezier(.2,.7,.2,1) 0.33999999999999997s both}@keyframes bar2{from{transform:scaleX(0)}to{transform:scaleX(1)}}.bar2{transform-box:fill-box;transform-origin:left center;animation:bar2 1.2s cubic-bezier(.2,.7,.2,1) 0.74s both}.c3{animation:rise 0.9s cubic-bezier(.2,.7,.2,1) 0.45999999999999996s both}@keyframes bar3{from{transform:scaleX(0)}to{transform:scaleX(1)}}.bar3{transform-box:fill-box;transform-origin:left center;animation:bar3 1.2s cubic-bezier(.2,.7,.2,1) 0.86s both}
+@keyframes sh0{0%{opacity:0;transform:translateX(0)}4%{opacity:1;transform:translateX(0)}32%{opacity:1;transform:translateX(145px)}36%{opacity:0;transform:translateX(145px)}100%{opacity:0;transform:translateX(145px)}}.sh0{opacity:0;animation:sh0 5s cubic-bezier(.4,0,.2,1) -5s infinite both}@keyframes sh1{0%{opacity:0;transform:translateX(0)}4%{opacity:1;transform:translateX(0)}32%{opacity:1;transform:translateX(145px)}36%{opacity:0;transform:translateX(145px)}100%{opacity:0;transform:translateX(145px)}}.sh1{opacity:0;animation:sh1 5s cubic-bezier(.4,0,.2,1) -4.55s infinite both}@keyframes sh2{0%{opacity:0;transform:translateX(0)}4%{opacity:1;transform:translateX(0)}32%{opacity:1;transform:translateX(145px)}36%{opacity:0;transform:translateX(145px)}100%{opacity:0;transform:translateX(145px)}}.sh2{opacity:0;animation:sh2 5s cubic-bezier(.4,0,.2,1) -4.1s infinite both}@keyframes sh3{0%{opacity:0;transform:translateX(0)}4%{opacity:1;transform:translateX(0)}32%{opacity:1;transform:translateX(145px)}36%{opacity:0;transform:translateX(145px)}100%{opacity:0;transform:translateX(145px)}}.sh3{opacity:0;animation:sh3 5s cubic-bezier(.4,0,.2,1) -3.65s infinite both}
 @media (prefers-reduced-motion:reduce){*{animation:none!important}.rm-hide{display:none}}
 </style>
-<g class="c0">
+<defs><linearGradient id="shine" x1="0" x2="1"><stop offset="0" stop-color="#fff" stop-opacity="0"/><stop offset=".5" stop-color="#fff" stop-opacity="0.75"/><stop offset="1" stop-color="#fff" stop-opacity="0"/></linearGradient></defs><g>
 <rect x="0.5" y=".5" width="262" height="213" rx="18" fill="#FBFAF6" stroke="#E6E0D4"/>
-<rect class="bar0" x="24" y="26" width="215" height="3" rx="1.5" fill="#A87527"/>
+<rect x="24" y="26" width="215" height="3" rx="1.5" fill="#A87527"/>
+<rect class="sh0 rm-hide" x="24" y="25" width="70" height="5" rx="2.5" fill="url(#shine)"/>
 <text class="sans" x="24" y="90" font-size="40" font-weight="700" fill="#1F2328" letter-spacing="-0.5">98.4–100%</text>
 <text class="sans" x="24" y="125" font-size="15.5" fill="#1F2328">of Ariadne's call edges</text>
 <text class="sans" x="24" y="146" font-size="15.5" fill="#1F2328">confirmed by a compiler</text>
 <text class="mono" x="24" y="184" font-size="12" fill="#57606A">18 repos · 7 languages</text>
 </g>
-<g class="c1">
+<g>
 <rect x="279.5" y=".5" width="262" height="213" rx="18" fill="#FBFAF6" stroke="#E6E0D4"/>
-<rect class="bar1" x="303" y="26" width="215" height="3" rx="1.5" fill="#2563EB"/>
+<rect x="303" y="26" width="215" height="3" rx="1.5" fill="#2563EB"/>
+<rect class="sh1 rm-hide" x="303" y="25" width="70" height="5" rx="2.5" fill="url(#shine)"/>
 <text class="sans" x="303" y="90" font-size="40" font-weight="700" fill="#1F2328" letter-spacing="-0.5">3 vs 9</text>
 <text class="sans" x="303" y="125" font-size="15.5" fill="#1F2328">median turns for an agent</text>
 <text class="sans" x="303" y="146" font-size="15.5" fill="#1F2328">to answer who calls what</text>
 <text class="mono" x="303" y="184" font-size="12" fill="#57606A">44% of tokens · same accuracy</text>
 </g>
-<g class="c2">
+<g>
 <rect x="558.5" y=".5" width="262" height="213" rx="18" fill="#FBFAF6" stroke="#E6E0D4"/>
-<rect class="bar2" x="582" y="26" width="215" height="3" rx="1.5" fill="#1A8F47"/>
+<rect x="582" y="26" width="215" height="3" rx="1.5" fill="#1A8F47"/>
+<rect class="sh2 rm-hide" x="582" y="25" width="70" height="5" rx="2.5" fill="url(#shine)"/>
 <text class="sans" x="582" y="90" font-size="40" font-weight="700" fill="#1F2328" letter-spacing="-0.5">0 of 1,200</text>
 <text class="sans" x="582" y="125" font-size="15.5" fill="#1F2328">references missed when</text>
 <text class="sans" x="582" y="146" font-size="15.5" fill="#1F2328">an agent renames</text>
 <text class="mono" x="582" y="184" font-size="12" fill="#57606A">with the MCP tools · 64 runs</text>
 </g>
-<g class="c3">
+<g>
 <rect x="837.5" y=".5" width="262" height="213" rx="18" fill="#FBFAF6" stroke="#E6E0D4"/>
-<rect class="bar3" x="861" y="26" width="215" height="3" rx="1.5" fill="#D93636"/>
+<rect x="861" y="26" width="215" height="3" rx="1.5" fill="#D93636"/>
+<rect class="sh3 rm-hide" x="861" y="25" width="70" height="5" rx="2.5" fill="url(#shine)"/>
 <text class="sans" x="861" y="90" font-size="40" font-weight="700" fill="#1F2328" letter-spacing="-0.5">48 of 48</text>
 <text class="sans" x="861" y="125" font-size="15.5" fill="#1F2328">callers left behind by a</text>
 <text class="sans" x="861" y="146" font-size="15.5" fill="#1F2328">rename, blocked</text>

@@ -4,50 +4,49 @@
 <style>
 .sans{font-family:-apple-system,BlinkMacSystemFont,'Segoe UI','Noto Sans',Helvetica,Arial,sans-serif}.mono{font-family:ui-monospace,SFMono-Regular,'SF Mono',Menlo,Consolas,'Liberation Mono',monospace}.serif{font-family:'Iowan Old Style','Palatino Linotype',Palatino,'Book Antiqua',Georgia,serif}
 .pivot{transform-box:fill-box;transform-origin:center}
-@keyframes rise{from{opacity:0;transform:translateY(12px)}to{opacity:1;transform:none}}
-@keyframes fadein{from{opacity:0}to{opacity:1}}.l0{animation:rise 0.6s cubic-bezier(.2,.7,.2,1) 0.05s both}.l1{animation:rise 0.6s cubic-bezier(.2,.7,.2,1) 0.1s both}.l2{animation:rise 0.6s cubic-bezier(.2,.7,.2,1) 0.15000000000000002s both}.l3{animation:rise 0.6s cubic-bezier(.2,.7,.2,1) 0.2s both}.l4{animation:rise 0.6s cubic-bezier(.2,.7,.2,1) 0.25s both}.l5{animation:rise 0.6s cubic-bezier(.2,.7,.2,1) 0.3s both}.l6{animation:rise 0.6s cubic-bezier(.2,.7,.2,1) 0.35000000000000003s both}.l7{animation:rise 0.6s cubic-bezier(.2,.7,.2,1) 0.4s both}.l8{animation:rise 0.6s cubic-bezier(.2,.7,.2,1) 0.45s both}.l9{animation:rise 0.6s cubic-bezier(.2,.7,.2,1) 0.5s both}.l10{animation:rise 0.6s cubic-bezier(.2,.7,.2,1) 0.55s both}.l11{animation:rise 0.6s cubic-bezier(.2,.7,.2,1) 0.6000000000000001s both}.l12{animation:rise 0.6s cubic-bezier(.2,.7,.2,1) 0.6500000000000001s both}.l13{animation:rise 0.6s cubic-bezier(.2,.7,.2,1) 0.7000000000000001s both}
+@keyframes hl0{0%{opacity:0;transform:scale(1)}4.286%{opacity:0;transform:scale(1)}5%{opacity:.7;transform:scale(1)}20%{opacity:0;transform:scale(2.8)}100%{opacity:0;transform:scale(2.8)}}.hl0{opacity:0;animation:hl0 7s ease-out infinite both}@keyframes hl1{0%{opacity:0;transform:scale(1)}8.571%{opacity:0;transform:scale(1)}9.286%{opacity:.7;transform:scale(1)}24.286%{opacity:0;transform:scale(2.8)}100%{opacity:0;transform:scale(2.8)}}.hl1{opacity:0;animation:hl1 7s ease-out infinite both}@keyframes hl2{0%{opacity:0;transform:scale(1)}12.857%{opacity:0;transform:scale(1)}13.571%{opacity:.7;transform:scale(1)}28.571%{opacity:0;transform:scale(2.8)}100%{opacity:0;transform:scale(2.8)}}.hl2{opacity:0;animation:hl2 7s ease-out infinite both}@keyframes hl3{0%{opacity:0;transform:scale(1)}17.143%{opacity:0;transform:scale(1)}17.857%{opacity:.7;transform:scale(1)}32.857%{opacity:0;transform:scale(2.8)}100%{opacity:0;transform:scale(2.8)}}.hl3{opacity:0;animation:hl3 7s ease-out infinite both}@keyframes hl4{0%{opacity:0;transform:scale(1)}21.429%{opacity:0;transform:scale(1)}22.143%{opacity:.7;transform:scale(1)}37.143%{opacity:0;transform:scale(2.8)}100%{opacity:0;transform:scale(2.8)}}.hl4{opacity:0;animation:hl4 7s ease-out infinite both}@keyframes hl5{0%{opacity:0;transform:scale(1)}25.714%{opacity:0;transform:scale(1)}26.429%{opacity:.7;transform:scale(1)}41.429%{opacity:0;transform:scale(2.8)}100%{opacity:0;transform:scale(2.8)}}.hl5{opacity:0;animation:hl5 7s ease-out infinite both}@keyframes hl6{0%{opacity:0;transform:scale(1)}30%{opacity:0;transform:scale(1)}30.714%{opacity:.7;transform:scale(1)}45.714%{opacity:0;transform:scale(2.8)}100%{opacity:0;transform:scale(2.8)}}.hl6{opacity:0;animation:hl6 7s ease-out infinite both}@keyframes hl7{0%{opacity:0;transform:scale(1)}34.286%{opacity:0;transform:scale(1)}35%{opacity:.7;transform:scale(1)}50%{opacity:0;transform:scale(2.8)}100%{opacity:0;transform:scale(2.8)}}.hl7{opacity:0;animation:hl7 7s ease-out infinite both}@keyframes hl8{0%{opacity:0;transform:scale(1)}38.571%{opacity:0;transform:scale(1)}39.286%{opacity:.7;transform:scale(1)}54.286%{opacity:0;transform:scale(2.8)}100%{opacity:0;transform:scale(2.8)}}.hl8{opacity:0;animation:hl8 7s ease-out infinite both}@keyframes hl9{0%{opacity:0;transform:scale(1)}42.857%{opacity:0;transform:scale(1)}43.571%{opacity:.7;transform:scale(1)}58.571%{opacity:0;transform:scale(2.8)}100%{opacity:0;transform:scale(2.8)}}.hl9{opacity:0;animation:hl9 7s ease-out infinite both}@keyframes hl10{0%{opacity:0;transform:scale(1)}47.143%{opacity:0;transform:scale(1)}47.857%{opacity:.7;transform:scale(1)}62.857%{opacity:0;transform:scale(2.8)}100%{opacity:0;transform:scale(2.8)}}.hl10{opacity:0;animation:hl10 7s ease-out infinite both}@keyframes hl11{0%{opacity:0;transform:scale(1)}51.429%{opacity:0;transform:scale(1)}52.143%{opacity:.7;transform:scale(1)}67.143%{opacity:0;transform:scale(2.8)}100%{opacity:0;transform:scale(2.8)}}.hl11{opacity:0;animation:hl11 7s ease-out infinite both}@keyframes hl12{0%{opacity:0;transform:scale(1)}55.714%{opacity:0;transform:scale(1)}56.429%{opacity:.7;transform:scale(1)}71.429%{opacity:0;transform:scale(2.8)}100%{opacity:0;transform:scale(2.8)}}.hl12{opacity:0;animation:hl12 7s ease-out infinite both}
 @media (prefers-reduced-motion:reduce){*{animation:none!important}.rm-hide{display:none}}
 </style>
-<g class="l0"><rect x="184.2" y="10" width="82.8" height="44" rx="22" fill="#131922" stroke="#1F2732" />
-<circle cx="206.2" cy="32" r="6" fill="#DEA584"/>
+<g><rect x="184.2" y="10" width="82.8" height="44" rx="22" fill="#131922" stroke="#1F2732" />
+<circle class="hl0 pivot rm-hide" cx="206.2" cy="32" r="6" fill="none" stroke="#DEA584" stroke-width="1.5"/><circle cx="206.2" cy="32" r="6" fill="#DEA584"/>
 <text class="sans" x="220.2" y="38" font-size="16" font-weight="600" fill="#E6E8EC">Rust</text></g>
-<g class="l1"><rect x="277" y="10" width="138" height="44" rx="22" fill="#131922" stroke="#1F2732" />
-<circle cx="299" cy="32" r="6" fill="#3178C6"/>
+<g><rect x="277" y="10" width="138" height="44" rx="22" fill="#131922" stroke="#1F2732" />
+<circle class="hl1 pivot rm-hide" cx="299" cy="32" r="6" fill="none" stroke="#3178C6" stroke-width="1.5"/><circle cx="299" cy="32" r="6" fill="#3178C6"/>
 <text class="sans" x="313" y="38" font-size="16" font-weight="600" fill="#E6E8EC">TypeScript</text></g>
-<g class="l2"><rect x="425" y="10" width="138" height="44" rx="22" fill="#131922" stroke="#1F2732" />
-<circle cx="447" cy="32" r="6" fill="#F1E05A"/>
+<g><rect x="425" y="10" width="138" height="44" rx="22" fill="#131922" stroke="#1F2732" />
+<circle class="hl2 pivot rm-hide" cx="447" cy="32" r="6" fill="none" stroke="#F1E05A" stroke-width="1.5"/><circle cx="447" cy="32" r="6" fill="#F1E05A"/>
 <text class="sans" x="461" y="38" font-size="16" font-weight="600" fill="#E6E8EC">JavaScript</text></g>
-<g class="l3"><rect x="573" y="10" width="101.2" height="44" rx="22" fill="#131922" stroke="#1F2732" />
-<circle cx="595" cy="32" r="6" fill="#3572A5"/>
+<g><rect x="573" y="10" width="101.2" height="44" rx="22" fill="#131922" stroke="#1F2732" />
+<circle class="hl3 pivot rm-hide" cx="595" cy="32" r="6" fill="none" stroke="#3572A5" stroke-width="1.5"/><circle cx="595" cy="32" r="6" fill="#3572A5"/>
 <text class="sans" x="609" y="38" font-size="16" font-weight="600" fill="#E6E8EC">Python</text></g>
-<g class="l4"><rect x="684.2" y="10" width="64.4" height="44" rx="22" fill="#131922" stroke="#1F2732" />
-<circle cx="706.2" cy="32" r="6" fill="#00ADD8"/>
+<g><rect x="684.2" y="10" width="64.4" height="44" rx="22" fill="#131922" stroke="#1F2732" />
+<circle class="hl4 pivot rm-hide" cx="706.2" cy="32" r="6" fill="none" stroke="#00ADD8" stroke-width="1.5"/><circle cx="706.2" cy="32" r="6" fill="#00ADD8"/>
 <text class="sans" x="720.2" y="38" font-size="16" font-weight="600" fill="#E6E8EC">Go</text></g>
-<g class="l5"><rect x="758.6" y="10" width="82.8" height="44" rx="22" fill="#131922" stroke="#1F2732" />
-<circle cx="780.6" cy="32" r="6" fill="#B07219"/>
+<g><rect x="758.6" y="10" width="82.8" height="44" rx="22" fill="#131922" stroke="#1F2732" />
+<circle class="hl5 pivot rm-hide" cx="780.6" cy="32" r="6" fill="none" stroke="#B07219" stroke-width="1.5"/><circle cx="780.6" cy="32" r="6" fill="#B07219"/>
 <text class="sans" x="794.6" y="38" font-size="16" font-weight="600" fill="#E6E8EC">Java</text></g>
-<g class="l6"><rect x="851.4" y="10" width="64.4" height="44" rx="22" fill="#131922" stroke="#1F2732" />
-<circle cx="873.4" cy="32" r="6" fill="#178600"/>
+<g><rect x="851.4" y="10" width="64.4" height="44" rx="22" fill="#131922" stroke="#1F2732" />
+<circle class="hl6 pivot rm-hide" cx="873.4" cy="32" r="6" fill="none" stroke="#178600" stroke-width="1.5"/><circle cx="873.4" cy="32" r="6" fill="#178600"/>
 <text class="sans" x="887.4" y="38" font-size="16" font-weight="600" fill="#E6E8EC">C#</text></g>
-<g class="l7"><rect x="178.4" y="66" width="82.8" height="44" rx="22" fill="#131922" stroke="#1F2732" />
-<circle cx="200.4" cy="88" r="6" fill="#CC342D"/>
+<g><rect x="178.4" y="66" width="82.8" height="44" rx="22" fill="#131922" stroke="#1F2732" />
+<circle class="hl7 pivot rm-hide" cx="200.4" cy="88" r="6" fill="none" stroke="#CC342D" stroke-width="1.5"/><circle cx="200.4" cy="88" r="6" fill="#CC342D"/>
 <text class="sans" x="214.4" y="94" font-size="16" font-weight="600" fill="#E6E8EC">Ruby</text></g>
-<g class="l8"><rect x="271.2" y="66" width="73.6" height="44" rx="22" fill="#131922" stroke="#1F2732" />
-<circle cx="293.2" cy="88" r="6" fill="#4F5D95"/>
+<g><rect x="271.2" y="66" width="73.6" height="44" rx="22" fill="#131922" stroke="#1F2732" />
+<circle class="hl8 pivot rm-hide" cx="293.2" cy="88" r="6" fill="none" stroke="#4F5D95" stroke-width="1.5"/><circle cx="293.2" cy="88" r="6" fill="#4F5D95"/>
 <text class="sans" x="307.2" y="94" font-size="16" font-weight="600" fill="#E6E8EC">PHP</text></g>
-<g class="l9"><rect x="354.8" y="66" width="55.2" height="44" rx="22" fill="#131922" stroke="#1F2732" />
-<circle cx="376.8" cy="88" r="6" fill="#A8B9CC"/>
+<g><rect x="354.8" y="66" width="55.2" height="44" rx="22" fill="#131922" stroke="#1F2732" />
+<circle class="hl9 pivot rm-hide" cx="376.8" cy="88" r="6" fill="none" stroke="#A8B9CC" stroke-width="1.5"/><circle cx="376.8" cy="88" r="6" fill="#A8B9CC"/>
 <text class="sans" x="390.8" y="94" font-size="16" font-weight="600" fill="#E6E8EC">C</text></g>
-<g class="l10"><rect x="420" y="66" width="73.6" height="44" rx="22" fill="#131922" stroke="#1F2732" />
-<circle cx="442" cy="88" r="6" fill="#F34B7D"/>
+<g><rect x="420" y="66" width="73.6" height="44" rx="22" fill="#131922" stroke="#1F2732" />
+<circle class="hl10 pivot rm-hide" cx="442" cy="88" r="6" fill="none" stroke="#F34B7D" stroke-width="1.5"/><circle cx="442" cy="88" r="6" fill="#F34B7D"/>
 <text class="sans" x="456" y="94" font-size="16" font-weight="600" fill="#E6E8EC">C++</text></g>
-<g class="l11"><rect x="503.6" y="66" width="101.2" height="44" rx="22" fill="#131922" stroke="#1F2732" />
-<circle cx="525.6" cy="88" r="6" fill="#A97BFF"/>
+<g><rect x="503.6" y="66" width="101.2" height="44" rx="22" fill="#131922" stroke="#1F2732" />
+<circle class="hl11 pivot rm-hide" cx="525.6" cy="88" r="6" fill="none" stroke="#A97BFF" stroke-width="1.5"/><circle cx="525.6" cy="88" r="6" fill="#A97BFF"/>
 <text class="sans" x="539.6" y="94" font-size="16" font-weight="600" fill="#E6E8EC">Kotlin</text></g>
-<g class="l12"><rect x="614.8" y="66" width="92" height="44" rx="22" fill="#131922" stroke="#1F2732" />
-<circle cx="636.8" cy="88" r="6" fill="#F05138"/>
+<g><rect x="614.8" y="66" width="92" height="44" rx="22" fill="#131922" stroke="#1F2732" />
+<circle class="hl12 pivot rm-hide" cx="636.8" cy="88" r="6" fill="none" stroke="#F05138" stroke-width="1.5"/><circle cx="636.8" cy="88" r="6" fill="#F05138"/>
 <text class="sans" x="650.8" y="94" font-size="16" font-weight="600" fill="#E6E8EC">Swift</text></g>
-<g class="l13"><rect x="716.8" y="66" width="204.8" height="44" rx="22" fill="none" stroke="#2B3441" stroke-dasharray="4 4"/>
+<g><rect x="716.8" y="66" width="204.8" height="44" rx="22" fill="none" stroke="#2B3441" stroke-dasharray="4 4"/>
 
 <text class="sans" x="731.8" y="94" font-size="16" font-weight="400" fill="#8A919E">+ your own, as WASM</text></g>
 </svg>

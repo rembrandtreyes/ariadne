@@ -8,6 +8,12 @@
 // for readers who ask for reduced motion. Numbers and terminal text live in
 // this file: change them here and rerun, never edit the SVGs by hand.
 //
+// One rule keeps them robust: the still frame is the whole picture. Base
+// styles show every word and node, so a renderer that does not animate, a
+// reader who asked for less motion, or an image first painted mid-scroll
+// sees it complete; and each loop starts (by a negative delay) at the
+// moment its picture is finished. Only decoration starts out hidden.
+//
 // The terminal text is what `ariadne check` printed on a three-file Python
 // repository (billing/tax.py, billing/report.py, tests/test_report.py) with
 // `tax_for` renamed to `compute_tax` in its definition only, then with the
@@ -91,9 +97,6 @@ ${body}
 `;
 }
 
-const rise = `@keyframes rise{from{opacity:0;transform:translateY(12px)}to{opacity:1;transform:none}}
-@keyframes fadein{from{opacity:0}to{opacity:1}}`;
-const riseAt = (delay, dur = 0.9) => `animation:rise ${dur}s cubic-bezier(.2,.7,.2,1) ${delay}s both`;
 
 // ---------------------------------------------------------------------------
 // Hero: the wordmark, and a thread drawn through a labyrinth
@@ -162,6 +165,7 @@ function hero(theme) {
   const d = `M${start.join(' ')} ${segs.map((s) => s.d).join(' ')}`;
 
   const drawOn = 0.6, drawOff = 6.4, fadeOut = 8.7;
+  const S = drawOff + 0.05; // the loop starts with the thread drawn
   const tAt = (len) => drawOn + (len / L) * (drawOff - drawOn);
   const pointAt = (len) => {
     let acc = 0;
@@ -203,7 +207,7 @@ function hero(theme) {
   spark.push([drawOff + 0.5, `opacity:0;transform:translate(${n3(end[0])}px,${n3(end[1])}px)`]);
   spark.push([T, `opacity:0;transform:translate(${n3(end[0])}px,${n3(end[1])}px)`]);
 
-  let css = rise;
+  let css = '';
   css += keyframes('thread', T, [
     [0, `stroke-dashoffset:${n3(L)};opacity:1`],
     [drawOn, `stroke-dashoffset:${n3(L)};opacity:1`],
@@ -212,30 +216,29 @@ function hero(theme) {
     [fadeOut + 0.8, 'stroke-dashoffset:0;opacity:0'],
     [T, `stroke-dashoffset:0;opacity:0`],
   ]);
-  css += `.thread{stroke-dasharray:${n3(L)} ${n3(L + 10)};animation:thread ${T}s linear infinite both}`;
-  css += keyframes('spark', T, spark) + `.spark{animation:spark ${T}s linear infinite both}`;
+  css += `.thread{stroke-dasharray:${n3(L)} ${n3(L + 10)};animation:thread ${T}s linear ${-S}s infinite both}`;
+  css += keyframes('spark', T, spark) + `.spark{animation:spark ${T}s linear ${-S}s infinite both}`;
   doors.forEach(([, , len], k) => {
     const t = tAt(len);
     css += keyframes(`door${k}`, T, [
       [0, `fill:${p.wall};r:4px`], [t - 0.05, `fill:${p.wall};r:4px`], [t + 0.15, `fill:${p.goldHi};r:6px`],
       [t + 0.6, `fill:${p.gold};r:5px`], [fadeOut, `fill:${p.gold};r:5px`], [fadeOut + 0.8, `fill:${p.wall};r:4px`], [T, `fill:${p.wall};r:4px`],
     ]);
-    css += `.door${k}{animation:door${k} ${T}s linear infinite both}`;
+    css += `.door${k}{animation:door${k} ${T}s linear ${-S}s infinite both}`;
   });
   css += keyframes('core', T, [
     [0, `fill:${p.bg}`], [drawOff - 0.05, `fill:${p.bg}`], [drawOff + 0.2, `fill:${p.goldHi}`],
     [fadeOut, `fill:${p.gold}`], [fadeOut + 0.8, `fill:${p.bg}`], [T, `fill:${p.bg}`],
-  ]) + `.core{animation:core ${T}s linear infinite both}`;
+  ]) + `.core{animation:core ${T}s linear ${-S}s infinite both}`;
   css += keyframes('pulse', T, [
     [0, 'opacity:0;transform:scale(1)'], [drawOff, 'opacity:0;transform:scale(1)'], [drawOff + 0.05, 'opacity:.9;transform:scale(1)'],
     [drawOff + 1.6, 'opacity:0;transform:scale(5)'], [T, 'opacity:0;transform:scale(5)'],
-  ]) + `.pulse{animation:pulse ${T}s cubic-bezier(.1,.6,.3,1) infinite both}`;
+  ]) + `.pulse{animation:pulse ${T}s cubic-bezier(.1,.6,.3,1) ${-S}s infinite both}`;
   css += keyframes('pulse2', T, [
     [0, 'opacity:0;transform:scale(1)'], [drawOff + 0.35, 'opacity:0;transform:scale(1)'], [drawOff + 0.4, 'opacity:.6;transform:scale(1)'],
     [drawOff + 2.2, 'opacity:0;transform:scale(7)'], [T, 'opacity:0;transform:scale(7)'],
-  ]) + `.pulse2{animation:pulse2 ${T}s cubic-bezier(.1,.6,.3,1) infinite both}`;
-  css += `.e1{${riseAt(0.05)}}.e2{${riseAt(0.2)}}.e3{${riseAt(0.45)}}.e4{${riseAt(0.6)}}.e5{${riseAt(0.8)}}.e6{${riseAt(0.9)}}.e7{${riseAt(1.0)}}`;
-  css += `@media (prefers-reduced-motion:reduce){.thread{stroke-dasharray:none}.core{fill:${p.gold}}}`;
+  ]) + `.pulse2{animation:pulse2 ${T}s cubic-bezier(.1,.6,.3,1) ${-S}s infinite both}`;
+  css += '.spark,.pulse,.pulse2{opacity:0}';
 
   // Chips under the tagline.
   const chips = [
@@ -247,7 +250,7 @@ function hero(theme) {
   const chipSvg = chips.map((parts, k) => {
     const text = parts.map(([s]) => s).join('');
     const w = text.length * 9 + 30;
-    const out = `<g class="e${5 + k}"><rect x="${cx0}" y="330" width="${w}" height="34" rx="17" fill="${p.card}" stroke="${p.border}"/>
+    const out = `<g><rect x="${cx0}" y="330" width="${w}" height="34" rx="17" fill="${p.card}" stroke="${p.border}"/>
 <text class="mono" x="${cx0 + 15}" y="352" font-size="15" textLength="${text.length * 9}" lengthAdjust="spacingAndGlyphs">${parts.map(([s, c]) => `<tspan fill="${c}">${esc(s)}</tspan>`).join('')}</text></g>`;
     cx0 += w + 10;
     return out;
@@ -267,15 +270,15 @@ function hero(theme) {
 <g fill="none" stroke="${p.wall}" stroke-width="3" stroke-linecap="round">${walls.join('')}</g>
 <circle cx="${cx}" cy="${cy}" r="204" fill="none" stroke="${p.wallSoft}" stroke-width="1.5" stroke-dasharray="2 9"/>
 <g fill="none" stroke="url(#gold)" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round" filter="url(#glow)"><path class="thread" d="${d}"/></g>
-${doors.map(([x, y], k) => `<circle class="door${k}" cx="${n3(x)}" cy="${n3(y)}" r="4" fill="${p.wall}"/>`).join('')}
+${doors.map(([x, y], k) => `<circle class="door${k}" cx="${n3(x)}" cy="${n3(y)}" r="5" fill="${p.gold}"/>`).join('')}
 <circle class="pulse pivot rm-hide" cx="${cx}" cy="${cy}" r="12" fill="none" stroke="${p.gold}" stroke-width="2"/>
 <circle class="pulse2 pivot rm-hide" cx="${cx}" cy="${cy}" r="12" fill="none" stroke="${p.gold}" stroke-width="1"/>
-<circle class="core" cx="${cx}" cy="${cy}" r="12" fill="${p.bg}" stroke="${p.gold}" stroke-width="2.5"/>
+<circle class="core" cx="${cx}" cy="${cy}" r="12" fill="${p.gold}" stroke="${p.gold}" stroke-width="2.5"/>
 <circle class="spark rm-hide" r="4.5" fill="${p.goldHi}" filter="url(#glow)"/>
-<text class="mono e1" x="94" y="128" font-size="15" letter-spacing="3.5" fill="${p.gold}">CODE GRAPH FOR AI CODING AGENTS</text>
-<text class="serif e2" x="86" y="222" font-size="112" fill="${p.text}" letter-spacing="-1">Ariadne</text>
-<text class="sans e3" x="92" y="284" font-size="26" fill="${p.text}" font-weight="500">The thread through the labyrinth.</text>
-<text class="sans e4" x="92" y="316" font-size="21" fill="${p.muted}">Know what a change touches before it lands.</text>
+<text class="mono" x="94" y="128" font-size="15" letter-spacing="3.5" fill="${p.gold}">CODE GRAPH FOR AI CODING AGENTS</text>
+<text class="serif" x="86" y="222" font-size="112" fill="${p.text}" letter-spacing="-1">Ariadne</text>
+<text class="sans" x="92" y="284" font-size="26" fill="${p.text}" font-weight="500">The thread through the labyrinth.</text>
+<text class="sans" x="92" y="316" font-size="21" fill="${p.muted}">Know what a change touches before it lands.</text>
 ${chipSvg}
 </g>
 <rect x=".5" y=".5" width="${W - 1}" height="${H - 1}" rx="22" fill="none" stroke="${p.border}"/>`;
@@ -358,6 +361,7 @@ function terminal() {
   const H = Math.ceil(top + lines * LH + 30);
   const c = TERM;
   let css = '';
+  const S = 4.2; // the loop starts with the BLOCK verdict on screen
   const parts = [];
   let uid = 0;
 
@@ -375,17 +379,17 @@ function terminal() {
     const k = uid++;
     const x0 = padX + promptText.length * CW;
     const typeTo = typeFrom + cmd.length * 0.045;
-    css += showBetween(`ln${k}`, T, on, off, 0.15) + `.ln${k}{animation:ln${k} ${T}s linear infinite both}`;
+    css += showBetween(`ln${k}`, T, on, off, 0.15) + `.ln${k}{${sceneCls.includes('sceneB') ? 'opacity:0;' : ''}animation:ln${k} ${T}s linear ${-S}s infinite both}`;
     css += keyframes(`cv${k}`, T, [
       [0, 'transform:scaleX(1)'], [typeFrom, `transform:scaleX(1);animation-timing-function:steps(${cmd.length},end)`],
       [typeTo, 'transform:scaleX(0)'], [T, 'transform:scaleX(0)'],
-    ]) + `.cv${k}{transform-box:fill-box;transform-origin:right center;animation:cv${k} ${T}s linear infinite both}`;
+    ]) + `.cv${k}{transform:scaleX(0);transform-box:fill-box;transform-origin:right center;animation:cv${k} ${T}s linear ${-S}s infinite both}`;
     css += keyframes(`cu${k}`, T, [
       [0, 'opacity:0;transform:translateX(0)'], [on, 'opacity:1;transform:translateX(0)'],
       [typeFrom, `opacity:1;transform:translateX(0);animation-timing-function:steps(${cmd.length},end)`],
       [typeTo, `opacity:1;transform:translateX(${cmd.length * CW}px)`],
       [typeTo + 0.25, `opacity:0;transform:translateX(${cmd.length * CW}px)`], [T, `opacity:0;transform:translateX(${cmd.length * CW}px)`],
-    ]) + `.cu${k}{animation:cu${k} ${T}s linear infinite both}`;
+    ]) + `.cu${k}{opacity:0;animation:cu${k} ${T}s linear ${-S}s infinite both}`;
     parts.push(`<g class="ln${k} ${sceneCls}">
 ${textLine([['~/shop', c.blue], [' $ ', c.gold], [cmd, c.text]], padX, y)}
 <rect class="cv${k} rm-hide" x="${x0 - 1}" y="${n3(y - FS)}" width="${cmd.length * CW + 2}" height="${LH}" fill="${c.bg}"/>
@@ -401,7 +405,7 @@ ${textLine([['~/shop', c.blue], [' $ ', c.gold], [cmd, c.text]], padX, y)}
       if (lead) spans[0][0] = spans[0][0].slice(lead);
       const k = uid++;
       const on = from + (i === 0 ? 0 : 0.35 + i * 0.05);
-      css += showBetween(`ln${k}`, T, on, off, 0.12) + `.ln${k}{animation:ln${k} ${T}s linear infinite both}`;
+      css += showBetween(`ln${k}`, T, on, off, 0.12) + `.ln${k}{${sceneCls.includes('sceneB') ? 'opacity:0;' : ''}animation:ln${k} ${T}s linear ${-S}s infinite both}`;
       const s = textLine(spans, padX + lead * CW, top + (row0 + i) * LH, `ln${k} ${sceneCls}`);
       if (s) parts.push(s);
     });
@@ -425,7 +429,7 @@ ${textLine([['~/shop', c.blue], [' $ ', c.gold], [cmd, c.text]], padX, y)}
     css += keyframes(`bd${k}`, T, [
       [0, 'opacity:0;transform:scale(.6)'], [on, 'opacity:0;transform:scale(.6)'], [on + 0.18, 'opacity:1;transform:scale(1.12)'],
       [on + 0.35, 'opacity:1;transform:scale(1)'], [off, 'opacity:1;transform:scale(1)'], [off + 0.2, 'opacity:0;transform:scale(1)'], [T, 'opacity:0'],
-    ]) + `.bd${k}{animation:bd${k} ${T}s ease-out infinite both}`;
+    ]) + `.bd${k}{${cls ? 'opacity:0;' : ''}animation:bd${k} ${T}s ease-out ${-S}s infinite both}`;
     return `<g class="bd${k} pivot ${cls}"><rect x="${W - 20 - w}" y="9" width="${w}" height="24" rx="12" fill="${col}" fill-opacity=".14" stroke="${col}" stroke-opacity=".55"/>
 <circle cx="${W - 20 - w + 14}" cy="21" r="4" fill="${col}"/>
 <text class="mono" x="${W - 20 - w + 25}" y="25.5" font-size="13" font-weight="700" fill="${col}" textLength="${label.length * 8.4 - 4}" lengthAdjust="spacingAndGlyphs">${label}</text></g>`;
@@ -433,7 +437,6 @@ ${textLine([['~/shop', c.blue], [' $ ', c.gold], [cmd, c.text]], padX, y)}
   const verdictA = aTyped + 0.45;
   const verdictB = bTyped + 0.45;
 
-  css += `@media (prefers-reduced-motion:reduce){.sceneA{opacity:1}}`;
 
   const body = `<defs><clipPath id="win"><rect width="${W}" height="${H}" rx="14"/></clipPath></defs>
 <g clip-path="url(#win)">
@@ -486,7 +489,8 @@ function blast(theme) {
 
   const tLevel = (l) => 0.5 + l * 1.05; // when ring l lights
   const off = 7.6;
-  let css = rise;
+  const S = 6.0; // the loop starts with every node lit
+  let css = '';
 
   const edgeSvg = edges.map(([a, b], k) => {
     const A = nodes[a], B = nodes[b];
@@ -498,7 +502,7 @@ function blast(theme) {
     css += keyframes(`ed${k}`, T, [
       [0, `stroke-dashoffset:${n3(len)};opacity:1`], [t0, `stroke-dashoffset:${n3(len)};opacity:1`], [t1, 'stroke-dashoffset:0;opacity:1'],
       [off, 'stroke-dashoffset:0;opacity:1'], [off + 0.6, 'stroke-dashoffset:0;opacity:0'], [T, `stroke-dashoffset:${n3(len)};opacity:0`],
-    ]) + `.ed${k}{stroke-dasharray:${n3(len)} ${n3(len)};animation:ed${k} ${T}s cubic-bezier(.4,0,.2,1) infinite both}`;
+    ]) + `.ed${k}{stroke-dasharray:${n3(len)} ${n3(len)};animation:ed${k} ${T}s cubic-bezier(.4,0,.2,1) ${-S}s infinite both}`;
     const kind = nodes[b].kind;
     return `<path d="M${x1} ${y1}C${mx} ${y1} ${mx} ${y2} ${x2} ${y2}" stroke="${p.wallSoft}" stroke-width="2" fill="none"/>
 <path class="ed${k}" d="${d}" stroke="${col[kind]}" stroke-width="2.2" fill="none" stroke-linecap="round"/>`;
@@ -510,7 +514,7 @@ function blast(theme) {
     css += keyframes(`nd${k}`, T, [
       [0, `opacity:.35;transform:scale(.96)`], [t, `opacity:.35;transform:scale(.96)`], [t + 0.15, 'opacity:1;transform:scale(1.06)'],
       [t + 0.4, 'opacity:1;transform:scale(1)'], [off, 'opacity:1;transform:scale(1)'], [off + 0.6, 'opacity:.35;transform:scale(.96)'], [T, 'opacity:.35;transform:scale(.96)'],
-    ]) + `.nd${k}{animation:nd${k} ${T}s ease-out infinite both}`;
+    ]) + `.nd${k}{animation:nd${k} ${T}s ease-out ${-S}s infinite both}`;
     const x = n.x - n.w / 2, y = n.y - NH / 2;
     const icon = n.kind === 'test'
       ? `<path d="M${x + 15} ${n.y - 1}l4 4 7-8" stroke="${c}" stroke-width="2.4" fill="none" stroke-linecap="round" stroke-linejoin="round"/>`
@@ -528,19 +532,17 @@ ${icon}
   const P = nodes.plural;
   css += keyframes('ripple', T, [
     [0, 'opacity:0;transform:scale(.4)'], [0.3, 'opacity:.55;transform:scale(.4)'], [3.6, 'opacity:0;transform:scale(6)'], [T, 'opacity:0;transform:scale(6)'],
-  ]) + `.ripple{animation:ripple ${T}s cubic-bezier(.2,.6,.3,1) infinite both}`;
+  ]) + `.ripple{opacity:0;animation:ripple ${T}s cubic-bezier(.2,.6,.3,1) ${-S}s infinite both}`;
 
   const tiers = [
     [380, 'WILL BREAK', '2 direct callers', p.red, 1],
     [770, 'MAY BREAK', '6 further out, 3 of them in tests', p.orange, 2],
   ];
   const tierSvg = tiers.map(([x, h, s, c, l]) => {
-    css += `.tier${l}{${riseAt(0.2 + l * 0.15)}}`;
-    return `<g class="tier${l}"><text class="mono" x="${x}" y="96" font-size="13" font-weight="700" letter-spacing="2.5" fill="${c}" text-anchor="middle">${h}</text>
+    return `<g><text class="mono" x="${x}" y="96" font-size="13" font-weight="700" letter-spacing="2.5" fill="${c}" text-anchor="middle">${h}</text>
 <text class="sans" x="${x}" y="114" font-size="13" fill="${p.muted}" text-anchor="middle">${s}</text></g>`;
   }).join('');
 
-  css += `@media (prefers-reduced-motion:reduce){[class^=nd]{opacity:1}}`;
 
   const body = `<defs><clipPath id="card"><rect width="${W}" height="${H}" rx="20"/></clipPath>
 <pattern id="dots" width="22" height="22" patternUnits="userSpaceOnUse"><circle cx="1.5" cy="1.5" r="1.1" fill="${p.grid}"/></pattern></defs>
@@ -581,31 +583,31 @@ function pipeline(theme) {
   ];
   const cw = 150, gap = (W - 60 - stages.length * cw) / (stages.length - 1);
   const y = 58, ch = 96;
-  let css = rise;
+  let css = '';
   const travel = 4.8, t0 = 0.4;
   const xs = stages.map((_, i) => 30 + i * (cw + gap));
   const lineX0 = xs[0] + cw / 2, lineX1 = xs[xs.length - 1] + cw / 2;
+  const S = t0 + travel + 0.1; // the loop starts with every stage lit
   const tAtX = (x) => t0 + ((x - lineX0) / (lineX1 - lineX0)) * travel;
 
   css += keyframes('dot', T, [
     [0, `opacity:0;transform:translateX(0)`], [t0, 'opacity:1;transform:translateX(0)'],
     [t0 + travel, `opacity:1;transform:translateX(${n3(lineX1 - lineX0)}px)`], [t0 + travel + 0.4, `opacity:0;transform:translateX(${n3(lineX1 - lineX0)}px)`],
     [T, `opacity:0;transform:translateX(${n3(lineX1 - lineX0)}px)`],
-  ]) + `.dot{animation:dot ${T}s linear infinite both}`;
+  ]) + `.dot{opacity:0;animation:dot ${T}s linear ${-S}s infinite both}`;
   css += keyframes('fill', T, [
     [0, 'transform:scaleX(0)'], [t0, 'transform:scaleX(0)'], [t0 + travel, 'transform:scaleX(1)'], [T - 0.4, 'transform:scaleX(1);opacity:1'], [T, 'transform:scaleX(1);opacity:0'],
-  ]) + `.fill{transform-box:fill-box;transform-origin:left center;animation:fill ${T}s linear infinite both}`;
+  ]) + `.fill{transform-box:fill-box;transform-origin:left center;animation:fill ${T}s linear ${-S}s infinite both}`;
 
   const cards = stages.map(([h, s], i) => {
     const x = xs[i], t = tAtX(x + cw / 2);
     css += keyframes(`st${i}`, T, [
       [0, `stroke:${p.border}`], [t - 0.1, `stroke:${p.border}`], [t + 0.1, `stroke:${p.goldHi}`], [t + 0.8, `stroke:${p.gold}`], [T - 0.4, `stroke:${p.gold}`], [T, `stroke:${p.border}`],
-    ]) + `.st${i}{animation:st${i} ${T}s linear infinite both}`;
+    ]) + `.st${i}{stroke:${p.gold};animation:st${i} ${T}s linear ${-S}s infinite both}`;
     css += keyframes(`gl${i}`, T, [
       [0, 'opacity:0'], [t - 0.1, 'opacity:0'], [t + 0.1, 'opacity:1'], [t + 1.2, 'opacity:.35'], [T - 0.4, 'opacity:.35'], [T, 'opacity:0'],
-    ]) + `.gl${i}{animation:gl${i} ${T}s linear infinite both}`;
-    css += `.in${i}{${riseAt(0.05 + i * 0.08, 0.7)}}`;
-    return `<g class="in${i}">
+    ]) + `.gl${i}{opacity:.35;animation:gl${i} ${T}s linear ${-S}s infinite both}`;
+    return `<g>
 <rect class="gl${i}" x="${x}" y="${y}" width="${cw}" height="${ch}" rx="14" fill="${p.goldSoft}"/>
 <rect class="st${i}" x="${x}" y="${y}" width="${cw}" height="${ch}" rx="14" fill="none" stroke="${p.border}" stroke-width="1.5"/>
 <text class="mono" x="${x + 18}" y="${y + 28}" font-size="12" fill="${p.gold}" letter-spacing="1.5">0${i + 1}</text>
@@ -645,14 +647,17 @@ function stats(theme) {
     ['48 of 48', ['callers left behind by a', 'rename, blocked'], 'ariadne check · 8 renames', p.red],
   ];
   const gap = 16, cw = (W - gap * (cards.length - 1)) / cards.length;
-  let css = rise;
-  const body = cards.map(([big, cap, sub, c], i) => {
+  let css = '';
+  const defs = `<defs><linearGradient id="shine" x1="0" x2="1"><stop offset="0" stop-color="#fff" stop-opacity="0"/><stop offset=".5" stop-color="#fff" stop-opacity="${theme === 'dark' ? 0.9 : 0.75}"/><stop offset="1" stop-color="#fff" stop-opacity="0"/></linearGradient></defs>`;
+  const body = defs + cards.map(([big, cap, sub, c], i) => {
     const x = i * (cw + gap);
-    css += `.c${i}{${riseAt(0.1 + i * 0.12)}}`;
-    css += `@keyframes bar${i}{from{transform:scaleX(0)}to{transform:scaleX(1)}}.bar${i}{transform-box:fill-box;transform-origin:left center;animation:bar${i} 1.2s cubic-bezier(.2,.7,.2,1) ${0.5 + i * 0.12}s both}`;
-    return `<g class="c${i}">
+    const run = cw - 48 - 70;
+    css += keyframes(`sh${i}`, 5, [[0, 'opacity:0;transform:translateX(0)'], [0.2, 'opacity:1;transform:translateX(0)'], [1.6, `opacity:1;transform:translateX(${n3(run)}px)`], [1.8, `opacity:0;transform:translateX(${n3(run)}px)`], [5, `opacity:0;transform:translateX(${n3(run)}px)`]]);
+    css += `.sh${i}{opacity:0;animation:sh${i} 5s cubic-bezier(.4,0,.2,1) ${n3(-5 + i * 0.45)}s infinite both}`;
+    return `<g>
 <rect x="${x + 0.5}" y=".5" width="${cw - 1}" height="${H - 1}" rx="18" fill="${p.bg}" stroke="${p.border}"/>
-<rect class="bar${i}" x="${x + 24}" y="26" width="${cw - 48}" height="3" rx="1.5" fill="${c}"/>
+<rect x="${x + 24}" y="26" width="${cw - 48}" height="3" rx="1.5" fill="${c}"/>
+<rect class="sh${i} rm-hide" x="${x + 24}" y="25" width="70" height="5" rx="2.5" fill="url(#shine)"/>
 <text class="sans" x="${x + 24}" y="90" font-size="40" font-weight="700" fill="${p.text}" letter-spacing="-0.5">${esc(big)}</text>
 <text class="sans" x="${x + 24}" y="125" font-size="15.5" fill="${p.text}">${esc(cap[0])}</text>
 <text class="sans" x="${x + 24}" y="146" font-size="15.5" fill="${p.text}">${esc(cap[1])}</text>
@@ -672,7 +677,7 @@ function stats(theme) {
 
 function languages(theme) {
   const p = THEMES[theme];
-  const W = 1100, H = 124;
+  const W = 1100, H = 124, LT = 7;
   const langs = [
     ['Rust', '#DEA584'], ['TypeScript', '#3178C6'], ['JavaScript', '#F1E05A'], ['Python', '#3572A5'], ['Go', '#00ADD8'],
     ['Java', '#B07219'], ['C#', '#178600'], ['Ruby', '#CC342D'], ['PHP', '#4F5D95'], ['C', '#A8B9CC'],
@@ -680,7 +685,7 @@ function languages(theme) {
   ];
   const rows = [langs.slice(0, 7), langs.slice(7)];
   rows[1].push(['+ your own, as WASM', null]);
-  let css = rise;
+  let css = '';
   let k = 0;
   const body = rows.map((row, r) => {
     const widths = row.map(([n, c]) => n.length * 9.2 + (c ? 46 : 30));
@@ -688,11 +693,16 @@ function languages(theme) {
     let x = (W - total) / 2;
     return row.map(([name, c], i) => {
       const w = widths[i], y = 10 + r * 56;
-      css += `.l${k}{${riseAt(0.05 + k * 0.05, 0.6)}}`;
-      const out = `<g class="l${k++}"><rect x="${n3(x)}" y="${y}" width="${n3(w)}" height="44" rx="22" fill="${c ? p.card : 'none'}" stroke="${c ? p.border : p.wall}" ${c ? '' : 'stroke-dasharray="4 4"'}/>
-${c ? `<circle cx="${n3(x + 22)}" cy="${y + 22}" r="6" fill="${c}"/>` : ''}
+      if (c) {
+        const t = 0.3 + k * 0.3;
+        css += keyframes(`hl${k}`, LT, [[0, 'opacity:0;transform:scale(1)'], [t, 'opacity:0;transform:scale(1)'], [t + 0.05, 'opacity:.7;transform:scale(1)'], [t + 1.1, 'opacity:0;transform:scale(2.8)'], [LT, 'opacity:0;transform:scale(2.8)']]);
+        css += `.hl${k}{opacity:0;animation:hl${k} ${LT}s ease-out infinite both}`;
+      }
+      const out = `<g><rect x="${n3(x)}" y="${y}" width="${n3(w)}" height="44" rx="22" fill="${c ? p.card : 'none'}" stroke="${c ? p.border : p.wall}" ${c ? '' : 'stroke-dasharray="4 4"'}/>
+${c ? `<circle class="hl${k} pivot rm-hide" cx="${n3(x + 22)}" cy="${y + 22}" r="6" fill="none" stroke="${c}" stroke-width="1.5"/><circle cx="${n3(x + 22)}" cy="${y + 22}" r="6" fill="${c}"/>` : ''}
 <text class="sans" x="${n3(x + (c ? 36 : 15))}" y="${y + 28}" font-size="16" font-weight="${c ? 600 : 400}" fill="${c ? p.text : p.muted}">${esc(name)}</text></g>`;
       x += w + 10;
+      k++;
       return out;
     }).join('\n');
   }).join('\n');
