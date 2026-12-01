@@ -23,30 +23,25 @@ AI coding agents change code without seeing how it connects to the rest of the c
 
 **Ariadne says what a change touches, to the agent before it edits and to you before it merges.** It keeps a local index of functions, calls, imports and class hierarchies across thirteen languages, with every call edge decided on evidence.
 
-<table>
-<tr>
-<td width="500" valign="top">
-
 ### 🧭 Before the edit
 
 Four MCP tools the agent calls instead of searching: **who calls this**, **what does changing it reach**, **which tests cover it**, **how does this function get to that one**.
 
-</td>
-<td width="500" valign="top">
+<p align="center">
+  <img alt="Asked to rename tax_for, an agent calls impact, which names tax_line at billing/report.py:4 as the one direct caller and test_summary_includes_tax as the test three calls back. The agent edits billing/tax.py and both references in billing/report.py; ariadne check says PASS and the test passes." src="docs/assets/readme/agent-demo.svg">
+</p>
+
+<p align="center"><sub>An agent renaming a function in a three-file Python repository. What <code>impact</code>, <code>ariadne check</code> and the test printed is real; the agent's sentences are illustrative.</sub></p>
 
 ### 🛡️ Before the merge
 
 `ariadne check` compares the working tree with a base revision and gives one verdict, **PASS**, **WARN** or **BLOCK**, naming the callers a change left behind.
 
-</td>
-</tr>
-</table>
-
 <p align="center">
   <img alt="A terminal runs ariadne check --diff origin/main after tax_for was renamed only where it is defined. The verdict is BLOCK, naming tax_line at billing/report.py:4, exit 1. After the caller is fixed, the same command gives PASS, exit 0, and names the test to run." src="docs/assets/readme/check-demo.svg">
 </p>
 
-<p align="center"><sub>Real output of <code>ariadne check</code> on a three-file Python repository: a rename that stopped at the definition, then the same rename finished.</sub></p>
+<p align="center"><sub>Real output of <code>ariadne check</code> on the same repository: a rename that stopped at the definition, then the same rename finished.</sub></p>
 
 ## What has been measured
 
@@ -694,6 +689,11 @@ Three benchmarks, each a committed script you can rerun. The headline of each is
 
 **0.89 s** to index this repository's `src/` cold, **1.4 ms** median for a symbol search over MCP, **17 ms** median for `impact`. At 63,255 files (rust-lang/rust), a cold index takes 65 s and a query 1.1 ms at the median.
 
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/readme/scale-dark.svg">
+  <img alt="Cold index time and median MCP query time at three repository sizes. axum, 490 files: cold index 0.7 s, query 0.7 ms. django, 7,085 files: 11.2 s and 0.8 ms. rust-lang/rust, 63,255 files: 65.4 s and 1.1 ms." src="docs/assets/readme/scale-light.svg">
+</picture>
+
 <details>
 <summary><b>The figures, and how they were taken</b></summary>
 
@@ -741,6 +741,11 @@ Queries are fast after indexing because:
 
 Every call edge is checked against an index built by the language's own compiler or type checker. On the thirteen repositories below, precision is **99.7% to 100%** and recall **85.4% to 100%**.
 
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/readme/accuracy-dark.svg">
+  <img alt="Precision and recall of Ariadne's call edges against each language's compiler on 13 pinned repositories. Precision is 99.7% or more in every language; recall runs from 85.4% (TypeScript, hono) to 100% (Go, cobra; PHP, monolog). The table below has every figure." src="docs/assets/readme/accuracy-light.svg">
+</picture>
+
 <details>
 <summary><b>Per-language precision and recall</b></summary>
 
@@ -781,6 +786,11 @@ Every row of the `calls` table says how it was decided: [`docs/RESOLUTION.md`](d
 ### With a coding agent
 
 With Ariadne an agent answers structural questions **as accurately** as with text search (0.924 against 0.918), in **3 turns instead of 9** and **44% of the tokens**. Not more accurately.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/readme/agent-bench-dark.svg">
+  <img alt="Median turns: 3 with Ariadne, 9 with text search only. Median billed tokens on the 14 hardest tasks: 31,009 against 116,112. Accuracy of the answers: 0.924 against 0.918." src="docs/assets/readme/agent-bench-light.svg">
+</picture>
 
 <details>
 <summary><b>The method and the full table</b></summary>

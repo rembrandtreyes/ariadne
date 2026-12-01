@@ -1,0 +1,38 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1100 306" width="1100" height="306" role="img" aria-labelledby="t d" xml:space="preserve">
+<title id="t">Index and query time at three repository sizes</title>
+<desc id="d">Cold index time and median MCP query time. axum (490 files): cold index 0.7 s, query 0.7 ms; django (7,085 files): cold index 11.2 s, query 0.8 ms; rust-lang/rust (63,255 files): cold index 65.4 s, query 1.1 ms.</desc>
+<style>
+text{white-space:pre}.sans{font-family:-apple-system,BlinkMacSystemFont,'Segoe UI','Noto Sans',Helvetica,Arial,sans-serif}.mono{font-family:ui-monospace,SFMono-Regular,'SF Mono',Menlo,Consolas,'Liberation Mono',monospace}.serif{font-family:'Iowan Old Style','Palatino Linotype',Palatino,'Book Antiqua',Georgia,serif}
+.pivot{transform-box:fill-box;transform-origin:center}
+@keyframes b00{0%{transform:scaleX(0)}3.333%{transform:scaleX(0)}15.556%{transform:scaleX(1)}100%{transform:scaleX(1)}}.b00{transform-box:fill-box;transform-origin:left center;animation:b00 9s cubic-bezier(.2,.7,.2,1) -3s infinite both}@keyframes b01{0%{transform:scaleX(0)}5%{transform:scaleX(0)}17.222%{transform:scaleX(1)}100%{transform:scaleX(1)}}.b01{transform-box:fill-box;transform-origin:left center;animation:b01 9s cubic-bezier(.2,.7,.2,1) -3s infinite both}@keyframes b02{0%{transform:scaleX(0)}6.667%{transform:scaleX(0)}18.889%{transform:scaleX(1)}100%{transform:scaleX(1)}}.b02{transform-box:fill-box;transform-origin:left center;animation:b02 9s cubic-bezier(.2,.7,.2,1) -3s infinite both}@keyframes b10{0%{transform:scaleX(0)}5.556%{transform:scaleX(0)}17.778%{transform:scaleX(1)}100%{transform:scaleX(1)}}.b10{transform-box:fill-box;transform-origin:left center;animation:b10 9s cubic-bezier(.2,.7,.2,1) -3s infinite both}@keyframes b11{0%{transform:scaleX(0)}7.222%{transform:scaleX(0)}19.444%{transform:scaleX(1)}100%{transform:scaleX(1)}}.b11{transform-box:fill-box;transform-origin:left center;animation:b11 9s cubic-bezier(.2,.7,.2,1) -3s infinite both}@keyframes b12{0%{transform:scaleX(0)}8.889%{transform:scaleX(0)}21.111%{transform:scaleX(1)}100%{transform:scaleX(1)}}.b12{transform-box:fill-box;transform-origin:left center;animation:b12 9s cubic-bezier(.2,.7,.2,1) -3s infinite both}
+@media (prefers-reduced-motion:reduce){*{animation:none!important}.rm-hide{display:none}}
+</style>
+<rect x=".5" y=".5" width="1099" height="305" rx="18" fill="#FBFAF6" stroke="#E6E0D4"/>
+<text class="sans" x="28" y="43" font-size="17" font-weight="600" fill="#1F2328">Indexing grows with the repository. Answers stay near a millisecond.</text>
+<text class="sans" x="28" y="66" font-size="13.5" fill="#57606A">Three pinned repositories, release build, 4-core Linux VM</text>
+
+<text class="sans" x="290" y="106" font-size="14" font-weight="600" fill="#1F2328">Cold index</text><path d="M290 120V252" stroke="#D9D2C4"/>
+<text class="mono" x="290" y="272" font-size="12" fill="#57606A" text-anchor="middle">0 s</text><path d="M390 120V252" stroke="#ECE7DC"/>
+<text class="mono" x="390" y="272" font-size="12" fill="#57606A" text-anchor="middle">20 s</text><path d="M490 120V252" stroke="#ECE7DC"/>
+<text class="mono" x="490" y="272" font-size="12" fill="#57606A" text-anchor="middle">40 s</text><path d="M590 120V252" stroke="#ECE7DC"/>
+<text class="mono" x="590" y="272" font-size="12" fill="#57606A" text-anchor="middle">60 s</text><path class="b00" d="M290 121H291.75Q293.5 121 293.5 122.75V141.25Q293.5 143 291.75 143H290Z" fill="#A87527"/>
+<text class="mono" x="301.5" y="137" font-size="13" fill="#1F2328">0.7 s</text>
+<path class="b01" d="M290 167H342Q346 167 346 171V185Q346 189 342 189H290Z" fill="#A87527"/>
+<text class="mono" x="354" y="183" font-size="13" fill="#1F2328">11.2 s</text>
+<path class="b02" d="M290 213H613Q617 213 617 217V231Q617 235 613 235H290Z" fill="#A87527"/>
+<text class="mono" x="625" y="229" font-size="13" fill="#1F2328">65.4 s</text>
+<text class="sans" x="730" y="106" font-size="14" font-weight="600" fill="#1F2328">MCP query, median</text><path d="M730 120V252" stroke="#D9D2C4"/>
+<text class="mono" x="730" y="272" font-size="12" fill="#57606A" text-anchor="middle">0 ms</text><path d="M859.167 120V252" stroke="#ECE7DC"/>
+<text class="mono" x="859.167" y="272" font-size="12" fill="#57606A" text-anchor="middle">0.5 ms</text><path d="M988.333 120V252" stroke="#ECE7DC"/>
+<text class="mono" x="988.333" y="272" font-size="12" fill="#57606A" text-anchor="middle">1 ms</text><path class="b10" d="M730 121H906.833Q910.833 121 910.833 125V139Q910.833 143 906.833 143H730Z" fill="#A87527"/>
+<text class="mono" x="918.833" y="137" font-size="13" fill="#1F2328">0.7 ms</text>
+<path class="b11" d="M730 167H932.667Q936.667 167 936.667 171V185Q936.667 189 932.667 189H730Z" fill="#A87527"/>
+<text class="mono" x="944.667" y="183" font-size="13" fill="#1F2328">0.8 ms</text>
+<path class="b12" d="M730 213H1010.167Q1014.167 213 1014.167 217V231Q1014.167 235 1010.167 235H730Z" fill="#A87527"/>
+<text class="mono" x="1022.167" y="229" font-size="13" fill="#1F2328">1.1 ms</text><text class="sans" x="28" y="133" font-size="15" font-weight="600" fill="#1F2328">axum</text>
+<text class="mono" x="28" y="151" font-size="12" fill="#57606A">490 files</text>
+<text class="sans" x="28" y="179" font-size="15" font-weight="600" fill="#1F2328">django</text>
+<text class="mono" x="28" y="197" font-size="12" fill="#57606A">7,085 files</text>
+<text class="sans" x="28" y="225" font-size="15" font-weight="600" fill="#1F2328">rust-lang/rust</text>
+<text class="mono" x="28" y="243" font-size="12" fill="#57606A">63,255 files</text>
+</svg>

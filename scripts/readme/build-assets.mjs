@@ -87,7 +87,7 @@ function svg({ w, h, title, desc, css, body }) {
 <title id="t">${esc(title)}</title>
 <desc id="d">${esc(desc)}</desc>
 <style>
-.sans{font-family:${SANS}}.mono{font-family:${MONO}}.serif{font-family:${SERIF}}
+text{white-space:pre}.sans{font-family:${SANS}}.mono{font-family:${MONO}}.serif{font-family:${SERIF}}
 .pivot{transform-box:fill-box;transform-origin:center}
 ${css}
 @media (prefers-reduced-motion:reduce){*{animation:none!important}.rm-hide{display:none}}
@@ -540,7 +540,8 @@ ${icon}
     [760, 'MAY BREAK', '3 two calls away, 1 of them a test', p.orange, 2],
   ];
   const tierSvg = tiers.map(([x, h, s, c, l]) => {
-    return `<g><text class="mono" x="${x}" y="96" font-size="13" font-weight="700" letter-spacing="2.5" fill="${c}" text-anchor="middle">${h}</text>
+    const tw = h.length * 10.3;
+    return `<g><circle cx="${n3(x - tw / 2 - 12)}" cy="91.5" r="5" fill="${c}"/><text class="mono" x="${x}" y="96" font-size="13" font-weight="700" letter-spacing="2.5" fill="${p.text}" text-anchor="middle">${h}</text>
 <text class="sans" x="${x}" y="114" font-size="13" fill="${p.muted}" text-anchor="middle">${s}</text></g>`;
   }).join('');
 
@@ -715,20 +716,309 @@ ${c ? `<circle class="hl${k} pivot rm-hide" cx="${n3(x + 22)}" cy="${y + 22}" r=
 }
 
 // ---------------------------------------------------------------------------
-// Divider: a short thread between sections
+// Divider: a thread between sections
 // ---------------------------------------------------------------------------
 
 function divider(theme) {
   const p = THEMES[theme];
-  const W = 1100, H = 28, T = 5;
-  const css = keyframes('run', T, [[0, 'transform:translateX(-120px)'], [T, `transform:translateX(${W + 120}px)`]]) +
-    `.run{animation:run ${T}s cubic-bezier(.5,0,.5,1) infinite}`;
-  const body = `<defs><linearGradient id="g" x1="0" x2="1"><stop offset="0" stop-color="${p.gold}" stop-opacity="0"/><stop offset=".5" stop-color="${p.goldHi}"/><stop offset="1" stop-color="${p.gold}" stop-opacity="0"/></linearGradient>
-<linearGradient id="base" x1="0" x2="1"><stop offset="0" stop-color="${p.gold}" stop-opacity="0"/><stop offset=".5" stop-color="${p.gold}" stop-opacity=".45"/><stop offset="1" stop-color="${p.gold}" stop-opacity="0"/></linearGradient></defs>
-<path d="M0 14H${W}" stroke="url(#base)" stroke-width="1.5"/>
-<rect class="run rm-hide" x="0" y="12.5" width="120" height="3" rx="1.5" fill="url(#g)"/>
-<circle cx="${W / 2}" cy="14" r="3.5" fill="${p.bg}" stroke="${p.gold}" stroke-width="1.5"/>`;
-  return svg({ w: W, h: H, css, body, title: 'Section divider', desc: 'A thin golden thread.' });
+  const W = 1100, H = 30, T = 6;
+  // A slow wave, flat at the ends, with a knot at the middle.
+  let d = 'M0 15';
+  for (let x = 10; x <= W; x += 10) {
+    const fade = Math.sin((Math.PI * x) / W);
+    d += `L${x} ${n3(15 + Math.sin(x / 38) * 3.2 * fade)}`;
+  }
+  const css = keyframes('flow', T, [[0, 'stroke-dashoffset:0'], [T, `stroke-dashoffset:-${W + 160}`]]) +
+    `.flow{stroke-dasharray:160 ${W};animation:flow ${T}s cubic-bezier(.45,0,.55,1) infinite}`;
+  const body = `<defs>
+<linearGradient id="base" x1="0" x2="${W}" gradientUnits="userSpaceOnUse"><stop offset="0" stop-color="${p.gold}" stop-opacity="0"/><stop offset=".25" stop-color="${p.gold}" stop-opacity=".75"/><stop offset=".75" stop-color="${p.gold}" stop-opacity=".75"/><stop offset="1" stop-color="${p.gold}" stop-opacity="0"/></linearGradient>
+<filter id="glow" x="-10%" y="-200%" width="120%" height="500%"><feGaussianBlur stdDeviation="2"/></filter></defs>
+<path d="${d}" fill="none" stroke="url(#base)" stroke-width="1.6" stroke-linecap="round"/>
+<g class="rm-hide"><path class="flow" d="${d}" fill="none" stroke="${p.goldHi}" stroke-width="3" stroke-linecap="round" filter="url(#glow)"/>
+<path class="flow" d="${d}" fill="none" stroke="${p.goldHi}" stroke-width="1.8" stroke-linecap="round"/></g>
+<path d="M${W / 2 - 7} 15l7-7 7 7-7 7z" fill="${p.gold}"/>`;
+  return svg({ w: W, h: H, css, body, title: 'Section divider', desc: 'A golden thread.' });
+}
+
+// ---------------------------------------------------------------------------
+// Agent session: impact before the edit, check and a test after it
+// ---------------------------------------------------------------------------
+
+// What each tool answered on the three-file repository, condensed to its
+// fields; the agent's own sentences are illustrative.
+const IMPACT_ANSWER = [
+  ['callers', 'tax_line', 'billing/report.py:4', 'distance 1 · import_guided'],
+  ['', 'summary', 'billing/report.py:8', 'distance 2 · via tax_line'],
+  ['tests', 'test_summary_includes_tax', 'tests/test_report.py:8', 'distance 3'],
+];
+
+function agentDemo() {
+  const c = TERM;
+  const W = 940, T = 13, padX = 28, FS = 14, CW = 8.4;
+  // Times below are written at a relaxed pace and played at K of it, so the
+  // session builds quickly and stays finished for most of the loop.
+  const K = 0.6;
+  const S = 7; // the loop starts with the session finished
+  let css = '';
+  const parts = [];
+  let y = 70;
+  let uid = 0;
+  const show = (on, off = T - 0.6) => {
+    const k = uid++;
+    css += showBetween(`a${k}`, T, on * K, off, 0.2) + `.a${k}{animation:a${k} ${T}s linear ${-S}s infinite both}`;
+    return `a${k}`;
+  };
+  const mono = (spans, x, yy, cls = '', size = FS, cw = CW) => {
+    const len = spans.reduce((s, [t]) => s + [...t].length, 0);
+    return `<text class="mono ${cls}" x="${x}" y="${n3(yy)}" font-size="${size}" textLength="${n3(len * cw)}" lengthAdjust="spacingAndGlyphs">${spans
+      .map(([t, col, wt]) => `<tspan fill="${col}"${wt ? ` font-weight="${wt}"` : ''}>${esc(t)}</tspan>`).join('')}</text>`;
+  };
+  const sans = (text, x, yy, col, cls = '', size = 15, weight = 400) =>
+    `<text class="sans ${cls}" x="${x}" y="${n3(yy)}" font-size="${size}" font-weight="${weight}" fill="${col}">${esc(text)}</text>`;
+  // The elbow that ties a tool's answer to its call, drawn so no font decides its width.
+  const elbow = (x, yy) => `<path d="M${x} ${n3(yy - 15)}V${n3(yy - 5)}H${x + 8}" fill="none" stroke="${c.faint}" stroke-width="1.5"/>`;
+  const toolHead = (name, args, yy, cls) => `<g class="${cls}"><circle cx="${padX + 5}" cy="${n3(yy - 5)}" r="4.5" fill="${c.gold}"/>
+${mono([[name, c.text, 700], ['  ', c.dim], [args, c.dim]], padX + 18, yy, '', FS, CW)}</g>`;
+
+  // 1. The request, typed.
+  const prompt = 'Rename tax_for to compute_tax.';
+  const typeFrom = 0.5, typeTo = typeFrom + prompt.length * 0.045;
+  const kp = uid++;
+  css += keyframes(`cv${kp}`, T, [
+    [0, 'transform:scaleX(1)'], [typeFrom * K, `transform:scaleX(1);animation-timing-function:steps(${prompt.length},end)`],
+    [typeTo * K, 'transform:scaleX(0)'], [T, 'transform:scaleX(0)'],
+  ]) + `.cv${kp}{transform:scaleX(0);transform-box:fill-box;transform-origin:right center;animation:cv${kp} ${T}s linear ${-S}s infinite both}`;
+  const pc = show(0.1);
+  parts.push(`<g class="${pc}"><rect x="${padX - 8}" y="${y - 22}" width="${W - 2 * padX + 16}" height="36" rx="9" fill="#151C26" stroke="${c.border}"/>
+${mono([['›', c.gold, 700], [' ', c.text], [prompt, c.text]], padX + 6, y, '', 15, 9)}
+<rect class="cv${kp} rm-hide" x="${padX + 6 + 2 * 9 - 1}" y="${y - 16}" width="${prompt.length * 9 + 2}" height="22" fill="#151C26"/></g>`);
+  y += 46;
+
+  // 2. impact, and what it answered.
+  let t = typeTo + 0.5;
+  parts.push(toolHead('impact', '{"symbol": "tax_for", "depth": 0}', y, show(t)));
+  y += 24;
+  IMPACT_ANSWER.forEach(([group, name, where, why], i) => {
+    const cls = show(t + 0.45 + i * 0.12);
+    parts.push(`<g class="${cls}">${i === 0 ? elbow(padX + 21, y) : ''}${mono([['  ', c.faint], [group.padEnd(9), c.dim], [name.padEnd(27), group === 'tests' ? c.green : c.cyan], [where.padEnd(24), c.text], [why, c.dim]], padX + 18, y)}</g>`);
+    y += 21;
+  });
+  y += 12;
+  t += 1.3;
+  const say1 = show(t);
+  parts.push(sans('One function calls tax_for, and one test reaches it three calls back.', padX, y, c.text, say1));
+  y += 21;
+  parts.push(sans('I will rename the definition and both references in report.py.', padX, y, c.text, say1));
+  y += 34;
+
+  // 3. The edits, as diffs.
+  const diff = (file, lines, at) => {
+    const head = show(at);
+    parts.push(toolHead('edit', file, y, head));
+    y += 10;
+    lines.forEach(([sign, text], i) => {
+      const cls = show(at + 0.25 + i * 0.1);
+      const col = sign === '-' ? c.red : c.green;
+      parts.push(`<g class="${cls}"><rect x="${padX + 16}" y="${y + 1}" width="${W - 2 * padX - 16}" height="20" rx="4" fill="${col}" fill-opacity=".09"/>
+${mono([[sign + ' ', col, 700], [text, sign === '-' ? '#E8B4B4' : '#B8E8C8']], padX + 26, y + 16, '', 13.5, 8.1)}</g>`);
+      y += 21;
+    });
+    y += 18;
+  };
+  t += 1.4;
+  diff('billing/tax.py', [['-', 'def tax_for(amount):'], ['+', 'def compute_tax(amount):']], t);
+  t += 0.9;
+  diff('billing/report.py', [
+    ['-', 'from billing.tax import tax_for'], ['+', 'from billing.tax import compute_tax'],
+    ['-', '    return f"Tax: {tax_for(order.total)}"'], ['+', '    return f"Tax: {compute_tax(order.total)}"'],
+  ], t);
+
+  // 4. The check and the test.
+  t += 1.2;
+  const run = (cmd, answer, at) => {
+    parts.push(toolHead('run', cmd, y, show(at)));
+    y += 22;
+    parts.push(`<g class="${show(at + 0.5)}">${elbow(padX + 21, y)}${mono([['  ', c.faint], ...answer], padX + 18, y)}</g>`);
+    y += 30;
+  };
+  run('ariadne check --diff origin/main', [['Ariadne check: ', c.text, 700], ['PASS', c.green, 700], ['  2 files changed, 2 functions touched, 1 test to run.', c.dim]], t);
+  t += 1.0;
+  run('python -m pytest -q tests/test_report.py', [['1 passed', c.green, 700], [' in 0.01s', c.dim]], t);
+  t += 0.9;
+  parts.push(sans('Renamed in two files. Nothing calls tax_for any more.', padX, y, c.text, show(t)));
+  const H = Math.ceil(y + 30);
+
+  const body = `<defs><clipPath id="win"><rect width="${W}" height="${H}" rx="14"/></clipPath></defs>
+<g clip-path="url(#win)">
+<rect width="${W}" height="${H}" fill="${c.bg}"/>
+<rect width="${W}" height="42" fill="${c.bar}"/>
+<path d="M0 42.5H${W}" stroke="${c.border}"/>
+<circle cx="24" cy="21" r="6.5" fill="#FF5F57" fill-opacity=".85"/><circle cx="46" cy="21" r="6.5" fill="#FEBC2E" fill-opacity=".85"/><circle cx="68" cy="21" r="6.5" fill="#28C840" fill-opacity=".85"/>
+<text class="mono" x="${W / 2}" y="26" font-size="13" fill="${c.dim}" text-anchor="middle">coding agent, with Ariadne's MCP tools — ~/shop</text>
+${parts.join('\n')}
+</g>
+<rect x=".5" y=".5" width="${W - 1}" height="${H - 1}" rx="14" fill="none" stroke="${c.border}"/>`;
+  return svg({
+    w: W, h: H, css, body,
+    title: 'An agent renames a function with Ariadne',
+    desc: 'Asked to rename tax_for, an agent calls impact, which names tax_line at billing/report.py:4 as the one direct caller and test_summary_includes_tax as the test three calls back. The agent edits billing/tax.py and both references in billing/report.py; ariadne check says PASS and the test passes.',
+  });
+}
+
+// ---------------------------------------------------------------------------
+// Charts for the benchmarks. Palettes are checked with the dataviz skill's
+// validate_palette.js against each theme's surface: series 1 and 2 pass every
+// check in both themes. Text is never drawn in a series colour.
+// ---------------------------------------------------------------------------
+
+const CHART = {
+  dark: { s1: '#BF9238', s2: '#4B91E6', quiet: '#4A5260', grid: '#1C232D', axis: '#2A323E', ring: '#0A0D12' },
+  light: { s1: '#A87527', s2: '#2563EB', quiet: '#BCC2CA', grid: '#ECE7DC', axis: '#D9D2C4', ring: '#FBFAF6' },
+};
+
+function chartFrame(p, W, H, title, subtitle, legend, inner) {
+  const legendSvg = legend.map(([label, col], i, all) => {
+    const x = W - 28 - all.slice(i).reduce((s, [l]) => s + l.length * 7.6 + 40, 0);
+    return `<circle cx="${n3(x + 6)}" cy="38" r="5" fill="${col}"/><text class="sans" x="${n3(x + 17)}" y="43" font-size="13.5" fill="${p.muted}">${esc(label)}</text>`;
+  }).join('');
+  return `<rect x=".5" y=".5" width="${W - 1}" height="${H - 1}" rx="18" fill="${p.bg}" stroke="${p.border}"/>
+<text class="sans" x="28" y="43" font-size="17" font-weight="600" fill="${p.text}">${esc(title)}</text>
+<text class="sans" x="28" y="66" font-size="13.5" fill="${p.muted}">${esc(subtitle)}</text>
+${legendSvg}
+${inner}`;
+}
+
+/** Bars that grow from their baseline each cycle, complete in the still frame. */
+function growBar(name, T, S, on, css) {
+  return css + keyframes(name, T, [
+    [0, 'transform:scaleX(0)'], [on, 'transform:scaleX(0)'], [on + 1.1, 'transform:scaleX(1)'], [T, 'transform:scaleX(1)'],
+  ]) + `.${name}{transform-box:fill-box;transform-origin:left center;animation:${name} ${T}s cubic-bezier(.2,.7,.2,1) ${-S}s infinite both}`;
+}
+
+/** A horizontal bar: square at the baseline, 4px round at its end. */
+function hbar(x, y, w, h, fill, cls) {
+  const r = Math.min(4, w / 2);
+  return `<path class="${cls}" d="M${n3(x)} ${n3(y)}H${n3(x + w - r)}Q${n3(x + w)} ${n3(y)} ${n3(x + w)} ${n3(y + r)}V${n3(y + h - r)}Q${n3(x + w)} ${n3(y + h)} ${n3(x + w - r)} ${n3(y + h)}H${n3(x)}Z" fill="${fill}"/>`;
+}
+
+function accuracy(theme) {
+  const p = THEMES[theme], k = CHART[theme];
+  const rows = [
+    ['Go', 'cobra', 100.0, 100.0], ['PHP', 'monolog', 100.0, 100.0], ['C++', 'leveldb', 100.0, 99.8],
+    ['C', 'lua', 100.0, 99.7], ['Python', 'flask', 99.7, 98.1], ['Rust', 'ripgrep', 99.9, 97.9],
+    ['Java', 'jsoup', 100.0, 97.9], ['Ruby', 'rack', 100.0, 97.1], ['Kotlin', 'moshi', 99.9, 96.1],
+    ['Swift', 'swift-argument-parser', 100.0, 95.7], ['C#', 'YamlDotNet', 100.0, 94.3],
+    ['JavaScript', 'ws', 100.0, 92.8], ['TypeScript', 'hono', 99.7, 85.4],
+  ];
+  const W = 1100, x0 = 330, x1 = 1060, lo = 75, hi = 100, top = 124, RH = 27, T = 10, S = 4;
+  const X = (v) => x0 + ((v - lo) / (hi - lo)) * (x1 - x0);
+  const H = top + rows.length * RH + 48;
+  let css = '';
+  const grid = [75, 80, 85, 90, 95, 100].map((v) => `<path d="M${n3(X(v))} ${top - 14}V${top + rows.length * RH - 8}" stroke="${k.grid}"/>
+<text class="mono" x="${n3(X(v))}" y="${top + rows.length * RH + 14}" font-size="12" fill="${p.muted}" text-anchor="middle">${v}%</text>`).join('');
+  const target = (v, label, anchor) => `<path d="M${n3(X(v))} ${top - 22}V${top + rows.length * RH - 8}" stroke="${p.muted}" stroke-opacity=".7" stroke-dasharray="3 4"/>
+<text class="mono" x="${n3(X(v) + (anchor === 'end' ? -6 : 6))}" y="${top - 26}" font-size="11.5" fill="${p.muted}" text-anchor="${anchor}">${label}</text>`;
+  const body = rows.map(([lang, repo, prec, rec], i) => {
+    const y = top + i * RH;
+    const on = 0.3 + i * 0.07;
+    css += keyframes(`r${i}`, T, [
+      [0, `opacity:0;transform:translateX(${n3(X(lo) - X(rec))}px)`], [on, `opacity:0;transform:translateX(${n3(X(lo) - X(rec))}px)`],
+      [on + 0.2, `opacity:1;transform:translateX(${n3((X(lo) - X(rec)) * 0.7)}px)`], [on + 1.2, 'opacity:1;transform:translateX(0)'],
+      [T - 0.6, 'opacity:1;transform:translateX(0)'], [T - 0.2, 'opacity:0;transform:translateX(0)'], [T, `opacity:0;transform:translateX(0)`],
+    ]) + `.r${i}{animation:r${i} ${T}s cubic-bezier(.2,.7,.2,1) ${-S}s infinite both}`;
+    css += keyframes(`q${i}`, T, [
+      [0, `opacity:0;transform:translateX(${n3(X(lo) - X(prec))}px)`], [on + 0.15, `opacity:0;transform:translateX(${n3(X(lo) - X(prec))}px)`],
+      [on + 0.35, `opacity:1;transform:translateX(${n3((X(lo) - X(prec)) * 0.7)}px)`], [on + 1.35, 'opacity:1;transform:translateX(0)'],
+      [T - 0.6, 'opacity:1;transform:translateX(0)'], [T - 0.2, 'opacity:0;transform:translateX(0)'], [T, `opacity:0;transform:translateX(0)`],
+    ]) + `.q${i}{animation:q${i} ${T}s cubic-bezier(.2,.7,.2,1) ${-S}s infinite both}`;
+    css += keyframes(`l${i}`, T, [
+      [0, 'opacity:0'], [on + 1.2, 'opacity:0'], [on + 1.5, 'opacity:1'], [T - 0.6, 'opacity:1'], [T - 0.2, 'opacity:0'], [T, 'opacity:0'],
+    ]) + `.l${i}{animation:l${i} ${T}s linear ${-S}s infinite both}`;
+    const note = rec < 90 ? `<text class="sans" x="${n3(X(rec) - 12)}" y="${y + 5}" font-size="12.5" fill="${p.text}" text-anchor="end">recall ${rec}%</text>` : '';
+    return `<text class="sans" x="28" y="${y + 5}" font-size="14.5" font-weight="600" fill="${p.text}">${esc(lang)}</text>
+<text class="mono" x="128" y="${y + 5}" font-size="12" fill="${p.muted}">${esc(repo)}</text>
+<path class="l${i}" d="M${n3(X(rec))} ${y}H${n3(X(prec))}" stroke="${k.quiet}" stroke-width="2"/>
+<circle class="r${i}" cx="${n3(X(rec))}" cy="${y}" r="5.5" fill="${k.s2}" stroke="${k.ring}" stroke-width="2"/>
+<circle class="q${i}" cx="${n3(X(prec))}" cy="${y}" r="5.5" fill="${k.s1}" stroke="${k.ring}" stroke-width="2"/>
+${note ? `<g class="l${i}">${note}</g>` : ''}`;
+  }).join('\n');
+  const inner = `${grid}${target(98, 'precision target 98%', 'end')}${target(80, 'recall target 80%', 'start')}${body}`;
+  return svg({
+    w: W, h: H, css,
+    body: chartFrame(p, W, H, 'Call edges, checked against each language’s compiler', 'Precision and recall on 13 pinned repositories, one per language', [['Precision', k.s1], ['Recall', k.s2]], inner),
+    title: 'Accuracy by language',
+    desc: `Precision and recall of Ariadne's call edges against each language's compiler. ${rows.map(([l, r, pr, rc]) => `${l} (${r}): precision ${pr}%, recall ${rc}%`).join('; ')}.`,
+  });
+}
+
+function scale(theme) {
+  const p = THEMES[theme], k = CHART[theme];
+  const rows = [['axum', '490 files', 0.7, 0.7], ['django', '7,085 files', 11.2, 0.8], ['rust-lang/rust', '63,255 files', 65.4, 1.1]];
+  const W = 1100, top = 128, RH = 46, BH = 22, T = 9, S = 3;
+  const H = top + rows.length * RH + 40;
+  const panels = [
+    { x0: 290, x1: 640, max: 70, ticks: [0, 20, 40, 60], unit: (v) => `${v} s`, tick: (v) => `${v} s`, title: 'Cold index', col: 2 },
+    { x0: 730, x1: 1040, max: 1.2, ticks: [0, 0.5, 1], unit: (v) => `${v} ms`, tick: (v) => `${v} ms`, title: 'MCP query, median', col: 3 },
+  ];
+  let css = '';
+  const inner = panels.map((pn, pi) => {
+    const X = (v) => pn.x0 + (v / pn.max) * (pn.x1 - pn.x0);
+    const grid = pn.ticks.map((v) => `<path d="M${n3(X(v))} ${top - 8}V${top + rows.length * RH - 14}" stroke="${v === 0 ? k.axis : k.grid}"/>
+<text class="mono" x="${n3(X(v))}" y="${top + rows.length * RH + 6}" font-size="12" fill="${p.muted}" text-anchor="middle">${pn.tick(v)}</text>`).join('');
+    const bars = rows.map((r, i) => {
+      const v = r[pn.col], y = top + i * RH;
+      const name = `b${pi}${i}`;
+      css = growBar(name, T, S, 0.3 + i * 0.15 + pi * 0.2, css);
+      const w = Math.max(2, X(v) - X(0));
+      return `${hbar(X(0), y - BH / 2 + 4, w, BH, k.s1, name)}
+<text class="mono" x="${n3(X(0) + w + 8)}" y="${y + 9}" font-size="13" fill="${p.text}">${pn.unit(v)}</text>`;
+    }).join('\n');
+    return `<text class="sans" x="${pn.x0}" y="${top - 22}" font-size="14" font-weight="600" fill="${p.text}">${pn.title}</text>${grid}${bars}`;
+  }).join('\n') + rows.map(([name, files], i) => {
+    const y = top + i * RH;
+    return `<text class="sans" x="28" y="${y + 5}" font-size="15" font-weight="600" fill="${p.text}">${esc(name)}</text>
+<text class="mono" x="28" y="${y + 23}" font-size="12" fill="${p.muted}">${esc(files)}</text>`;
+  }).join('\n');
+  return svg({
+    w: W, h: H, css,
+    body: chartFrame(p, W, H, 'Indexing grows with the repository. Answers stay near a millisecond.', 'Three pinned repositories, release build, 4-core Linux VM', [], inner),
+    title: 'Index and query time at three repository sizes',
+    desc: `Cold index time and median MCP query time. ${rows.map(([n, f, c, q]) => `${n} (${f}): cold index ${c} s, query ${q} ms`).join('; ')}.`,
+  });
+}
+
+function agentBench(theme) {
+  const p = THEMES[theme], k = CHART[theme];
+  const panels = [
+    { title: 'Turns, median', max: 10, ticks: [0, 5, 10], fmt: (v) => String(v), a: 3, b: 9 },
+    { title: 'Billed tokens, 14 hardest tasks', max: 120000, ticks: [0, 50000, 100000], fmt: (v) => v.toLocaleString('en-US'), tick: (v) => (v ? `${v / 1000}K` : '0'), a: 31009, b: 116112 },
+    { title: 'Accuracy of the answers', max: 1, ticks: [0, 0.5, 1], fmt: (v) => v.toFixed(3), tick: (v) => String(v), a: 0.924, b: 0.918 },
+  ];
+  const W = 1100, top = 140, BH = 22, T = 9, S = 3;
+  const H = top + 2 * 34 + 58;
+  const pw = (W - 56 - 2 * 36) / 3;
+  let css = '';
+  const inner = panels.map((pn, pi) => {
+    const x0 = 28 + pi * (pw + 36), x1 = x0 + pw - 70;
+    const X = (v) => x0 + (v / pn.max) * (x1 - x0);
+    const grid = pn.ticks.map((v) => `<path d="M${n3(X(v))} ${top - 14}V${top + 2 * 34 - 6}" stroke="${v === 0 ? k.axis : k.grid}"/>
+<text class="mono" x="${n3(X(v))}" y="${top + 2 * 34 + 12}" font-size="12" fill="${p.muted}" text-anchor="middle">${(pn.tick || String)(v)}</text>`).join('');
+    const bars = [[pn.a, k.s1], [pn.b, k.quiet]].map(([v, col], i) => {
+      const y = top + i * 34;
+      const name = `g${pi}${i}`;
+      css = growBar(name, T, S, 0.3 + pi * 0.2 + i * 0.12, css);
+      const w = Math.max(2, X(v) - X(0));
+      return `${hbar(X(0), y - 4, w, BH, col, name)}
+<text class="mono" x="${n3(X(0) + w + 8)}" y="${y + 12}" font-size="13" fill="${p.text}">${pn.fmt(v)}</text>`;
+    }).join('\n');
+    return `<text class="sans" x="${x0}" y="${top - 26}" font-size="14" font-weight="600" fill="${p.text}">${esc(pn.title)}</text>${grid}${bars}`;
+  }).join('\n');
+  return svg({
+    w: W, h: H, css,
+    body: chartFrame(p, W, H, 'Fewer turns, fewer tokens, the same accuracy', 'One coding agent, 30 structural questions over six repositories, two model tiers', [['With Ariadne', k.s1], ['Text search only', k.quiet]], inner),
+    title: 'An agent with and without Ariadne',
+    desc: 'Median turns: 3 with Ariadne, 9 with text search only. Median billed tokens on the 14 hardest tasks: 31,009 against 116,112. Accuracy of the answers: 0.924 against 0.918.',
+  });
 }
 
 // ---------------------------------------------------------------------------
@@ -736,6 +1026,7 @@ function divider(theme) {
 mkdirSync(OUT, { recursive: true });
 const files = {
   'check-demo.svg': terminal(),
+  'agent-demo.svg': agentDemo(),
 };
 for (const theme of ['dark', 'light']) {
   files[`hero-${theme}.svg`] = hero(theme);
@@ -744,6 +1035,9 @@ for (const theme of ['dark', 'light']) {
   files[`stats-${theme}.svg`] = stats(theme);
   files[`languages-${theme}.svg`] = languages(theme);
   files[`divider-${theme}.svg`] = divider(theme);
+  files[`accuracy-${theme}.svg`] = accuracy(theme);
+  files[`scale-${theme}.svg`] = scale(theme);
+  files[`agent-bench-${theme}.svg`] = agentBench(theme);
 }
 for (const [name, content] of Object.entries(files)) {
   writeFileSync(join(OUT, name), content);
