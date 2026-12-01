@@ -1,0 +1,37 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 460 475" width="460" height="475" role="img" aria-labelledby="t d" xml:space="preserve">
+<title id="t">Index and query time at three repository sizes</title>
+<desc id="d">Cold index time and median MCP query time. axum (490 files): cold index 0.7 s, query 0.7 ms; django (7,085 files): cold index 11.2 s, query 0.8 ms; rust-lang/rust (63,255 files): cold index 65.4 s, query 1.1 ms.</desc>
+<style>
+text{white-space:pre}.sans{font-family:-apple-system,BlinkMacSystemFont,'Segoe UI','Noto Sans',Helvetica,Arial,sans-serif}.mono{font-family:ui-monospace,SFMono-Regular,'SF Mono',Menlo,Consolas,'Liberation Mono',monospace}.serif{font-family:'Iowan Old Style','Palatino Linotype',Palatino,'Book Antiqua',Georgia,serif}
+.pivot{transform-box:fill-box;transform-origin:center}
+@keyframes b00{0%{transform:scaleX(0)}3.333%{transform:scaleX(0)}15.556%{transform:scaleX(1)}100%{transform:scaleX(1)}}.b00{transform-box:fill-box;transform-origin:left center;animation:b00 9s cubic-bezier(.2,.7,.2,1) -3s infinite both}@keyframes b01{0%{transform:scaleX(0)}5%{transform:scaleX(0)}17.222%{transform:scaleX(1)}100%{transform:scaleX(1)}}.b01{transform-box:fill-box;transform-origin:left center;animation:b01 9s cubic-bezier(.2,.7,.2,1) -3s infinite both}@keyframes b02{0%{transform:scaleX(0)}6.667%{transform:scaleX(0)}18.889%{transform:scaleX(1)}100%{transform:scaleX(1)}}.b02{transform-box:fill-box;transform-origin:left center;animation:b02 9s cubic-bezier(.2,.7,.2,1) -3s infinite both}@keyframes b10{0%{transform:scaleX(0)}5.556%{transform:scaleX(0)}17.778%{transform:scaleX(1)}100%{transform:scaleX(1)}}.b10{transform-box:fill-box;transform-origin:left center;animation:b10 9s cubic-bezier(.2,.7,.2,1) -3s infinite both}@keyframes b11{0%{transform:scaleX(0)}7.222%{transform:scaleX(0)}19.444%{transform:scaleX(1)}100%{transform:scaleX(1)}}.b11{transform-box:fill-box;transform-origin:left center;animation:b11 9s cubic-bezier(.2,.7,.2,1) -3s infinite both}@keyframes b12{0%{transform:scaleX(0)}8.889%{transform:scaleX(0)}21.111%{transform:scaleX(1)}100%{transform:scaleX(1)}}.b12{transform-box:fill-box;transform-origin:left center;animation:b12 9s cubic-bezier(.2,.7,.2,1) -3s infinite both}
+@media (prefers-reduced-motion:reduce){*{animation:none!important}.rm-hide{display:none}}
+</style>
+<rect x=".5" y=".5" width="459" height="474" rx="16" fill="#0A0D12" stroke="#1F2732"/>
+<text class="sans" x="20" y="32" font-size="15.5" font-weight="600" fill="#E6E8EC">Indexing grows with the repository.</text><text class="sans" x="20" y="53" font-size="15.5" font-weight="600" fill="#E6E8EC">Answers stay near a millisecond.</text><text class="sans" x="20" y="75" font-size="12.5" fill="#8A919E">Three pinned repositories, release build</text><text class="sans" x="20" y="123" font-size="13.5" font-weight="600" fill="#E6E8EC">Cold index</text><path d="M150 139V257" stroke="#2A323E"/>
+<text class="mono" x="150" y="271" font-size="10.5" fill="#8A919E" text-anchor="middle">0 s</text><path d="M215.714 139V257" stroke="#1C232D"/>
+<text class="mono" x="215.714" y="271" font-size="10.5" fill="#8A919E" text-anchor="middle">20 s</text><path d="M281.429 139V257" stroke="#1C232D"/>
+<text class="mono" x="281.429" y="271" font-size="10.5" fill="#8A919E" text-anchor="middle">40 s</text><path d="M347.143 139V257" stroke="#1C232D"/>
+<text class="mono" x="347.143" y="271" font-size="10.5" fill="#8A919E" text-anchor="middle">60 s</text><text class="sans" x="20" y="153" font-size="13" font-weight="600" fill="#E6E8EC">axum</text>
+<text class="mono" x="20" y="167" font-size="10.5" fill="#8A919E">490 files</text>
+<path class="b00" d="M150 141H151.15Q152.3 141 152.3 142.15V157.85Q152.3 159 151.15 159H150Z" fill="#BF9238"/>
+<text class="mono" x="159.3" y="154.5" font-size="12" fill="#E6E8EC">0.7 s</text><text class="sans" x="20" y="193" font-size="13" font-weight="600" fill="#E6E8EC">django</text>
+<text class="mono" x="20" y="207" font-size="10.5" fill="#8A919E">7,085 files</text>
+<path class="b01" d="M150 181H182.8Q186.8 181 186.8 185V195Q186.8 199 182.8 199H150Z" fill="#BF9238"/>
+<text class="mono" x="193.8" y="194.5" font-size="12" fill="#E6E8EC">11.2 s</text><text class="sans" x="20" y="233" font-size="13" font-weight="600" fill="#E6E8EC">rust-lang/rust</text>
+<text class="mono" x="20" y="247" font-size="10.5" fill="#8A919E">63,255 files</text>
+<path class="b02" d="M150 221H360.886Q364.886 221 364.886 225V235Q364.886 239 360.886 239H150Z" fill="#BF9238"/>
+<text class="mono" x="371.886" y="234.5" font-size="12" fill="#E6E8EC">65.4 s</text><text class="sans" x="20" y="303" font-size="13.5" font-weight="600" fill="#E6E8EC">MCP query, median</text><path d="M150 319V437" stroke="#2A323E"/>
+<text class="mono" x="150" y="451" font-size="10.5" fill="#8A919E" text-anchor="middle">0 ms</text><path d="M245.833 319V437" stroke="#1C232D"/>
+<text class="mono" x="245.833" y="451" font-size="10.5" fill="#8A919E" text-anchor="middle">0.5 ms</text><path d="M341.667 319V437" stroke="#1C232D"/>
+<text class="mono" x="341.667" y="451" font-size="10.5" fill="#8A919E" text-anchor="middle">1 ms</text><text class="sans" x="20" y="333" font-size="13" font-weight="600" fill="#E6E8EC">axum</text>
+<text class="mono" x="20" y="347" font-size="10.5" fill="#8A919E">490 files</text>
+<path class="b10" d="M150 321H280.167Q284.167 321 284.167 325V335Q284.167 339 280.167 339H150Z" fill="#BF9238"/>
+<text class="mono" x="291.167" y="334.5" font-size="12" fill="#E6E8EC">0.7 ms</text><text class="sans" x="20" y="373" font-size="13" font-weight="600" fill="#E6E8EC">django</text>
+<text class="mono" x="20" y="387" font-size="10.5" fill="#8A919E">7,085 files</text>
+<path class="b11" d="M150 361H299.333Q303.333 361 303.333 365V375Q303.333 379 299.333 379H150Z" fill="#BF9238"/>
+<text class="mono" x="310.333" y="374.5" font-size="12" fill="#E6E8EC">0.8 ms</text><text class="sans" x="20" y="413" font-size="13" font-weight="600" fill="#E6E8EC">rust-lang/rust</text>
+<text class="mono" x="20" y="427" font-size="10.5" fill="#8A919E">63,255 files</text>
+<path class="b12" d="M150 401H356.833Q360.833 401 360.833 405V415Q360.833 419 356.833 419H150Z" fill="#BF9238"/>
+<text class="mono" x="367.833" y="414.5" font-size="12" fill="#E6E8EC">1.1 ms</text>
+</svg>

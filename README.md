@@ -1,6 +1,8 @@
 <div align="center">
 
 <picture>
+  <source media="(max-width: 600px) and (prefers-color-scheme: dark)" srcset="docs/assets/readme/hero-mobile-dark.svg">
+  <source media="(max-width: 600px)" srcset="docs/assets/readme/hero-mobile-light.svg">
   <source media="(prefers-color-scheme: dark)" srcset="docs/assets/readme/hero-dark.svg">
   <img alt="Ariadne: the thread through the labyrinth. Know what a change touches before it lands." src="docs/assets/readme/hero-light.svg">
 </picture>
@@ -27,9 +29,10 @@ AI coding agents change code without seeing how it connects to the rest of the c
 
 Four MCP tools the agent calls instead of searching: **who calls this**, **what does changing it reach**, **which tests cover it**, **how does this function get to that one**.
 
-<p align="center">
+<picture>
+  <source media="(max-width: 600px)" srcset="docs/assets/readme/agent-demo-mobile.svg">
   <img alt="Asked to rename tax_for, an agent calls impact, which names tax_line at billing/report.py:4 as the one direct caller and test_summary_includes_tax as the test three calls back. The agent edits billing/tax.py and both references in billing/report.py; ariadne check says PASS and the test passes." src="docs/assets/readme/agent-demo.svg">
-</p>
+</picture>
 
 <p align="center"><sub>An agent renaming a function in a three-file Python repository. What <code>impact</code>, <code>ariadne check</code> and the test printed is real; the agent's sentences are illustrative.</sub></p>
 
@@ -37,15 +40,18 @@ Four MCP tools the agent calls instead of searching: **who calls this**, **what 
 
 `ariadne check` compares the working tree with a base revision and gives one verdict, **PASS**, **WARN** or **BLOCK**, naming the callers a change left behind.
 
-<p align="center">
+<picture>
+  <source media="(max-width: 600px)" srcset="docs/assets/readme/check-demo-mobile.svg">
   <img alt="A terminal runs ariadne check --diff origin/main after tax_for was renamed only where it is defined. The verdict is BLOCK, naming tax_line at billing/report.py:4, exit 1. After the caller is fixed, the same command gives PASS, exit 0, and names the test to run." src="docs/assets/readme/check-demo.svg">
-</p>
+</picture>
 
 <p align="center"><sub>Real output of <code>ariadne check</code> on the same repository: a rename that stopped at the definition, then the same rename finished.</sub></p>
 
 ## What has been measured
 
 <picture>
+  <source media="(max-width: 600px) and (prefers-color-scheme: dark)" srcset="docs/assets/readme/stats-mobile-dark.svg">
+  <source media="(max-width: 600px)" srcset="docs/assets/readme/stats-mobile-light.svg">
   <source media="(prefers-color-scheme: dark)" srcset="docs/assets/readme/stats-dark.svg">
   <img alt="98.4% to 100% of Ariadne's call edges confirmed by a compiler over 18 repositories. 3 turns instead of 9 for an agent, with 44% of the tokens and the same accuracy. 0 of 1,200 references missed in renames with the MCP tools, over 64 runs. 48 of 48 callers left behind by a rename blocked by ariadne check." src="docs/assets/readme/stats-light.svg">
 </picture>
@@ -247,6 +253,8 @@ Ariadne lists four tools. Each answers a whole question in one call, names the f
 | `audit` | 🩺 "What is unhealthy here?" | One check per call: `health`, `dead_code`, `cycles`, `hotspots` or `rules` |
 
 <picture>
+  <source media="(max-width: 600px) and (prefers-color-scheme: dark)" srcset="docs/assets/readme/blast-radius-mobile-dark.svg">
+  <source media="(max-width: 600px)" srcset="docs/assets/readme/blast-radius-mobile-light.svg">
   <source media="(prefers-color-scheme: dark)" srcset="docs/assets/readme/blast-radius-dark.svg">
   <img alt="ariadne blast-radius plural --depth 2 on this repository: changing plural will break its 2 direct callers, to_markdown and check, and may break 3 functions two calls away: cmd_check, check_repository, and the test a_report_renders_as_json_markdown_and_sarif." src="docs/assets/readme/blast-radius-light.svg">
 </picture>
@@ -590,6 +598,8 @@ callers a change left behind and the tests to run. The same report is at
 ## How It Works
 
 <picture>
+  <source media="(max-width: 600px) and (prefers-color-scheme: dark)" srcset="docs/assets/readme/pipeline-mobile-dark.svg">
+  <source media="(max-width: 600px)" srcset="docs/assets/readme/pipeline-mobile-light.svg">
   <source media="(prefers-color-scheme: dark)" srcset="docs/assets/readme/pipeline-dark.svg">
   <img alt="Six stages: parse with tree-sitter, store in SQLite, resolve imports and calls, build an in-memory petgraph, answer queries such as impact and trace, and serve them over MCP, LSP, the CLI and a dashboard." src="docs/assets/readme/pipeline-light.svg">
 </picture>
@@ -604,6 +614,8 @@ callers a change left behind and the tests to run. The same report is at
 ## Supported Languages
 
 <picture>
+  <source media="(max-width: 600px) and (prefers-color-scheme: dark)" srcset="docs/assets/readme/languages-mobile-dark.svg">
+  <source media="(max-width: 600px)" srcset="docs/assets/readme/languages-mobile-light.svg">
   <source media="(prefers-color-scheme: dark)" srcset="docs/assets/readme/languages-dark.svg">
   <img alt="Rust, TypeScript, JavaScript, Python, Go, Java, C#, Ruby, PHP, C, C++, Kotlin and Swift, each checked against a compiler, plus parser plugins compiled to WebAssembly." src="docs/assets/readme/languages-light.svg">
 </picture>
@@ -690,6 +702,8 @@ Three benchmarks, each a committed script you can rerun. The headline of each is
 **0.89 s** to index this repository's `src/` cold, **1.4 ms** median for a symbol search over MCP, **17 ms** median for `impact`. At 63,255 files (rust-lang/rust), a cold index takes 65 s and a query 1.1 ms at the median.
 
 <picture>
+  <source media="(max-width: 600px) and (prefers-color-scheme: dark)" srcset="docs/assets/readme/scale-mobile-dark.svg">
+  <source media="(max-width: 600px)" srcset="docs/assets/readme/scale-mobile-light.svg">
   <source media="(prefers-color-scheme: dark)" srcset="docs/assets/readme/scale-dark.svg">
   <img alt="Cold index time and median MCP query time at three repository sizes. axum, 490 files: cold index 0.7 s, query 0.7 ms. django, 7,085 files: 11.2 s and 0.8 ms. rust-lang/rust, 63,255 files: 65.4 s and 1.1 ms." src="docs/assets/readme/scale-light.svg">
 </picture>
@@ -742,6 +756,8 @@ Queries are fast after indexing because:
 Every call edge is checked against an index built by the language's own compiler or type checker. On the thirteen repositories below, precision is **99.7% to 100%** and recall **85.4% to 100%**.
 
 <picture>
+  <source media="(max-width: 600px) and (prefers-color-scheme: dark)" srcset="docs/assets/readme/accuracy-mobile-dark.svg">
+  <source media="(max-width: 600px)" srcset="docs/assets/readme/accuracy-mobile-light.svg">
   <source media="(prefers-color-scheme: dark)" srcset="docs/assets/readme/accuracy-dark.svg">
   <img alt="Precision and recall of Ariadne's call edges against each language's compiler on 13 pinned repositories. Precision is 99.7% or more in every language; recall runs from 85.4% (TypeScript, hono) to 100% (Go, cobra; PHP, monolog). The table below has every figure." src="docs/assets/readme/accuracy-light.svg">
 </picture>
@@ -788,6 +804,8 @@ Every row of the `calls` table says how it was decided: [`docs/RESOLUTION.md`](d
 With Ariadne an agent answers structural questions **as accurately** as with text search (0.924 against 0.918), in **3 turns instead of 9** and **44% of the tokens**. Not more accurately.
 
 <picture>
+  <source media="(max-width: 600px) and (prefers-color-scheme: dark)" srcset="docs/assets/readme/agent-bench-mobile-dark.svg">
+  <source media="(max-width: 600px)" srcset="docs/assets/readme/agent-bench-mobile-light.svg">
   <source media="(prefers-color-scheme: dark)" srcset="docs/assets/readme/agent-bench-dark.svg">
   <img alt="Median turns: 3 with Ariadne, 9 with text search only. Median billed tokens on the 14 hardest tasks: 31,009 against 116,112. Accuracy of the answers: 0.924 against 0.918." src="docs/assets/readme/agent-bench-light.svg">
 </picture>
