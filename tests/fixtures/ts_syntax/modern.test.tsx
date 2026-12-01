@@ -25,6 +25,7 @@ describe("<Button />", () => {
   it("renders its label", () => {
     render(
       <Frame $wide>
+        <a href="https://example.com/?utm_source=app&utm_medium=email&amp;x=1">Home</a>
         <Button {...props} onClick={() => first<number>([Store.count])} />
       </Frame>,
     );

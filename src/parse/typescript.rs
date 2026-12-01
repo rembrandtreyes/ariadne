@@ -957,6 +957,9 @@ fn code_mask(source: &str) -> Vec<bool> {
 ///   keyword becomes spaces (the grammar reads `accessor x` alone).
 /// - Variance annotations, `type Box<in out T>`: `in` and `out` become
 ///   spaces.
+/// - An `&` in a JSX attribute's string that starts no character reference,
+///   `href="/?a=1&b=2"`: it becomes `+` (the grammar reads it as a broken
+///   entity).
 fn rewrite_unreadable_syntax(source: &str) -> Option<String> {
     let mask = code_mask(source);
     let bytes = source.as_bytes();
@@ -1091,6 +1094,48 @@ fn rewrite_unreadable_syntax(source: &str) -> Option<String> {
             *byte = b' ';
         }
         changed = true;
+    }
+
+    // Quoted strings written straight after `=`, as JSX attributes are.
+    let mut at = 0;
+    while let Some(eq) = source[at..].find('=').map(|k| at + k) {
+        at = eq + 1;
+        let Some(&quote) = bytes.get(eq + 1).filter(|q| matches!(q, b'"' | b'\'')) else {
+            continue;
+        };
+        if !code_at(eq) || eq == 0 || !is_ident(bytes[eq - 1]) {
+            continue;
+        }
+        let Some(close) = source[eq + 2..]
+            .find([quote as char, '\n'])
+            .map(|k| eq + 2 + k)
+            .filter(|&k| bytes[k] == quote)
+        else {
+            continue;
+        };
+        for amp in eq + 2..close {
+            if bytes[amp] != b'&' {
+                continue;
+            }
+            let rest = &source[amp + 1..close];
+            let entity = rest.find(';').is_some_and(|end| {
+                let name = &rest[..end];
+                !name.is_empty()
+                    && name.len() <= 32
+                    && (name.chars().all(|c| c.is_ascii_alphanumeric())
+                        || name.strip_prefix('#').is_some_and(|n| {
+                            n.strip_prefix(['x', 'X'])
+                                .map_or(n.chars().all(|c| c.is_ascii_digit()), |hex| {
+                                    hex.chars().all(|c| c.is_ascii_hexdigit())
+                                })
+                        }))
+            });
+            if !entity {
+                out[amp] = b'+';
+                changed = true;
+            }
+        }
+        at = close + 1;
     }
 
     // Words of code, with where each starts.
