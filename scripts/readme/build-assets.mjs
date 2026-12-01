@@ -17,8 +17,8 @@
 // The terminal text is what `ariadne check` printed on a three-file Python
 // repository (billing/tax.py, billing/report.py, tests/test_report.py) with
 // `tax_for` renamed to `compute_tax` in its definition only, then with the
-// caller fixed. The blast-radius graph is `ariadne blast-radius plural` on
-// this repository.
+// caller fixed. The blast-radius graph is `ariadne blast-radius plural
+// --depth 2` on this repository.
 
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
@@ -464,28 +464,29 @@ ${parts.join('\n')}
 
 function blast(theme) {
   const p = THEMES[theme];
-  const W = 1100, H = 600, T = 9;
+  const W = 1100, H = 460, T = 9;
   const NH = 54;
+  // `ariadne blast-radius plural --depth 2` on this repository. Nodes with
+  // `left` are placed by their left edge, so a column of names lines up.
   const nodes = {
-    plural: { x: 128, y: 340, label: 'plural', sub: 'src/analysis/check.rs:506', kind: 'target' },
-    to_markdown: { x: 390, y: 240, label: 'to_markdown', sub: 'analysis/check.rs', kind: 'will' },
-    check: { x: 390, y: 440, label: 'check', sub: 'analysis/check.rs', kind: 'will' },
-    a_report: { x: 655, y: 160, label: 'a_report_renders_as_…', sub: 'tests/test_check.rs', kind: 'test' },
-    cmd_check: { x: 655, y: 295, label: 'cmd_check', sub: 'commands/check.rs', kind: 'may' },
-    check_repository: { x: 655, y: 440, label: 'check_repository', sub: 'analysis/check.rs', kind: 'may' },
-    api_check: { x: 935, y: 355, label: 'check', sub: 'dashboard/api.rs', kind: 'may' },
-    verdict_of: { x: 935, y: 445, label: 'verdict_of', sub: 'tests/test_check.rs', kind: 'test' },
-    a_range: { x: 935, y: 535, label: 'a_range_that_does_…', sub: 'tests/test_check.rs', kind: 'test' },
+    plural: { x: 135, y: 300, label: 'plural', sub: 'src/analysis/check.rs:506', kind: 'target' },
+    to_markdown: { x: 420, y: 220, label: 'to_markdown', sub: 'analysis/check.rs', kind: 'will' },
+    check: { x: 420, y: 380, label: 'check', sub: 'analysis/check.rs', kind: 'will' },
+    a_report: { left: 600, y: 160, label: 'a_report_renders_as_json_markdown_and_sarif', sub: 'tests/test_check.rs', kind: 'test' },
+    cmd_check: { left: 600, y: 270, label: 'cmd_check', sub: 'commands/check.rs', kind: 'may' },
+    check_repository: { left: 600, y: 380, label: 'check_repository', sub: 'analysis/check.rs', kind: 'may' },
   };
-  const level = { plural: 0, to_markdown: 1, check: 1, a_report: 2, cmd_check: 2, check_repository: 2, api_check: 3, verdict_of: 3, a_range: 3 };
+  const level = { plural: 0, to_markdown: 1, check: 1, a_report: 2, cmd_check: 2, check_repository: 2 };
   const edges = [
     ['plural', 'to_markdown'], ['plural', 'check'],
     ['to_markdown', 'a_report'], ['to_markdown', 'cmd_check'], ['check', 'check_repository'],
-    ['check_repository', 'api_check'], ['check_repository', 'verdict_of'], ['check_repository', 'a_range'],
   ];
   const col = { target: p.gold, will: p.red, may: p.orange, test: p.green };
   const soft = { target: p.goldSoft, will: p.redSoft, may: p.orangeSoft, test: p.greenSoft };
-  for (const n of Object.values(nodes)) n.w = Math.round(Math.max(n.label.length * 9.4, n.sub.length * 7.2) + 58);
+  for (const n of Object.values(nodes)) {
+    n.w = Math.round(Math.max(n.label.length * 9.4, n.sub.length * 7.2) + 58);
+    if (n.left !== undefined) n.x = n.left + n.w / 2;
+  }
 
   const tLevel = (l) => 0.5 + l * 1.05; // when ring l lights
   const off = 7.6;
@@ -535,8 +536,8 @@ ${icon}
   ]) + `.ripple{opacity:0;animation:ripple ${T}s cubic-bezier(.2,.6,.3,1) ${-S}s infinite both}`;
 
   const tiers = [
-    [380, 'WILL BREAK', '2 direct callers', p.red, 1],
-    [770, 'MAY BREAK', '6 further out, 3 of them in tests', p.orange, 2],
+    [420, 'WILL BREAK', '2 direct callers', p.red, 1],
+    [760, 'MAY BREAK', '3 two calls away, 1 of them a test', p.orange, 2],
   ];
   const tierSvg = tiers.map(([x, h, s, c, l]) => {
     return `<g><text class="mono" x="${x}" y="96" font-size="13" font-weight="700" letter-spacing="2.5" fill="${c}" text-anchor="middle">${h}</text>
@@ -549,10 +550,10 @@ ${icon}
 <g clip-path="url(#card)">
 <rect width="${W}" height="${H}" fill="${p.bg}"/>
 <rect width="${W}" height="${H}" fill="url(#dots)"/>
-${[260, 520, 780].map((r) => `<circle cx="${P.x}" cy="${P.y}" r="${r}" fill="none" stroke="${p.wallSoft}" stroke-width="1.5" stroke-dasharray="3 8"/>`).join('')}
+${[285, 570].map((r) => `<circle cx="${P.x}" cy="${P.y}" r="${r}" fill="none" stroke="${p.wallSoft}" stroke-width="1.5" stroke-dasharray="3 8"/>`).join('')}
 <circle class="ripple pivot rm-hide" cx="${P.x}" cy="${P.y}" r="60" fill="none" stroke="${p.gold}" stroke-width="1.5" vector-effect="non-scaling-stroke"/>
-<text class="mono" x="32" y="46" font-size="15" fill="${p.muted}"><tspan fill="${p.gold}">$</tspan> ariadne blast-radius plural</text>
-<text class="mono" x="${W - 32}" y="46" font-size="13" fill="${p.faint}" text-anchor="end">8 symbols · 4 files · run on this repository</text>
+<text class="mono" x="32" y="46" font-size="15" fill="${p.muted}"><tspan fill="${p.gold}">$</tspan> ariadne blast-radius plural --depth 2</text>
+<text class="mono" x="${W - 32}" y="46" font-size="13" fill="${p.faint}" text-anchor="end">5 symbols · 3 files · run on this repository</text>
 ${tierSvg}
 ${edgeSvg}
 ${nodeSvg}
@@ -562,7 +563,7 @@ ${nodeSvg}
   return svg({
     w: W, h: H, css, body,
     title: 'Blast radius of plural',
-    desc: 'ariadne blast-radius plural on this repository: changing plural will break its 2 direct callers, to_markdown and check, and may break 6 functions further out (cmd_check, check_repository, the dashboard check handler, and 3 functions in tests/test_check.rs).',
+    desc: 'ariadne blast-radius plural --depth 2 on this repository: changing plural will break its 2 direct callers, to_markdown and check, and may break 3 functions two calls away: cmd_check, check_repository, and the test a_report_renders_as_json_markdown_and_sarif.',
   });
 }
 

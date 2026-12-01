@@ -2,7 +2,7 @@
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/assets/readme/hero-dark.svg">
-  <img alt="Ariadne: the thread through the labyrinth. Know what a change touches before it lands." src="docs/assets/readme/hero-light.svg" width="100%">
+  <img alt="Ariadne: the thread through the labyrinth. Know what a change touches before it lands." src="docs/assets/readme/hero-light.svg">
 </picture>
 
 <br>
@@ -25,14 +25,14 @@ AI coding agents change code without seeing how it connects to the rest of the c
 
 <table>
 <tr>
-<td width="50%" valign="top">
+<td width="500" valign="top">
 
 ### 🧭 Before the edit
 
 Four MCP tools the agent calls instead of searching: **who calls this**, **what does changing it reach**, **which tests cover it**, **how does this function get to that one**.
 
 </td>
-<td width="50%" valign="top">
+<td width="500" valign="top">
 
 ### 🛡️ Before the merge
 
@@ -43,7 +43,7 @@ Four MCP tools the agent calls instead of searching: **who calls this**, **what 
 </table>
 
 <p align="center">
-  <img alt="A terminal runs ariadne check --diff origin/main after tax_for was renamed only where it is defined. The verdict is BLOCK, naming tax_line at billing/report.py:4, exit 1. After the caller is fixed, the same command gives PASS, exit 0, and names the test to run." src="docs/assets/readme/check-demo.svg" width="100%">
+  <img alt="A terminal runs ariadne check --diff origin/main after tax_for was renamed only where it is defined. The verdict is BLOCK, naming tax_line at billing/report.py:4, exit 1. After the caller is fixed, the same command gives PASS, exit 0, and names the test to run." src="docs/assets/readme/check-demo.svg">
 </p>
 
 <p align="center"><sub>Real output of <code>ariadne check</code> on a three-file Python repository: a rename that stopped at the definition, then the same rename finished.</sub></p>
@@ -52,7 +52,7 @@ Four MCP tools the agent calls instead of searching: **who calls this**, **what 
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/assets/readme/stats-dark.svg">
-  <img alt="98.4% to 100% of Ariadne's call edges confirmed by a compiler over 18 repositories. 3 turns instead of 9 for an agent, with 44% of the tokens and the same accuracy. 0 of 1,200 references missed in renames with the MCP tools, over 64 runs. 48 of 48 callers left behind by a rename blocked by ariadne check." src="docs/assets/readme/stats-light.svg" width="100%">
+  <img alt="98.4% to 100% of Ariadne's call edges confirmed by a compiler over 18 repositories. 3 turns instead of 9 for an agent, with 44% of the tokens and the same accuracy. 0 of 1,200 references missed in renames with the MCP tools, over 64 runs. 48 of 48 callers left behind by a rename blocked by ariadne check." src="docs/assets/readme/stats-light.svg">
 </picture>
 
 Every figure comes from a committed script over pinned public repositories, and the command beside it prints it again. Where a result is not what was hoped for, it is in the table as it came out.
@@ -107,7 +107,7 @@ Three open-source code-graph servers lead this field. The table records what eac
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/assets/readme/divider-dark.svg">
-  <img alt="" src="docs/assets/readme/divider-light.svg" width="100%">
+  <img alt="" src="docs/assets/readme/divider-light.svg">
 </picture>
 
 ## Install
@@ -182,55 +182,81 @@ ariadne serve
 ariadne dash
 ```
 
-## Available MCP Tools
+## Claude Code Integration
+
+```bash
+ariadne install
+```
+
+in the project writes `.mcp.json` and a marked section in `CLAUDE.md`. Claude Code asks once whether to trust the project's MCP server, then starts `ariadne serve` itself; nothing has to be indexed or kept running by hand.
+
+As a plugin instead, with the MCP server, a skill and a session hook:
+
+```
+/plugin marketplace add rembrandtreyes/ariadne
+/plugin install ariadne@ariadne
+```
+
+The plugin starts the `ariadne` binary, which has to be on `PATH`.
+
+<details>
+<summary><b>What <code>ariadne install</code> adds to <code>CLAUDE.md</code></b></summary>
+
+<br>
+
+`ariadne install` adds this between `<!-- ariadne:start -->` and `<!-- ariadne:end -->` in `CLAUDE.md` (and `AGENTS.md` for Cursor and Codex CLI), and replaces it in place when run again:
+
+```markdown
+## Ariadne
+
+This repository has an Ariadne call-graph index, served as the `ariadne` MCP tools.
+Call them first, before Grep or Read, for questions about how code is connected:
+
+- `impact`: who calls a function, what a change to it breaks, which tests reach it
+- `trace`: how one function reaches another, or what a function calls
+- `explore`: where a function, method or type is defined, with its source
+- `audit`: dead code, call cycles, hotspots, architecture rules
+```
+
+</details>
+
+<details>
+<summary><b>Setup checklist</b></summary>
+
+<br>
+
+```bash
+# 1. In the project: set up the agent, build the index
+ariadne install
+
+# 2. The index is local, not for committing
+echo ".ariadne.db*" >> .gitignore
+
+# 3. In a Claude Code session: "List the available Ariadne MCP tools"
+#    Should return: impact, trace, explore, audit
+```
+
+Cursor's and Codex CLI's file formats were written from their public documentation and are not exercised by this repository's tests the way Claude Code's is; `--dry-run` shows what would be written.
+
+</details>
+
+### Available MCP Tools
 
 Ariadne lists four tools. Each answers a whole question in one call, names the file and line of every function it mentions, and says what it left out. [`docs/AGENT-GUIDE.md`](docs/AGENT-GUIDE.md) has the arguments and answer shapes.
 
-<table>
-<tr>
-<td width="50%" valign="top">
-
-#### 💥 `impact`
-*"Who calls this? What breaks if I change it? Which tests should I run?"*
-
-Callers by distance from the target, the test functions among them, and, listed apart, the calls the index could not link.
-
-</td>
-<td width="50%" valign="top">
-
-#### 🧵 `trace`
-*"How does this function reach that one? What does it call?"*
-
-The shortest chain of calls between two functions, or a function's callees level by level.
-
-</td>
-</tr>
-<tr>
-<td width="50%" valign="top">
-
-#### 🔎 `explore`
-*"Where is this defined? What is in this file?"*
-
-A definition with its source, callers and calls; a file's symbols; or name matches.
-
-</td>
-<td width="50%" valign="top">
-
-#### 🩺 `audit`
-*"What is unhealthy here?"*
-
-One check per call: `health`, `dead_code`, `cycles`, `hotspots` or `rules`.
-
-</td>
-</tr>
-</table>
+| Tool | Ask it | It returns |
+|---|---|---|
+| `impact` | 💥 "Who calls this? What breaks if I change it? Which tests should I run?" | Callers by distance from the target, the test functions among them, and, listed apart, the calls the index could not link |
+| `trace` | 🧵 "How does this function reach that one? What does it call?" | The shortest chain of calls between two functions, or a function's callees level by level |
+| `explore` | 🔎 "Where is this defined? What is in this file?" | A definition with its source, callers and calls; a file's symbols; or name matches |
+| `audit` | 🩺 "What is unhealthy here?" | One check per call: `health`, `dead_code`, `cycles`, `hotspots` or `rules` |
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/assets/readme/blast-radius-dark.svg">
-  <img alt="ariadne blast-radius plural on this repository: changing plural will break its 2 direct callers, to_markdown and check, and may break 6 functions further out (cmd_check, check_repository, the dashboard check handler, and 3 functions in tests/test_check.rs)." src="docs/assets/readme/blast-radius-light.svg" width="100%">
+  <img alt="ariadne blast-radius plural --depth 2 on this repository: changing plural will break its 2 direct callers, to_markdown and check, and may break 3 functions two calls away: cmd_check, check_repository, and the test a_report_renders_as_json_markdown_and_sarif." src="docs/assets/readme/blast-radius-light.svg">
 </picture>
 
-<p align="center"><sub>What changing one small function in this repository reaches, from <code>ariadne blast-radius plural</code>.</sub></p>
+<p align="center"><sub>What changing one small function in this repository reaches within two calls, from <code>ariadne blast-radius plural --depth 2</code>.</sub></p>
 
 <details>
 <summary><b>Before and after: the same question, with and without Ariadne</b></summary>
@@ -274,7 +300,7 @@ All four are read-only. The 32 single-purpose tools of earlier releases are stil
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/assets/readme/divider-dark.svg">
-  <img alt="" src="docs/assets/readme/divider-light.svg" width="100%">
+  <img alt="" src="docs/assets/readme/divider-light.svg">
 </picture>
 
 ## Change safety
@@ -382,20 +408,20 @@ python3 bench/agent/edits.py gate --run-id edit-1    # and edit-2, edit-3
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/assets/readme/divider-dark.svg">
-  <img alt="" src="docs/assets/readme/divider-light.svg" width="100%">
+  <img alt="" src="docs/assets/readme/divider-light.svg">
 </picture>
 
 ## Features
 
 <table>
 <tr>
-<td width="50%" valign="top">
+<td width="500" valign="top">
 
 **🕸️ Dependency graph**<br>
 Functions, calls, imports, class hierarchies and API endpoints across thirteen languages, parsed with tree-sitter.
 
 </td>
-<td width="50%" valign="top">
+<td width="500" valign="top">
 
 **💥 Blast radius**<br>
 "What breaks if I change this?" Every direct and transitive dependent, across files, modules and services.
@@ -498,17 +524,44 @@ ariadne lsp
 </details>
 
 <details>
-<summary><b>Web dashboard and REST API</b></summary>
+<summary><b>Plugin system</b></summary>
 
 <br>
 
-<img alt="The Ariadne dashboard's overview of this repository: a health score, the file, symbol and call counts, the verdict on the uncommitted change, and the top risks." src="docs/assets/readme/dashboard.png" width="100%">
+A parser plugin teaches Ariadne a language it has no parser for. It is a WebAssembly module with two functions:
+
+```wit
+get-info: func() -> language-info;
+parse-file: func(source: string, file-path: string) -> parse-result;
+```
+
+With a build that has the plugin runtime (`--features plugins`, not in the default build), `ariadne index` loads the plugins in a repository's `.ariadne/plugins` and in `~/.ariadne/plugins`, gives each the files whose extension it claims and no built-in parser reads, and stores what it returns like the output of its own parsers. A plugin gets a file's text and nothing else: no filesystem, no network, a budget of instructions and of memory. [`examples/ariadne-lua`](examples/ariadne-lua) is a complete one, `ariadne plugin init` scaffolds another, and [`docs/PLUGINS.md`](docs/PLUGINS.md) has the rest.
+
+</details>
+
+<details>
+<summary><b>File watcher: keeping the index fresh</b></summary>
+
+<br>
+
+Nothing to do: `ariadne serve` keeps the index current by itself. It builds the index when there is none, catches up with files changed since the last run, and then follows file changes: one transaction per save batch, honoring the same exclude rules as full indexing. Each batch re-resolves imports, calls, heritage, entry points, dead code, and execution flows; the heavier analytical layers (coupling, git history, communities) refresh on the next full `ariadne index`. `--no-watch` turns the following off; `ariadne watch` follows changes without serving. An answer that mentions a file edited since it was indexed says so in a `stale` block. [Performance](#performance) has measured figures for indexing and re-indexing.
+
+</details>
+
+### Web Dashboard
+
+<img alt="The Ariadne dashboard's overview of this repository: a health score, the file, symbol and call counts, the verdict on the uncommitted change, and the top risks." src="docs/assets/readme/dashboard.png">
 
 Visual exploration of your dependency graph with interactive force-directed layouts, search, filtering, and drill-down.
 
 ```bash
 ariadne dash --port 1337
 ```
+
+<details>
+<summary><b>The REST API behind it</b></summary>
+
+<br>
 
 The dashboard also serves a small REST API: these MCP tools ship `GET /api/…`
 mirrors returning the same data over HTTP for browsers, curl, and CI scripts.
@@ -534,99 +587,16 @@ callers a change left behind and the tests to run. The same report is at
 
 </details>
 
-<details>
-<summary><b>Plugin system</b></summary>
-
-<br>
-
-A parser plugin teaches Ariadne a language it has no parser for. It is a WebAssembly module with two functions:
-
-```wit
-get-info: func() -> language-info;
-parse-file: func(source: string, file-path: string) -> parse-result;
-```
-
-With a build that has the plugin runtime (`--features plugins`, not in the default build), `ariadne index` loads the plugins in a repository's `.ariadne/plugins` and in `~/.ariadne/plugins`, gives each the files whose extension it claims and no built-in parser reads, and stores what it returns like the output of its own parsers. A plugin gets a file's text and nothing else: no filesystem, no network, a budget of instructions and of memory. [`examples/ariadne-lua`](examples/ariadne-lua) is a complete one, `ariadne plugin init` scaffolds another, and [`docs/PLUGINS.md`](docs/PLUGINS.md) has the rest.
-
-</details>
-
-<details>
-<summary><b>File watcher: keeping the index fresh</b></summary>
-
-<br>
-
-Nothing to do: `ariadne serve` keeps the index current by itself. It builds the index when there is none, catches up with files changed since the last run, and then follows file changes: one transaction per save batch, honoring the same exclude rules as full indexing. Each batch re-resolves imports, calls, heritage, entry points, dead code, and execution flows; the heavier analytical layers (coupling, git history, communities) refresh on the next full `ariadne index`. `--no-watch` turns the following off; `ariadne watch` follows changes without serving. An answer that mentions a file edited since it was indexed says so in a `stale` block. [Performance](#performance) has measured figures for indexing and re-indexing.
-
-</details>
-
-## Claude Code Integration
-
-```bash
-ariadne install
-```
-
-in the project writes `.mcp.json` and a marked section in `CLAUDE.md`. Claude Code asks once whether to trust the project's MCP server, then starts `ariadne serve` itself; nothing has to be indexed or kept running by hand.
-
-As a plugin instead, with the MCP server, a skill and a session hook:
-
-```
-/plugin marketplace add rembrandtreyes/ariadne
-/plugin install ariadne@ariadne
-```
-
-The plugin starts the `ariadne` binary, which has to be on `PATH`.
-
-<details>
-<summary><b>What <code>ariadne install</code> adds to <code>CLAUDE.md</code></b></summary>
-
-<br>
-
-`ariadne install` adds this between `<!-- ariadne:start -->` and `<!-- ariadne:end -->` in `CLAUDE.md` (and `AGENTS.md` for Cursor and Codex CLI), and replaces it in place when run again:
-
-```markdown
-## Ariadne
-
-This repository has an Ariadne call-graph index, served as the `ariadne` MCP tools.
-Call them first, before Grep or Read, for questions about how code is connected:
-
-- `impact`: who calls a function, what a change to it breaks, which tests reach it
-- `trace`: how one function reaches another, or what a function calls
-- `explore`: where a function, method or type is defined, with its source
-- `audit`: dead code, call cycles, hotspots, architecture rules
-```
-
-</details>
-
-<details>
-<summary><b>Setup checklist</b></summary>
-
-<br>
-
-```bash
-# 1. In the project: set up the agent, build the index
-ariadne install
-
-# 2. The index is local, not for committing
-echo ".ariadne.db*" >> .gitignore
-
-# 3. In a Claude Code session: "List the available Ariadne MCP tools"
-#    Should return: impact, trace, explore, audit
-```
-
-Cursor's and Codex CLI's file formats were written from their public documentation and are not exercised by this repository's tests the way Claude Code's is; `--dry-run` shows what would be written.
-
-</details>
-
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/assets/readme/divider-dark.svg">
-  <img alt="" src="docs/assets/readme/divider-light.svg" width="100%">
+  <img alt="" src="docs/assets/readme/divider-light.svg">
 </picture>
 
 ## How It Works
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/assets/readme/pipeline-dark.svg">
-  <img alt="Six stages: parse with tree-sitter, store in SQLite, resolve imports and calls, build an in-memory petgraph, answer queries such as impact and trace, and serve them over MCP, LSP, the CLI and a dashboard." src="docs/assets/readme/pipeline-light.svg" width="100%">
+  <img alt="Six stages: parse with tree-sitter, store in SQLite, resolve imports and calls, build an in-memory petgraph, answer queries such as impact and trace, and serve them over MCP, LSP, the CLI and a dashboard." src="docs/assets/readme/pipeline-light.svg">
 </picture>
 
 1. **Parse**: tree-sitter grammars extract symbols, calls, and imports from source files
@@ -640,7 +610,7 @@ Cursor's and Codex CLI's file formats were written from their public documentati
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/assets/readme/languages-dark.svg">
-  <img alt="Rust, TypeScript, JavaScript, Python, Go, Java, C#, Ruby, PHP, C, C++, Kotlin and Swift, each checked against a compiler, plus parser plugins compiled to WebAssembly." src="docs/assets/readme/languages-light.svg" width="100%">
+  <img alt="Rust, TypeScript, JavaScript, Python, Go, Java, C#, Ruby, PHP, C, C++, Kotlin and Swift, each checked against a compiler, plus parser plugins compiled to WebAssembly." src="docs/assets/readme/languages-light.svg">
 </picture>
 
 <details>
@@ -713,7 +683,7 @@ language = "typescript"
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/assets/readme/divider-dark.svg">
-  <img alt="" src="docs/assets/readme/divider-light.svg" width="100%">
+  <img alt="" src="docs/assets/readme/divider-light.svg">
 </picture>
 
 ## Benchmarks
