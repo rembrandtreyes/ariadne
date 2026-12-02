@@ -884,6 +884,8 @@ impl LanguageParser for TypeScriptParser {
         // over with text of the same length that it can: see
         // `rewrite_unreadable_syntax`. Offsets do not move, so names and
         // signatures are still read from the source as written.
+        // The text the tree was parsed from when it is not `source`.
+        let mut parsed_from: Option<String> = None;
         if error_count > 0 {
             if let Some(candidate) = rewrite_unreadable_syntax(source) {
                 if let Some(retry) = parser.parse(&candidate, None) {
@@ -891,6 +893,7 @@ impl LanguageParser for TypeScriptParser {
                     if retry_errors < error_count {
                         tree = retry;
                         error_count = retry_errors;
+                        parsed_from = Some(candidate);
                     }
                 }
             }
@@ -912,8 +915,21 @@ impl LanguageParser for TypeScriptParser {
                         error_count = retry_errors;
                         separated = candidate;
                         source = &separated;
+                        parsed_from = None;
                     }
                 }
+            }
+        }
+
+        // An `&` in JSX text that starts no character reference. Only JSX
+        // text changes, so names are still read from `source`.
+        if error_count > 0 {
+            let text = parsed_from.as_deref().unwrap_or(source);
+            if let Some((retry, retry_errors, _)) =
+                crate::parse::reparse_jsx_text_ampersands(&mut parser, &tree, text, error_count)
+            {
+                tree = retry;
+                error_count = retry_errors;
             }
         }
 
@@ -1119,7 +1135,20 @@ fn rewrite_unreadable_syntax(source: &str) -> Option<String> {
             }
             matches!(bytes.get(k), Some(b'>' | b','))
         };
-        if !(after_typeof || in_type_arguments) {
+        // A type of the module named in an annotation, `x: import("./m").T<A>[]`.
+        // A value there would be called (`import("./m").then(…)`).
+        let annotates =
+            before > 0 && bytes[before - 1] == b':' && bytes.get(end) == Some(&b'.') && {
+                let mut k = end;
+                while k < bytes.len() && (is_ident(bytes[k]) || bytes[k] == b'.') {
+                    k += 1;
+                }
+                while matches!(bytes.get(k), Some(b' ' | b'\t')) {
+                    k += 1;
+                }
+                !matches!(bytes.get(k), Some(b'(' | b'`'))
+            };
+        if !(after_typeof || in_type_arguments || annotates) {
             continue;
         }
         for byte in &mut out[at + "import".len()..end] {
@@ -1212,20 +1241,7 @@ fn rewrite_unreadable_syntax(source: &str) -> Option<String> {
             if bytes[amp] != b'&' {
                 continue;
             }
-            let rest = &source[amp + 1..close];
-            let entity = rest.find(';').is_some_and(|end| {
-                let name = &rest[..end];
-                !name.is_empty()
-                    && name.len() <= 32
-                    && (name.chars().all(|c| c.is_ascii_alphanumeric())
-                        || name.strip_prefix('#').is_some_and(|n| {
-                            n.strip_prefix(['x', 'X'])
-                                .map_or(n.chars().all(|c| c.is_ascii_digit()), |hex| {
-                                    hex.chars().all(|c| c.is_ascii_hexdigit())
-                                })
-                        }))
-            });
-            if !entity {
+            if !crate::parse::starts_character_reference(&source[amp + 1..close]) {
                 out[amp] = b'+';
                 changed = true;
             }

@@ -706,14 +706,25 @@ impl LanguageParser for JavaScriptParser {
         let mut parser = tree_sitter::Parser::new();
         parser.set_language(&tree_sitter_javascript::LANGUAGE.into())?;
 
-        let tree = parser
+        let mut tree = parser
             .parse(source, None)
             .ok_or_else(|| anyhow::anyhow!("Failed to parse {}", file_path))?;
+        let mut error_count = crate::parse::count_syntax_errors(tree.root_node());
+        // An `&` in JSX text that starts no character reference. Only JSX
+        // text changes, so names are still read from `source`.
+        if error_count > 0 {
+            if let Some((retry, retry_errors, _)) =
+                crate::parse::reparse_jsx_text_ampersands(&mut parser, &tree, source, error_count)
+            {
+                tree = retry;
+                error_count = retry_errors;
+            }
+        }
 
         let root = tree.root_node();
         crate::parse::ensure_walkable(root, file_path)?;
         let mut result = ParseResult {
-            syntax_error_count: crate::parse::count_syntax_errors(root),
+            syntax_error_count: error_count,
             syntax_error_line: crate::parse::first_syntax_error_line(root),
             ..ParseResult::default()
         };

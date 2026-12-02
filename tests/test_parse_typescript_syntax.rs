@@ -93,3 +93,34 @@ fn syntax_the_workarounds_touch_is_left_alone_in_strings_and_comments() {
         .expect("parse");
     assert_eq!(result.syntax_error_line, Some(2));
 }
+
+#[test]
+fn an_ampersand_in_jsx_text_is_text_in_javascript_too() {
+    use ariadne::parse::javascript::JavaScriptParser;
+    let source = "export function Terms() {\n\
+                  \x20 return <h3>Terms & Conditions & more</h3>;\n\
+                  }\n";
+    let result = JavaScriptParser::new()
+        .parse_file(source, "src/Terms.jsx")
+        .expect("parse");
+    assert_eq!(
+        (result.syntax_error_count, result.syntax_error_line),
+        (0, None)
+    );
+    assert!(result.symbols.iter().any(|s| s.name == "Terms"));
+}
+
+#[test]
+fn a_real_error_in_jsx_is_still_reported() {
+    // An unclosed element is an error whatever its text holds.
+    let source = "export const A = () => (\n\
+                  \x20 <div>\n\
+                  \x20   <span>Save & Exit</span>\n\
+                  \x20   <p>unclosed\n\
+                  \x20 </div>\n\
+                  );\n";
+    let result = TypeScriptParser::new()
+        .parse_file(source, "src/A.tsx")
+        .expect("parse");
+    assert!(result.syntax_error_count > 0, "{result:?}");
+}

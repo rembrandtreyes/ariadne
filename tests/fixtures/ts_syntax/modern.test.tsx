@@ -17,6 +17,22 @@ const Frame = styled.div<{ $wide: boolean }>`
 `;
 const props = { label: "Save" } satisfies ButtonProps;
 
+// An `&` in JSX text that starts no character reference is text.
+const Terms = () => (
+  <section>
+    <h3>Terms & Conditions</h3>
+    <p>
+      <strong>Save & Exit</strong> keeps the draft & its attachments, R&amp;D included.
+    </p>
+  </section>
+);
+
+// A type of a module named in an annotation, with type arguments.
+type TableProps = {
+  columns?: import("./Button").ButtonProps<string>[];
+  render: (row: import("./Button").ButtonProps) => void;
+};
+
 class Store {
   static accessor count = 0;
 }
