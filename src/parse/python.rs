@@ -510,6 +510,7 @@ impl<'a> Walker<'a> {
                 line,
                 is_external: true,
                 original_name: alias.as_ref().map(|_| module.clone()),
+                kind: crate::parse::types::ImportKind::Named,
             });
             self.bind_import(
                 at_module_level,
@@ -568,6 +569,7 @@ impl<'a> Walker<'a> {
                         line,
                         is_external: !is_relative,
                         original_name: None,
+                        kind: crate::parse::types::ImportKind::Named,
                     });
                     self.bind_import(
                         at_module_level,
@@ -594,6 +596,7 @@ impl<'a> Walker<'a> {
                 line,
                 is_external: !is_relative,
                 original_name: alias.as_ref().map(|_| original.clone()),
+                kind: crate::parse::types::ImportKind::Named,
             });
             let mut target = base.clone();
             target.push(original);
@@ -615,6 +618,7 @@ impl<'a> Walker<'a> {
                 line,
                 is_external: !is_relative,
                 original_name: None,
+                kind: crate::parse::types::ImportKind::Named,
             });
         }
     }

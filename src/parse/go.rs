@@ -410,6 +410,7 @@ impl<'a> Walker<'a> {
             line: Self::line(spec),
             is_external: true,
             original_name: None,
+            kind: crate::parse::types::ImportKind::Named,
         });
         let (name, kind) = match alias.as_deref() {
             Some("_") => return,

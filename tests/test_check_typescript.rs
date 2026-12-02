@@ -70,9 +70,31 @@ fn verdict_of(dir: &TempDir) -> Report {
 }
 
 /// The tests to run, as (file, name, distance).
+/// The tests found through calls.
 fn tests_of(report: &Report) -> Vec<(&str, &str, u32)> {
     report
         .affected_tests
+        .iter()
+        .filter(|t| t.via == "call")
+        .map(|t| (t.file.as_str(), t.name.as_str(), t.distance))
+        .collect()
+}
+
+/// The tests found through imports, which come after those found through
+/// calls.
+fn tests_by_import(report: &Report) -> Vec<(&str, &str, u32)> {
+    let first = report
+        .affected_tests
+        .iter()
+        .position(|t| t.via == "import")
+        .unwrap_or(report.affected_tests.len());
+    assert!(
+        report.affected_tests[first..]
+            .iter()
+            .all(|t| t.via == "import"),
+        "a test found by call listed after one found by import"
+    );
+    report.affected_tests[first..]
         .iter()
         .map(|t| (t.file.as_str(), t.name.as_str(), t.distance))
         .collect()
@@ -136,6 +158,12 @@ fn vitest_a_function_reached_through_a_test_helper_lists_the_test() {
         [(VITEST_MATH_TEST, "squares %i", 2)],
         "`it.each` calls the helper `square`, which calls `multiply`"
     );
+    assert_eq!(
+        tests_by_import(&report),
+        [("src/__tests__/cart.spec.ts", "totals a cart", 2)],
+        "no call reaches `multiply` from the cart's test, but it imports the cart, \
+         which imports the changed file"
+    );
     assert_eq!(report.touched[0].callers, 1, "the helper calls it");
 }
 
@@ -150,7 +178,15 @@ fn vitest_a_function_no_test_reaches_lists_none() {
     );
 
     let report = verdict_of(&dir);
-    assert!(report.affected_tests.is_empty(), "{:?}", tests_of(&report));
+    assert!(tests_of(&report).is_empty(), "{:?}", tests_of(&report));
+    // No call reaches `divide`, but the tests that load its file run it.
+    assert_eq!(
+        tests_by_import(&report),
+        [
+            (VITEST_MATH_TEST, "math", 1),
+            ("src/__tests__/cart.spec.ts", "totals a cart", 2),
+        ]
+    );
     let reasons = risk_reasons(&report, "src/lib/math.ts");
     assert!(
         reasons.iter().any(|r| r == "no test reaches what changed"),
@@ -546,5 +582,45 @@ fn a_function_reached_through_a_nested_helper_passed_by_name_lists_the_test() {
     assert_eq!(
         report.touched[0].callers, 1,
         "the nested helper is the one function that calls it"
+    );
+}
+
+#[test]
+fn callers_are_counted_apart_from_the_tests_that_call() {
+    // `price` is called by 12 tests and by two functions of the app.
+    let dir = repo_from("vitest_callers");
+    edit(
+        dir.path(),
+        "src/price.ts",
+        "toFixed(2)",
+        "toFixed(2).padStart(5)",
+    );
+
+    let report = verdict_of(&dir);
+    let touched = report
+        .touched
+        .iter()
+        .find(|t| t.name == "price")
+        .expect("`price` is touched");
+    assert_eq!(touched.callers, 14);
+    assert_eq!(
+        touched.callers_outside_change, 14,
+        "kept as it was: tests included"
+    );
+    assert_eq!(touched.callers_outside_change_non_test, 2);
+    assert_eq!(touched.test_callers, 12);
+
+    // 14 callers would pass the `many callers` mark; the 2 that are not
+    // tests do not.
+    let risk = report
+        .risks
+        .iter()
+        .find(|r| r.file == "src/price.ts")
+        .expect("a risk for the changed file");
+    assert_eq!(risk.level, "low", "{:?}", risk.reasons);
+    assert!(
+        !report.findings.iter().any(|f| f.rule == "file-risk"),
+        "{:?}",
+        report.findings
     );
 }

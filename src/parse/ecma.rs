@@ -630,6 +630,15 @@ impl<'a, 'r> Walker<'a, 'r> {
         let mut cursor = node.walk();
         let children: Vec<Node> = node.children(&mut cursor).collect();
         let is_default = children.iter().any(|c| c.kind() == "default");
+        // `export type { T } from …` passes on what is erased at run time.
+        let type_only = children.iter().any(|c| !c.is_named() && c.kind() == "type");
+        let reexport = |kind: crate::parse::types::ImportKind| {
+            if type_only {
+                crate::parse::types::ImportKind::Type
+            } else {
+                kind
+            }
+        };
         let mut handled = false;
         for child in &children {
             match child.kind() {
@@ -649,7 +658,13 @@ impl<'a, 'r> Walker<'a, 'r> {
                         match &module {
                             Some(module) => {
                                 // `export { a as b } from "./m"`
-                                self.ensure_import(module, &exported, Some(&original), line);
+                                self.ensure_import(
+                                    module,
+                                    &exported,
+                                    Some(&original),
+                                    line,
+                                    reexport(crate::parse::types::ImportKind::Reexport),
+                                );
                                 let kind = if original == "default" {
                                     BindingKind::Default
                                 } else {
@@ -685,7 +700,13 @@ impl<'a, 'r> Walker<'a, 'r> {
                     handled = true;
                     if let (Some(module), Some(name)) = (&module, child.named_child(0)) {
                         let name = self.text(name).to_string();
-                        self.ensure_import(module, &name, None, line);
+                        self.ensure_import(
+                            module,
+                            &name,
+                            None,
+                            line,
+                            reexport(crate::parse::types::ImportKind::ReexportAll),
+                        );
                         self.push_binding(name, vec![module.clone()], BindingKind::Module, true);
                     }
                 }
@@ -694,7 +715,13 @@ impl<'a, 'r> Walker<'a, 'r> {
                         let has_namespace = children.iter().any(|c| c.kind() == "namespace_export");
                         if !has_namespace {
                             handled = true;
-                            self.ensure_import(module, "*", None, line);
+                            self.ensure_import(
+                                module,
+                                "*",
+                                None,
+                                line,
+                                reexport(crate::parse::types::ImportKind::ReexportAll),
+                            );
                             self.push_binding(
                                 String::new(),
                                 vec![module.clone()],
@@ -749,8 +776,83 @@ impl<'a, 'r> Walker<'a, 'r> {
         }
     }
 
+    /// `require("m")`, `import("m")`, `vi.mock("m")` and the like load a
+    /// module by a literal path. An import row records the load, so the
+    /// import phase resolves it to a file as it does an import statement:
+    /// through the tsconfig's paths as well.
+    fn module_load(&mut self, function: Node, args: Option<Node>, line: u32) {
+        use crate::parse::types::ImportKind;
+        let kind = match function.kind() {
+            "import" => ImportKind::Dynamic,
+            "identifier" if self.text(function) == "require" => ImportKind::Require,
+            "member_expression" => {
+                let object = function.child_by_field_name("object").map(|o| self.text(o));
+                let property = function
+                    .child_by_field_name("property")
+                    .map(|p| self.text(p));
+                match (object, property) {
+                    (
+                        Some("vi" | "jest"),
+                        Some("mock" | "doMock" | "importMock" | "requireMock"),
+                    ) => ImportKind::Mock,
+                    (Some("vi" | "jest"), Some("importActual" | "requireActual")) => {
+                        ImportKind::Actual
+                    }
+                    _ => return,
+                }
+            }
+            _ => return,
+        };
+        let Some(first) = args.and_then(|a| a.named_child(0)) else {
+            return;
+        };
+        let literal = match first.kind() {
+            "string" => true,
+            // `import(`./x`)`, with nothing substituted into it.
+            "template_string" => {
+                let mut cursor = first.walk();
+                let substituted = first
+                    .named_children(&mut cursor)
+                    .any(|c| c.kind() == "template_substitution");
+                !substituted
+            }
+            _ => false,
+        };
+        if !literal {
+            return;
+        }
+        let module = self
+            .text(first)
+            .trim_matches(|c| c == '"' || c == '\'' || c == '`')
+            .to_string();
+        if module.is_empty()
+            || self
+                .out
+                .imports
+                .iter()
+                .any(|i| i.module_path == module && i.kind == kind)
+        {
+            return;
+        }
+        self.out.imports.push(ParsedImport {
+            imported_name: module.clone(),
+            is_external: !(module.starts_with('.') || module.starts_with('/')),
+            module_path: module,
+            line,
+            original_name: None,
+            kind,
+        });
+    }
+
     /// Re-exports name a module the import phase must resolve to a file.
-    fn ensure_import(&mut self, module: &str, name: &str, original: Option<&str>, line: u32) {
+    fn ensure_import(
+        &mut self,
+        module: &str,
+        name: &str,
+        original: Option<&str>,
+        line: u32,
+        kind: crate::parse::types::ImportKind,
+    ) {
         let exists = self
             .out
             .imports
@@ -765,6 +867,7 @@ impl<'a, 'r> Walker<'a, 'r> {
             line,
             is_external: !(module.starts_with('.') || module.starts_with('/')),
             original_name: original.filter(|o| *o != name).map(str::to_string),
+            kind,
         });
     }
 
@@ -1563,6 +1666,7 @@ impl<'a, 'r> Walker<'a, 'r> {
             (function, false)
         };
         let function = unwrap(function);
+        self.module_load(function, args, Self::line(node));
         let result = match function.kind() {
             "identifier" => {
                 let name = self.text(function).to_string();

@@ -388,6 +388,7 @@ impl<'a> Walker<'a> {
             line,
             is_external: true,
             original_name: None,
+            kind: crate::parse::types::ImportKind::Named,
         });
         if is_static {
             target.insert(0, STATIC.to_string());

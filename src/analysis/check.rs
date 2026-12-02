@@ -23,7 +23,7 @@ use crate::db::Database;
 const MAX_RELATED: usize = 25;
 const MAX_TESTS: usize = 200;
 /// A changed file is high risk when this many functions outside the change
-/// call into what it touches and no test reaches it.
+/// and outside tests call into what it touches and no test reaches it.
 const MANY_CALLERS: usize = 10;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize)]
@@ -76,6 +76,12 @@ pub struct Touched {
     pub callers: usize,
     /// Of those, the ones whose call the change did not touch.
     pub callers_outside_change: usize,
+    /// Of those, the ones that are not test code (in a test file): the
+    /// count to rank risk by, since a test that calls a function is
+    /// coverage rather than a dependant.
+    pub callers_outside_change_non_test: usize,
+    /// Callers that are test code, whether or not the change touched them.
+    pub test_callers: usize,
     /// Functions that reach it through any chain of calls.
     pub reach: usize,
 }
@@ -84,9 +90,16 @@ pub struct Touched {
 pub struct TestRef {
     pub file: String,
     pub name: String,
-    /// Calls between the test and the nearest touched function; 0 when the
-    /// test itself was changed.
+    /// For a test found by `call`: calls between the test and the nearest
+    /// touched function, 0 when the test itself was changed. For one found
+    /// by `import`: imports between its file and the nearest changed file,
+    /// 1 when it imports one itself.
     pub distance: u32,
+    /// How the test was found. `call`: a chain of calls from it reaches what
+    /// the change touched, or its file is part of the change. `import`: no
+    /// call does, but its file loads a changed file, directly or through
+    /// other files (an import, `require`, `import()`, or a mock of it).
+    pub via: &'static str,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -103,8 +116,9 @@ pub struct Report {
     pub base: String,
     pub changed_files: usize,
     pub touched: Vec<Touched>,
-    /// Tests to run, nearest first: the nearest 200, and past those the
-    /// nearest test of every other test file the change reaches.
+    /// Tests to run: those found by `call`, nearest first, then those found
+    /// by `import`, nearest first. The first 200, and past those the first
+    /// test of every other test file.
     pub affected_tests: Vec<TestRef>,
     /// Tests the change reaches that are not listed; each is in a file that
     /// is.
@@ -267,6 +281,7 @@ struct Snapshot {
     /// called, and what is written before it (`other` in `other.send()`).
     unlinked: HashMap<i64, Vec<(String, String)>>,
     imports: Vec<Import>,
+    import_graph: super::import_graph::ImportGraph,
 }
 
 /// The last segment of a call as written: `a.b.c` and `a::b::c` call `c`.
@@ -395,6 +410,7 @@ impl Snapshot {
             enclosing,
             unlinked,
             imports,
+            import_graph: super::import_graph::ImportGraph::load(db)?,
         })
     }
 
@@ -532,6 +548,14 @@ fn finding(
         related,
         related_omitted: omitted,
     }
+}
+
+/// Is `f` declared inside another of the tests of its file (an `it` in a
+/// `describe`)?
+fn inside_another_test(f: &Func, tests_here: &[&&Func]) -> bool {
+    tests_here.iter().any(|g| {
+        g.id != f.id && g.start <= f.start && f.end <= g.end && g.end - g.start > f.end - f.start
+    })
 }
 
 fn plural(n: usize, one: &str, many: &str) -> String {
@@ -864,6 +888,11 @@ pub fn check(
                 line: f.start,
                 callers: callers.len(),
                 callers_outside_change: outside.len(),
+                callers_outside_change_non_test: outside
+                    .iter()
+                    .filter(|&&c| !new.func(c).test_code)
+                    .count(),
+                test_callers: callers.iter().filter(|&&c| new.func(c).test_code).count(),
                 reach: new.upstream(&[f.id]).len() - 1,
             }
         })
@@ -890,13 +919,7 @@ pub fn check(
             continue;
         }
         for f in &tests_here {
-            let inside_another = tests_here.iter().any(|g| {
-                g.id != f.id
-                    && g.start <= f.start
-                    && f.end <= g.end
-                    && g.end - g.start > f.end - f.start
-            });
-            if !inside_another {
+            if !inside_another_test(f, &tests_here) {
                 reached.insert(f.id, 0);
             }
         }
@@ -909,9 +932,65 @@ pub fn check(
             file: f.file.clone(),
             name: f.name.clone(),
             distance,
+            via: "call",
         })
         .collect();
     tests.sort_by(|a, b| (a.distance, &a.file, &a.name).cmp(&(b.distance, &b.file, &b.name)));
+
+    // Test files no call reaches that load a changed file: by the import
+    // graph of the working tree, and of the base for files the change
+    // deleted or moved, which nothing can import now.
+    let found_files: HashSet<String> = tests.iter().map(|t| t.file.clone()).collect();
+    let mut loading: HashMap<String, u32> = HashMap::new();
+    let now_paths: Vec<&str> = diff
+        .by_path
+        .values()
+        .filter(|c| !c.deleted)
+        .map(|c| c.path.as_str())
+        .collect();
+    let gone_paths: Vec<&str> = diff
+        .by_path
+        .values()
+        .filter_map(|c| match (&c.old_path, c.deleted) {
+            (Some(old), _) => Some(old.as_str()),
+            (None, true) => Some(c.path.as_str()),
+            (None, false) => None,
+        })
+        .collect();
+    let mut keep = |file: String, depth: u32| {
+        let slot = loading.entry(file).or_insert(depth);
+        *slot = (*slot).min(depth);
+    };
+    for (file, depth) in new.import_graph.importers(&now_paths) {
+        keep(file, depth);
+    }
+    if !gone_paths.is_empty() {
+        for (file, depth) in old.import_graph.importers(&gone_paths) {
+            keep(diff.now(&file), depth);
+        }
+    }
+    let mut by_import: Vec<TestRef> = Vec::new();
+    for (file, depth) in loading {
+        if found_files.contains(&file) {
+            continue;
+        }
+        let Some(funcs) = funcs_by_file.get(file.as_str()) else {
+            continue;
+        };
+        let tests_here: Vec<&&Func> = funcs.iter().filter(|f| f.test).collect();
+        for f in &tests_here {
+            if !inside_another_test(f, &tests_here) {
+                by_import.push(TestRef {
+                    file: f.file.clone(),
+                    name: f.name.clone(),
+                    distance: depth,
+                    via: "import",
+                });
+            }
+        }
+    }
+    by_import.sort_by(|a, b| (a.distance, &a.file, &a.name).cmp(&(b.distance, &b.file, &b.name)));
+    tests.extend(by_import);
     // Test runners select by file: past the nearest `MAX_TESTS`, the
     // nearest test of each file not yet named is still listed, so every
     // test file the change reaches is in the list.
@@ -952,10 +1031,19 @@ pub fn check(
     for path in paths {
         let funcs = by_file.get(path.as_str()).cloned().unwrap_or_default();
         let ids: Vec<i64> = funcs.iter().map(|f| f.id).collect();
+        // Callers outside the change, tests left out: a test calling the
+        // file's functions is coverage, not something that depends on them.
         let mut outside: HashSet<i64> = HashSet::new();
+        let mut outside_tests: HashSet<i64> = HashSet::new();
         for f in &funcs {
             for &(caller, line) in new.callers.get(&f.id).map(Vec::as_slice).unwrap_or(&[]) {
-                if !diff.covers(&new.func(caller).file, line) {
+                let caller_func = new.func(caller);
+                if diff.covers(&caller_func.file, line) {
+                    continue;
+                }
+                if caller_func.test_code {
+                    outside_tests.insert(caller);
+                } else {
                     outside.insert(caller);
                 }
             }
@@ -968,9 +1056,20 @@ pub fn check(
         let mut reasons = Vec::new();
         if !outside.is_empty() {
             reasons.push(format!(
-                "{} outside the change {} what it touches",
+                "{} outside the change and outside tests {} what it touches",
                 plural(outside.len(), "function", "functions"),
                 if outside.len() == 1 { "calls" } else { "call" }
+            ));
+        }
+        if !outside_tests.is_empty() {
+            reasons.push(format!(
+                "{} outside the change {} it",
+                plural(outside_tests.len(), "test function", "test functions"),
+                if outside_tests.len() == 1 {
+                    "calls"
+                } else {
+                    "call"
+                }
             ));
         }
         if !funcs.is_empty() && reaching_tests == 0 {
@@ -1011,7 +1110,8 @@ pub fn check(
                 Verdict::Warn,
                 "file-risk",
                 format!(
-                    "{path}: {} outside the change call what it touches, and no test reaches it.",
+                    "{path}: {} outside the change and outside tests call what it touches, \
+                     and no test reaches it.",
                     plural(outside.len(), "function", "functions")
                 ),
                 Some(&Place {
@@ -1309,11 +1409,20 @@ pub fn to_markdown(report: &Report) -> String {
     }
     if !report.touched.is_empty() {
         out.push_str("\n### What the change touches\n\n");
-        out.push_str("| Function | File | Callers | Not in this change | Reached by |\n|---|---|---|---|---|\n");
+        out.push_str(
+            "| Function | File | Callers | Not in this change or tests | Tests calling | Reached by |\n\
+             |---|---|---|---|---|---|\n",
+        );
         for t in report.touched.iter().take(30) {
             out.push_str(&format!(
-                "| `{}` | {}:{} | {} | {} | {} |\n",
-                t.name, t.file, t.line, t.callers, t.callers_outside_change, t.reach
+                "| `{}` | {}:{} | {} | {} | {} | {} |\n",
+                t.name,
+                t.file,
+                t.line,
+                t.callers,
+                t.callers_outside_change_non_test,
+                t.test_callers,
+                t.reach
             ));
         }
         if report.touched.len() > 30 {
@@ -1330,10 +1439,12 @@ pub fn to_markdown(report: &Report) -> String {
                 "- `{}` in {} ({})\n",
                 t.name,
                 t.file,
-                match t.distance {
-                    0 => "changed itself".to_string(),
-                    1 => "calls a changed function".to_string(),
-                    n => format!("{n} calls away"),
+                match (t.via, t.distance) {
+                    ("import", 1) => "imports a changed file".to_string(),
+                    ("import", n) => format!("{n} imports from a changed file"),
+                    (_, 0) => "changed itself".to_string(),
+                    (_, 1) => "calls a changed function".to_string(),
+                    (_, n) => format!("{n} calls away"),
                 }
             ));
         }

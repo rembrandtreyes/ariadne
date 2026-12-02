@@ -1,0 +1,15 @@
+{
+  // Written the way `tsc --init` and Next.js write it: comments and
+  // trailing commas are allowed.
+  "compilerOptions": {
+    "target": "ES2022",
+    "module": "ESNext",
+    "moduleResolution": "Bundler",
+    "strict": true,
+    /* Imports of `@/…` start at src/. */
+    "paths": {
+      "@/*": ["./src/*"],
+    },
+  },
+  "include": ["src"],
+}

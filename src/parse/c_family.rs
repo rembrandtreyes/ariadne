@@ -2070,6 +2070,7 @@ impl<'a> Walker<'a> {
             line: line_of(node),
             is_external,
             original_name: None,
+            kind: crate::parse::types::ImportKind::Named,
         });
     }
 

@@ -7,6 +7,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **`ariadne check` lists the tests that load a changed file.** Besides the tests a chain of calls reaches, `affected_tests` lists the test files that import a changed file, directly or through other files, after those found by calls and nearest first. Each test's new `via` field says how it was found: `call` or `import`, and its `distance` counts imports for the latter. Imports are followed through tsconfig and jsconfig `paths`, `baseUrl` and `extends`, re-exports and `index` files, `require` and `import()` of a literal path; a test's `vi.mock`, `jest.mock`, `vi.importActual` or `jest.requireActual` of a module counts as an import of it. A name taken from a barrel file is followed to the file that defines it, so one file a barrel passes on does not bring in the tests of the others; `import * as` and side-effect imports take the whole module, and `import type` takes nothing.
+- **`touched[].callers_outside_change_non_test` and `touched[].test_callers`.** Tests are functions, so `callers_outside_change` counts the tests that call a function as well; the first new field leaves them out, and the second counts the test code that calls it.
+- The index records how each JavaScript and TypeScript import loads its module (`imports.kind`: named, default, namespace, side-effect, type-only, re-export, `require`, `import()`, mock), and records `require`, `import()` and test mocks of a literal path as imports, resolved like any other.
+
+### Changed
+
+- `file-risk`'s *many callers* counts callers that are not test code: a function many tests call is well covered, not depended on by many.
+
+### Fixed
+
+- Two `ariadne check` runs at once in one process, such as two dashboard requests, could be given the same scratch directory for the base revision; whichever finished first deleted it under the other, which then gave no verdict. The name came from the clock, which on macOS ticks in microseconds.
+
 ## [0.2.0] — 2026-11-30
 
 ### Security
