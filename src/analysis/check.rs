@@ -18,7 +18,8 @@ use serde_json::{json, Value};
 use crate::config::{ArchRule, RuleSeverity};
 use crate::db::Database;
 
-/// Entries listed under one finding, and tests listed in a report.
+/// Entries listed under one finding, and tests listed in a report before
+/// only one test per further file is.
 const MAX_RELATED: usize = 25;
 const MAX_TESTS: usize = 200;
 /// A changed file is high risk when this many functions outside the change
@@ -102,8 +103,11 @@ pub struct Report {
     pub base: String,
     pub changed_files: usize,
     pub touched: Vec<Touched>,
-    /// Tests to run, nearest first.
+    /// Tests to run, nearest first: the nearest 200, and past those the
+    /// nearest test of every other test file the change reaches.
     pub affected_tests: Vec<TestRef>,
+    /// Tests the change reaches that are not listed; each is in a file that
+    /// is.
     pub affected_tests_omitted: usize,
     pub risks: Vec<FileRisk>,
     pub findings: Vec<Finding>,
@@ -213,7 +217,10 @@ struct Func {
     qualified: String,
     start: u32,
     end: u32,
+    /// A function a test runner invokes.
     test: bool,
+    /// Code that exists for tests: anything in a test file.
+    test_code: bool,
     signature: String,
 }
 
@@ -250,6 +257,12 @@ struct Snapshot {
     callers: HashMap<i64, Vec<(i64, u32)>>,
     /// Caller to callees.
     callees: HashMap<i64, Vec<i64>>,
+    /// A function defined inside another function, to that function. The
+    /// nested one runs when the outer one does (`items.map(nameQuestion)`
+    /// passes it by name, which links no call), so what reaches it reaches
+    /// the outer one too. A test inside a suite is called by the runner, not
+    /// by the suite, and has none.
+    enclosing: HashMap<i64, i64>,
     /// Caller to the calls it makes that reach no definition: the name
     /// called, and what is written before it (`other` in `other.send()`).
     unlinked: HashMap<i64, Vec<(String, String)>>,
@@ -270,33 +283,47 @@ impl Snapshot {
         let conn = db.conn();
         let mut stmt = conn.prepare(
             "SELECT s.id, f.path, s.name, s.qualified_name, s.line_start, s.line_end,
-                    COALESCE(s.decorators, ''), COALESCE(s.signature, '')
+                    COALESCE(s.decorators, ''), COALESCE(s.signature, ''), s.parent_symbol_id
              FROM symbols s JOIN files f ON f.id = s.file_id
              WHERE s.kind IN ('function', 'method') AND s.name NOT LIKE '<%'
              ORDER BY f.path, s.line_start, s.id",
         )?;
+        let mut parents: Vec<(i64, i64)> = Vec::new();
         let rows = stmt.query_map([], |row| {
             let decorators: String = row.get(6)?;
-            Ok(Func {
-                id: row.get(0)?,
-                file: row.get(1)?,
-                name: row.get(2)?,
-                qualified: row.get(3)?,
-                start: row.get(4)?,
-                end: row.get(5)?,
-                test: decorators.contains("\"test_fn\""),
-                signature: row.get(7)?,
-            })
+            let parent: Option<i64> = row.get(8)?;
+            Ok((
+                parent,
+                Func {
+                    id: row.get(0)?,
+                    file: row.get(1)?,
+                    name: row.get(2)?,
+                    qualified: row.get(3)?,
+                    start: row.get(4)?,
+                    end: row.get(5)?,
+                    test: decorators.contains("\"test_fn\""),
+                    test_code: decorators.contains("\"test\""),
+                    signature: row.get(7)?,
+                },
+            ))
         })?;
         let mut funcs = HashMap::new();
         let mut by_key = HashMap::new();
-        for func in rows {
-            let func = func?;
+        for row in rows {
+            let (parent, func) = row?;
+            if let Some(parent) = parent.filter(|_| !func.test) {
+                parents.push((func.id, parent));
+            }
             by_key
                 .entry((func.file.clone(), func.qualified.clone()))
                 .or_insert(func.id);
             funcs.insert(func.id, func);
         }
+
+        let enclosing: HashMap<i64, i64> = parents
+            .into_iter()
+            .filter(|(_, parent)| funcs.contains_key(parent))
+            .collect();
 
         let mut callers: HashMap<i64, Vec<(i64, u32)>> = HashMap::new();
         let mut callees: HashMap<i64, Vec<i64>> = HashMap::new();
@@ -365,6 +392,7 @@ impl Snapshot {
             by_key,
             callers,
             callees,
+            enclosing,
             unlinked,
             imports,
         })
@@ -389,13 +417,16 @@ impl Snapshot {
             .unwrap_or_default()
     }
 
-    /// Every function that reaches one of `from`, with its distance.
+    /// Every function that reaches one of `from`, with its distance: by
+    /// calls, and from a nested function to the one it is defined in.
     fn upstream(&self, from: &[i64]) -> HashMap<i64, u32> {
         let mut distance: HashMap<i64, u32> = from.iter().map(|&id| (id, 0)).collect();
         let mut queue: VecDeque<i64> = from.iter().copied().collect();
         while let Some(id) = queue.pop_front() {
             let next = distance[&id] + 1;
-            for &(caller, _) in self.callers.get(&id).map(Vec::as_slice).unwrap_or(&[]) {
+            let callers = self.callers.get(&id).map(Vec::as_slice).unwrap_or(&[]);
+            let outer = self.enclosing.get(&id).copied();
+            for caller in callers.iter().map(|&(c, _)| c).chain(outer) {
                 if let std::collections::hash_map::Entry::Vacant(slot) = distance.entry(caller) {
                     slot.insert(next);
                     queue.push_back(caller);
@@ -839,7 +870,37 @@ pub fn check(
         .collect();
 
     let touched_ids: Vec<i64> = touched_funcs.iter().map(|f| f.id).collect();
-    let reached = new.upstream(&touched_ids);
+    let mut reached = new.upstream(&touched_ids);
+    // A test file the change touched runs again, whichever of its lines
+    // changed (an import, a setup line): its outermost tests are listed as
+    // changed themselves.
+    let mut funcs_by_file: HashMap<&str, Vec<&Func>> = HashMap::new();
+    for f in new.funcs.values() {
+        funcs_by_file.entry(f.file.as_str()).or_default().push(f);
+    }
+    for (path, change) in &diff.by_path {
+        let Some(funcs) = funcs_by_file.get(path.as_str()) else {
+            continue;
+        };
+        if change.deleted || !funcs.iter().all(|f| f.test_code) {
+            continue;
+        }
+        let tests_here: Vec<&&Func> = funcs.iter().filter(|f| f.test).collect();
+        if tests_here.iter().any(|f| reached.get(&f.id) == Some(&0)) {
+            continue;
+        }
+        for f in &tests_here {
+            let inside_another = tests_here.iter().any(|g| {
+                g.id != f.id
+                    && g.start <= f.start
+                    && f.end <= g.end
+                    && g.end - g.start > f.end - f.start
+            });
+            if !inside_another {
+                reached.insert(f.id, 0);
+            }
+        }
+    }
     let mut tests: Vec<TestRef> = reached
         .iter()
         .map(|(id, distance)| (new.func(*id), *distance))
@@ -851,15 +912,29 @@ pub fn check(
         })
         .collect();
     tests.sort_by(|a, b| (a.distance, &a.file, &a.name).cmp(&(b.distance, &b.file, &b.name)));
-    let tests_omitted = tests.len().saturating_sub(MAX_TESTS);
-    tests.truncate(MAX_TESTS);
+    // Test runners select by file: past the nearest `MAX_TESTS`, the
+    // nearest test of each file not yet named is still listed, so every
+    // test file the change reaches is in the list.
+    let reached_tests = tests.len();
+    let mut named_files: HashSet<String> = HashSet::new();
+    let mut listed = Vec::new();
+    for (rank, test) in tests.into_iter().enumerate() {
+        let new_file = named_files.insert(test.file.clone());
+        if rank < MAX_TESTS || new_file {
+            listed.push(test);
+        }
+    }
+    let tests_omitted = reached_tests - listed.len();
+    let tests = listed;
 
     // --- Risk of each changed file ------------------------------------------
-    let parse_errors: HashMap<String, u32> = {
-        let mut stmt = head
-            .conn()
-            .prepare("SELECT path, parse_error_count FROM files WHERE parse_error_count > 0")?;
-        let rows = stmt.query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?;
+    // Count of syntax errors, and the line of the first, by file.
+    let parse_errors: HashMap<String, (u32, Option<u32>)> = {
+        let mut stmt = head.conn().prepare(
+            "SELECT path, parse_error_count, parse_error_line FROM files
+             WHERE parse_error_count > 0",
+        )?;
+        let rows = stmt.query_map([], |row| Ok((row.get(0)?, (row.get(1)?, row.get(2)?))))?;
         rows.collect::<Result<_, _>>()?
     };
     let mut by_file: BTreeMap<&str, Vec<&Func>> = BTreeMap::new();
@@ -901,21 +976,23 @@ pub fn check(
         if !funcs.is_empty() && reaching_tests == 0 {
             reasons.push("no test reaches what changed".to_string());
         }
-        if let Some(errors) = parse_errors.get(path.as_str()) {
+        if let Some(&(errors, first_line)) = parse_errors.get(path.as_str()) {
             reasons.push(format!(
                 "{} in the file",
-                plural(*errors as usize, "syntax error", "syntax errors")
+                plural(errors as usize, "syntax error", "syntax errors")
             ));
+            let line = first_line.unwrap_or(1);
             findings.push(finding(
                 Verdict::Warn,
                 "parse-errors",
                 format!(
-                    "{path} has {}: the index may miss functions or calls in it.",
-                    plural(*errors as usize, "syntax error", "syntax errors")
+                    "{path} has {}, the first at line {line}: the index may miss functions \
+                     or calls in it.",
+                    plural(errors as usize, "syntax error", "syntax errors")
                 ),
                 Some(&Place {
                     file: path.clone(),
-                    line: 1,
+                    line,
                     name: String::new(),
                 }),
                 Vec::new(),

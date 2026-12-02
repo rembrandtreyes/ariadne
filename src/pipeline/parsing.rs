@@ -7,6 +7,31 @@ use std::path::Path;
 
 use super::discovery::DiscoveryResult;
 
+/// Extensions of JavaScript and TypeScript sources.
+const ECMA_EXTENSIONS: &[&str] = &["ts", "tsx", "mts", "cts", "js", "jsx", "mjs", "cjs"];
+
+/// Is this repository-relative path a JavaScript or TypeScript test file,
+/// as vitest, jest and mocha find them: `*.test.*`, `*.spec.*`, or any
+/// file under a `__tests__` directory?
+pub fn is_ecma_test_file(path: &Path) -> bool {
+    let name = path.file_name().and_then(|f| f.to_str()).unwrap_or("");
+    let Some((stem, extension)) = name.rsplit_once('.') else {
+        return false;
+    };
+    if !ECMA_EXTENSIONS.contains(&extension) {
+        return false;
+    }
+    let named_as_test = stem
+        .split('.')
+        .skip(1)
+        .any(|part| part == "test" || part == "spec");
+    let under_tests_dir = path.parent().is_some_and(|dir| {
+        dir.components()
+            .any(|c| c.as_os_str().to_str() == Some("__tests__"))
+    });
+    named_as_test || under_tests_dir
+}
+
 /// Mark test code by file convention.
 ///
 /// `test` marks code that exists for tests (dead-code analysis seeds from
@@ -21,13 +46,17 @@ use super::discovery::DiscoveryResult;
 ///   functions are test code; those named `test…` are test functions.
 /// - Go: `*_test.go` is test code; `Test…`, `Benchmark…`, `Fuzz…` and
 ///   `Example…` are test functions.
+/// - JavaScript and TypeScript: a test file is `*.test.*`, `*.spec.*`, or
+///   anything under `__tests__/`. Its functions are test code; the
+///   functions passed to `it`, `test` and `describe` are test functions.
 fn mark_test_file_symbols(path: &Path, result: &mut ParseResult) {
+    use crate::parse::types::ParsedSymbol;
     let name = path.file_name().and_then(|f| f.to_str()).unwrap_or("");
     let in_test_dir = path.parent().is_some_and(|dir| {
         dir.components()
             .any(|c| matches!(c.as_os_str().to_str(), Some("tests" | "test")))
     });
-    let runs_as_test: fn(&str) -> bool = if name.ends_with(".rs") {
+    let runs_as_test: fn(&ParsedSymbol) -> bool = if name.ends_with(".rs") {
         if !(name.starts_with("test_") && in_test_dir) {
             return;
         }
@@ -41,29 +70,38 @@ fn mark_test_file_symbols(path: &Path, result: &mut ParseResult) {
         if !test_module {
             return;
         }
-        |symbol| symbol.starts_with("test")
+        |symbol| symbol.name.starts_with("test")
     } else if name.ends_with("_test.go") {
         |symbol| {
             ["Test", "Benchmark", "Fuzz", "Example"]
                 .iter()
                 .any(|prefix| {
                     symbol
+                        .name
                         .strip_prefix(prefix)
                         .is_some_and(|rest| !rest.starts_with(|c: char| c.is_lowercase()))
                 })
+        }
+    } else if is_ecma_test_file(path) {
+        |symbol| {
+            symbol
+                .decorators
+                .iter()
+                .any(|d| d == crate::parse::ecma::TEST_CALLBACK)
         }
     } else {
         return;
     };
     for sym in &mut result.symbols {
-        if !sym.decorators.iter().any(|d| d == "test") {
-            sym.decorators.push("test".to_string());
-        }
         let callable = matches!(
             sym.kind,
             crate::parse::types::SymbolKind::Function | crate::parse::types::SymbolKind::Method
         );
-        if callable && runs_as_test(&sym.name) && !sym.decorators.iter().any(|d| d == "test_fn") {
+        let invoked = callable && runs_as_test(sym);
+        if !sym.decorators.iter().any(|d| d == "test") {
+            sym.decorators.push("test".to_string());
+        }
+        if invoked && !sym.decorators.iter().any(|d| d == "test_fn") {
             sym.decorators.push("test_fn".to_string());
         }
     }
@@ -108,7 +146,12 @@ pub fn ingest_parse_result(
         errors.push(format!("Import insert error for {}: {}", abs_path, e));
     }
 
-    if let Err(e) = write::set_file_parse_error_count(db, file_id, result.syntax_error_count) {
+    if let Err(e) = write::set_file_parse_errors(
+        db,
+        file_id,
+        result.syntax_error_count,
+        result.syntax_error_line,
+    ) {
         errors.push(format!("Parse-error-count update for {}: {}", abs_path, e));
     }
 

@@ -1,0 +1,10 @@
+{
+  "name": "jest-app",
+  "private": true,
+  "scripts": { "test": "jest" },
+  "jest": {
+    "preset": "ts-jest",
+    "moduleNameMapper": { "^@/(.*)$": "<rootDir>/src/$1" }
+  },
+  "devDependencies": { "jest": "^29.7.0", "ts-jest": "^29.2.0", "typescript": "^5.6.0" }
+}

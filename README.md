@@ -57,6 +57,7 @@ Every figure here comes from a committed script over pinned public repositories,
 | Does an agent answer "who calls this" questions better with Ariadne? | As accurately as with text search, 0.924 against 0.918, in 3 turns against 9 and 44% of the tokens. Not more accurately | `bench/agent/harness.py gate` ([With a coding agent](#with-a-coding-agent)) |
 | Does an agent leave callers behind when it renames a function? | With Ariadne's tools, none: 0 of 1,200 references over 64 runs. Without them, 3 runs in 32 renamed the definition and nothing else | `bench/agent/edits.py gate` ([Change safety](#change-safety)) |
 | Does `ariadne check` catch a caller that was left behind? | 48 of 48, each left behind alone in an otherwise complete rename (44 on the first run, before the fixes it led to). On the same renames done in full, it named no broken caller in any of 8 | `bench/agent/leftbehind.py run` ([Change safety](#change-safety)) |
+| Does `ariadne check` list the tests a TypeScript pull request changed? | 208 of 389 test files (53.5%) over 90 squash-merged pull requests of five vitest and jest repositories, with only each pull request's non-test changes applied; 72.0% of the 289 whose tests named a function the change touched. A typical pull request selects 0.0% to 36.1% of a repository's test files. A check takes 33 s to 95 s (median per repository), 333 s on a monorepo of 41,000 TypeScript files; none reported a parse error | `bench/affected/run.sh` ([bench/affected](bench/affected/README.md)) |
 
 ### How Ariadne compares
 
@@ -163,6 +164,8 @@ Both ends are indexed, the base from a copy of its files, so the repository is n
 | `parse-errors` | WARN | A changed file has syntax errors, so the index may miss part of it |
 
 Around the findings the report lists the functions the change touches, how many callers each has outside the change, and the tests to run, nearest first. `--format json` and `--format sarif` are for programs; the exit code is 1 on BLOCK, or on WARN as well with `--fail-on warn`.
+
+A test is what the language's runner runs: a `#[test]` function in Rust, a `test…` function of a test module in Python, a `Test…` function of a `_test.go` file, and in JavaScript and TypeScript a function passed to `it`, `test` or `describe` (and their `.each`, `.only`, `.skip`, `.todo` and `.concurrent` forms) in a `*.test.*`, `*.spec.*` or `__tests__/` file, named by its string and nested under its suite (`cart > totals`). A test file the change touches is listed as changed itself, at distance 0. Runners pick tests by file, so every test file the change reaches is in the list: past the nearest 200 tests, by the nearest test of each further file.
 
 How much a BLOCK can be relied on was measured without an agent, on the eight renames of the edit track below. Each rename was made in full; then, one reference at a time, a reference was put back as it was and the verdict asked for:
 

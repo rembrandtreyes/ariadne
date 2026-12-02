@@ -160,10 +160,40 @@ impl Decision {
 /// Recomputes all rows from the stored call-site facts, so running it twice
 /// gives the same result, and a watch-mode re-index of one file re-resolves
 /// calls from every other file that may now point somewhere else.
+/// An import of a JavaScript or TypeScript name that the file it imports
+/// from re-exports reaches the definition behind the re-export, in the
+/// `imports` table and in the model the resolvers read.
+fn link_reexported_imports(conn: &rusqlite::Connection, model: &mut Model) -> anyhow::Result<()> {
+    let has_ecma = model.files.iter().any(|f| {
+        matches!(
+            f.language,
+            Some(Language::JavaScript | Language::TypeScript)
+        )
+    });
+    if !has_ecma {
+        return Ok(());
+    }
+    let found = ecma::EcmaResolver::new(model).reexported_imports();
+    let mut stmt = conn.prepare("UPDATE imports SET resolved_symbol_id = ?1 WHERE id = ?2")?;
+    for (file, index, sym) in found {
+        let Some(row) = model
+            .imports
+            .get_mut(&file)
+            .and_then(|rows| rows.get_mut(index))
+        else {
+            continue;
+        };
+        row.resolved_symbol = Some(sym);
+        stmt.execute(params![model.symbols[sym].id, row.id])?;
+    }
+    Ok(())
+}
+
 pub fn resolve_calls(db: &Database) -> anyhow::Result<()> {
     macros::synthesize_macro_functions(db)?;
     let conn = db.conn();
-    let model = Model::load(conn)?;
+    let mut model = Model::load(conn)?;
+    link_reexported_imports(conn, &mut model)?;
     if model.calls.is_empty() {
         return Ok(());
     }

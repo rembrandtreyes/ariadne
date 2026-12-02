@@ -34,6 +34,54 @@ const ELEMENT_CALLBACKS: &[&str] = &[
     "findLastIndex",
 ];
 
+/// Functions that declare a test or a group of tests in vitest, jest and
+/// mocha: `it("adds", () => …)`, `describe("Cart", () => …)`.
+const TEST_DECLARERS: &[&str] = &[
+    "it",
+    "test",
+    "describe",
+    "suite",
+    "context",
+    "specify",
+    "fit",
+    "xit",
+    "xtest",
+    "fdescribe",
+    "xdescribe",
+];
+
+/// What may follow a declarer: `it.only`, `test.concurrent.each`,
+/// `describe.skipIf(…)`, and Playwright's `test.describe.serial`.
+const TEST_MODIFIERS: &[&str] = &[
+    "only",
+    "skip",
+    "todo",
+    "concurrent",
+    "sequential",
+    "shuffle",
+    "fails",
+    "failing",
+    "each",
+    "for",
+    "runIf",
+    "skipIf",
+    "describe",
+    "serial",
+    "parallel",
+    "fixme",
+];
+
+/// Modifiers that take arguments of their own before the test's:
+/// `it.each(table)(name, fn)`, `test.runIf(condition)(name, fn)`.
+const TEST_TABLES: &[&str] = &["each", "for", "runIf", "skipIf"];
+
+/// The decorator on the symbol of a function passed to a test declaration.
+/// In a test file the pipeline marks such a function a test function.
+pub const TEST_CALLBACK: &str = "test_callback";
+
+/// Longest test name kept, in characters.
+const MAX_TEST_NAME: usize = 200;
+
 #[derive(Clone, Copy, PartialEq)]
 enum DefKind {
     Class,
@@ -70,16 +118,31 @@ pub fn analyze(root: Node, source: &str, out: &mut ParseResult) {
         generics: Vec::new(),
         return_types: Vec::new(),
         unknown_fields: Vec::new(),
+        test_callbacks: HashMap::new(),
+        local_exports: Vec::new(),
     };
     walker.children(root);
     // A field also assigned a value of unknown type may hold anything.
     let unknown = std::mem::take(&mut walker.unknown_fields);
+    let local_exports = std::mem::take(&mut walker.local_exports);
+    // `import { f } from "./b"; export { f };` exports the import.
+    for binding in &mut out.bindings {
+        let imported = binding.target.first().is_some_and(|m| !m.is_empty());
+        if imported
+            && binding.kind != BindingKind::Export
+            && binding.kind != BindingKind::Glob
+            && local_exports.contains(&binding.name)
+        {
+            binding.is_public = true;
+        }
+    }
     out.fields.retain(|f| {
         f.kind != FieldKind::Inferred
             || !f
                 .owner_index
                 .is_some_and(|owner| unknown.iter().any(|(o, n)| *o == owner && *n == f.name))
     });
+    attribute_to_tests(out);
 }
 
 struct Walker<'a, 'r> {
@@ -99,6 +162,11 @@ struct Walker<'a, 'r> {
     /// Fields of a class (by symbol index) assigned a value whose type is
     /// not known.
     unknown_fields: Vec<(usize, String)>,
+    /// Functions passed to a test declaration, by node id, waiting to be
+    /// walked: the symbol each will have.
+    test_callbacks: HashMap<usize, ParsedSymbol>,
+    /// Names exported as they are by `export { name }`.
+    local_exports: Vec<String>,
 }
 
 impl<'a, 'r> Walker<'a, 'r> {
@@ -595,6 +663,11 @@ impl<'a, 'r> Walker<'a, 'r> {
                                 );
                             }
                             None => {
+                                // `export { local }`: an imported name is
+                                // exported again as it is.
+                                if exported == original {
+                                    self.local_exports.push(original.clone());
+                                }
                                 // `export { local as name }`
                                 if exported != original {
                                     self.push_binding(
@@ -1460,7 +1533,11 @@ impl<'a, 'r> Walker<'a, 'r> {
                     position,
                 });
                 let class = self.enclosing_class();
-                self.function(inner, None, false, source, class);
+                let symbol = self.test_callbacks.remove(&inner.id()).map(|symbol| {
+                    self.out.symbols.push(symbol);
+                    self.out.symbols.len() - 1
+                });
+                self.function(inner, symbol, false, source, class);
             } else {
                 self.expr(arg);
             }
@@ -1472,6 +1549,9 @@ impl<'a, 'r> Walker<'a, 'r> {
         let Some(function) = node.child_by_field_name("function") else {
             return TypeExpr::Unknown;
         };
+        if let Some((callback, symbol)) = self.test_declaration(node) {
+            self.test_callbacks.insert(callback.id(), symbol);
+        }
         let args = node.child_by_field_name("arguments");
         // `await a.b<T>(x)` parses with the await inside the callee.
         let (function, awaited) = if function.kind() == "await_expression" {
@@ -1569,6 +1649,83 @@ impl<'a, 'r> Walker<'a, 'r> {
         } else {
             result
         }
+    }
+
+    /// A test declaration, `it("adds", () => …)` in any of its forms, at
+    /// module level or inside another: the function that runs the test, and
+    /// the symbol it gets, named by the test's name.
+    fn test_declaration<'t>(&self, call: Node<'t>) -> Option<(Node<'t>, ParsedSymbol)> {
+        let parent = self.defs.last().map(|(index, _)| *index);
+        if let Some(parent) = parent {
+            if !self.out.symbols[parent]
+                .decorators
+                .iter()
+                .any(|d| d == TEST_CALLBACK)
+            {
+                return None;
+            }
+        }
+        let mut callee = unwrap(call.child_by_field_name("function")?);
+        loop {
+            match callee.kind() {
+                "identifier" if TEST_DECLARERS.contains(&self.text(callee)) => break,
+                "member_expression" => {
+                    let property = self.text(callee.child_by_field_name("property")?);
+                    if !TEST_MODIFIERS.contains(&property) {
+                        return None;
+                    }
+                    callee = unwrap(callee.child_by_field_name("object")?);
+                }
+                "call_expression" => {
+                    let inner = unwrap(callee.child_by_field_name("function")?);
+                    let property = match inner.kind() {
+                        "member_expression" => inner.child_by_field_name("property")?,
+                        _ => return None,
+                    };
+                    if !TEST_TABLES.contains(&self.text(property)) {
+                        return None;
+                    }
+                    callee = inner;
+                }
+                _ => return None,
+            }
+        }
+        let args = call.child_by_field_name("arguments")?;
+        if args.kind() != "arguments" {
+            return None;
+        }
+        let mut cursor = args.walk();
+        let list: Vec<Node> = args
+            .named_children(&mut cursor)
+            .filter(|a| a.kind() != "comment")
+            .collect();
+        let (first, rest) = list.split_first()?;
+        let callback = rest.iter().map(|a| unwrap(*a)).find(|a| {
+            matches!(
+                a.kind(),
+                "arrow_function" | "function_expression" | "function" | "generator_function"
+            )
+        })?;
+        let name = test_name(*first, self.text(*first));
+        let parent_name = parent.map(|p| self.out.symbols[p].qualified_name.clone());
+        let qualified_name = match &parent_name {
+            Some(outer) => format!("{outer} > {name}"),
+            None => name.clone(),
+        };
+        let symbol = ParsedSymbol {
+            name,
+            qualified_name,
+            kind: SymbolKind::Function,
+            line_start: Self::line(call),
+            line_end: call.end_position().row as u32 + 1,
+            is_exported: false,
+            signature: first_line(self.text(call)),
+            decorators: vec![TEST_CALLBACK.to_string()],
+            parent_name,
+            parent_index: parent,
+            facts: SymbolFacts::default(),
+        };
+        Some((callback, symbol))
     }
 
     /// Keep calls in source order: a call's own row comes before the rows
@@ -2160,6 +2317,51 @@ fn union_of(mut members: Vec<TypeExpr>) -> TypeExpr {
         0 => TypeExpr::Unknown,
         1 => members.remove(0),
         _ => TypeExpr::Union(members),
+    }
+}
+
+/// The name of a test as its declaration gives it: the text of a string,
+/// or the expression as written.
+fn test_name(node: Node, text: &str) -> String {
+    let inner = match node.kind() {
+        "string" => text.get(1..text.len().saturating_sub(1)).unwrap_or(text),
+        "template_string" => text.trim_matches('`'),
+        _ => text,
+    };
+    let name: String = inner.split_whitespace().collect::<Vec<_>>().join(" ");
+    name.chars().take(MAX_TEST_NAME).collect()
+}
+
+/// Calls the language parser recorded by the name of their caller (JSX
+/// elements) belong to the innermost test function around them, when the
+/// caller it named is the module or holds that test function.
+fn attribute_to_tests(out: &mut ParseResult) {
+    let tests: Vec<usize> = (0..out.symbols.len())
+        .filter(|&i| out.symbols[i].decorators.iter().any(|d| d == TEST_CALLBACK))
+        .collect();
+    if tests.is_empty() {
+        return;
+    }
+    let symbols = &out.symbols;
+    for call in out.calls.iter_mut().filter(|c| c.caller_index.is_none()) {
+        let innermost = tests
+            .iter()
+            .copied()
+            .filter(|&t| symbols[t].line_start <= call.line && call.line <= symbols[t].line_end)
+            .min_by_key(|&t| symbols[t].line_end - symbols[t].line_start);
+        let Some(test) = innermost else { continue };
+        let holds_test = |s: &ParsedSymbol| {
+            s.line_start <= symbols[test].line_start && symbols[test].line_end <= s.line_end
+        };
+        let named_outside = call.caller_name == "<module>"
+            || symbols
+                .iter()
+                .filter(|s| s.name == call.caller_name || s.qualified_name == call.caller_name)
+                .all(holds_test);
+        if named_outside {
+            call.caller_index = Some(test);
+            call.caller_name = symbols[test].qualified_name.clone();
+        }
     }
 }
 
