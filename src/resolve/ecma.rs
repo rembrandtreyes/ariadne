@@ -149,6 +149,35 @@ impl<'m> EcmaResolver<'m> {
                         .push(sym),
                 }
             }
+            // The methods of an object literal a function returns
+            // (`function createStore() { return { save() {…} } }`, recorded
+            // as `createStore.save`) are members of what the function
+            // returns, which is typed by the function's name.
+            let functions: HashMap<&str, SymId> = info
+                .symbols
+                .iter()
+                .copied()
+                .filter(|&f| model.symbols[f].kind == Kind::Function)
+                .map(|f| (model.symbols[f].qualified_name.as_str(), f))
+                .collect();
+            for &sym in &info.symbols {
+                let s = &model.symbols[sym];
+                if s.kind != Kind::Method || s.parent.is_some() {
+                    continue;
+                }
+                let Some((owner, name)) = s.qualified_name.rsplit_once('.') else {
+                    continue;
+                };
+                if let Some(&function) = functions.get(owner) {
+                    resolver
+                        .members
+                        .entry(function)
+                        .or_default()
+                        .entry(name.to_string())
+                        .or_default()
+                        .push(sym);
+                }
+            }
             for (i, binding) in info.bindings.iter().enumerate() {
                 if binding.kind == BindingKind::Glob {
                     resolver.globs.entry(file).or_default().push(i);
@@ -663,7 +692,18 @@ impl<'m> EcmaResolver<'m> {
                         args.iter().map(|a| self.eval(a, ctx, depth + 1)).collect();
                     return self.instance_of(sym, evaluated, depth + 1);
                 }
-                Ty::Unknown
+                // What a function that returns an object literal with
+                // methods returns: the methods are its members.
+                syms.iter()
+                    .copied()
+                    .find(|&s| {
+                        self.m.symbols[s].kind == Kind::Function && self.members.contains_key(&s)
+                    })
+                    .map(|sym| Ty::Instance {
+                        sym,
+                        args: Vec::new(),
+                    })
+                    .unwrap_or(Ty::Unknown)
             }
             Named::External(name) => Ty::External(name),
             // A class reached as a value, as `export default Model;` exports
