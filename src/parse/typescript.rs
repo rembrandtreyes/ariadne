@@ -242,6 +242,16 @@ impl TypeScriptParser {
         }
     }
 
+    /// Does `node` have the keyword `word` among its own children (`type`
+    /// in `import type { T }` or `import { type T }`)?
+    fn has_keyword(node: tree_sitter::Node, word: &str) -> bool {
+        let mut cursor = node.walk();
+        let found = node
+            .children(&mut cursor)
+            .any(|child| !child.is_named() && child.kind() == word);
+        found
+    }
+
     /// Extract individual imports from an import_statement node.
     /// Handles: named imports, default imports, namespace imports, and side-effect imports.
     fn extract_imports(import_node: tree_sitter::Node, source: &str, result: &mut ParseResult) {
@@ -255,6 +265,8 @@ impl TypeScriptParser {
         };
         let is_external = !module.starts_with('.') && !module.starts_with('/');
         let line = import_node.start_position().row as u32 + 1;
+        // `import type …`: nothing of it is left once the code runs.
+        let type_only = Self::has_keyword(import_node, "type");
 
         let mut found_any = false;
 
@@ -275,6 +287,11 @@ impl TypeScriptParser {
                             line,
                             is_external,
                             original_name: None,
+                            kind: if type_only {
+                                crate::parse::types::ImportKind::Type
+                            } else {
+                                crate::parse::types::ImportKind::Default
+                            },
                         });
                         found_any = true;
                     }
@@ -287,6 +304,7 @@ impl TypeScriptParser {
                         &module,
                         line,
                         is_external,
+                        type_only,
                         result,
                         &mut found_any,
                     );
@@ -303,17 +321,20 @@ impl TypeScriptParser {
                 line,
                 is_external,
                 original_name: None,
+                kind: crate::parse::types::ImportKind::SideEffect,
             });
         }
     }
 
     /// Walk an import_clause node and extract all specifiers from it.
+    #[allow(clippy::too_many_arguments)]
     fn extract_import_clause(
         clause_node: tree_sitter::Node,
         source: &str,
         module: &str,
         line: u32,
         is_external: bool,
+        type_only: bool,
         result: &mut ParseResult,
         found_any: &mut bool,
     ) {
@@ -333,6 +354,11 @@ impl TypeScriptParser {
                             line,
                             is_external,
                             original_name: None,
+                            kind: if type_only {
+                                crate::parse::types::ImportKind::Type
+                            } else {
+                                crate::parse::types::ImportKind::Default
+                            },
                         });
                         *found_any = true;
                     }
@@ -354,6 +380,11 @@ impl TypeScriptParser {
                                     line,
                                     is_external,
                                     original_name: None,
+                                    kind: if type_only {
+                                        crate::parse::types::ImportKind::Type
+                                    } else {
+                                        crate::parse::types::ImportKind::Namespace
+                                    },
                                 });
                                 *found_any = true;
                             }
@@ -398,6 +429,11 @@ impl TypeScriptParser {
                                     line,
                                     is_external,
                                     original_name,
+                                    kind: if type_only || Self::has_keyword(spec, "type") {
+                                        crate::parse::types::ImportKind::Type
+                                    } else {
+                                        crate::parse::types::ImportKind::Named
+                                    },
                                 });
                                 *found_any = true;
                             }
@@ -654,6 +690,8 @@ impl TypeScriptParser {
                 .to_string();
             let is_external = !module.starts_with('.') && !module.starts_with('/');
             let line = export_node.start_position().row as u32 + 1;
+            // `export type { T } from …`, `export type * from …`.
+            let type_only = Self::has_keyword(export_node, "type");
             let mut found_specifier = false;
             let mut clause_cursor = export_node.walk();
             for child in export_node.children(&mut clause_cursor) {
@@ -673,6 +711,11 @@ impl TypeScriptParser {
                                     line,
                                     is_external,
                                     original_name: None,
+                                    kind: if type_only || Self::has_keyword(spec, "type") {
+                                        crate::parse::types::ImportKind::Type
+                                    } else {
+                                        crate::parse::types::ImportKind::Reexport
+                                    },
                                 });
                                 found_specifier = true;
                             }
@@ -681,13 +724,26 @@ impl TypeScriptParser {
                 }
             }
             if !found_specifier {
-                // `export * from './b'` (incl. `export * as ns from './b'`)
+                // `export * from './b'`, or `export * as ns from './b'`,
+                // which exports one name, `ns`, standing for all of `./b`.
+                let mut ns_cursor = export_node.walk();
+                let namespace = export_node
+                    .children(&mut ns_cursor)
+                    .find(|c| c.kind() == "namespace_export")
+                    .and_then(|ns| ns.named_child(0))
+                    .and_then(|name| name.utf8_text(source.as_bytes()).ok())
+                    .map(str::to_string);
                 result.imports.push(ParsedImport {
-                    imported_name: "*".to_string(),
+                    imported_name: namespace.unwrap_or_else(|| "*".to_string()),
                     module_path: module,
                     line,
                     is_external,
                     original_name: None,
+                    kind: if type_only {
+                        crate::parse::types::ImportKind::Type
+                    } else {
+                        crate::parse::types::ImportKind::ReexportAll
+                    },
                 });
             }
             return;

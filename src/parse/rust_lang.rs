@@ -1071,6 +1071,7 @@ impl Walker {
                 line,
                 is_external,
                 original_name: (kind == BindingKind::Item && original != name).then_some(original),
+                kind: crate::parse::types::ImportKind::Named,
             });
             self.out.bindings.push(ParsedBinding {
                 module: self.module.clone(),

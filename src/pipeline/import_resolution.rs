@@ -118,6 +118,33 @@ fn resolve_module_path(
     find_module_file(&resolved, file_paths)
 }
 
+/// The repository path of a file a JavaScript or TypeScript module path
+/// names exactly, extension and all, that exists but is not indexed
+/// (`./en.json`, `@/styles/app.css`): through the tsconfig's aliases, or
+/// relative to the importing file.
+fn unindexed_file(
+    module_path: &str,
+    importing_file_path: &str,
+    aliases: &[(String, String)],
+    root: &Path,
+) -> Option<String> {
+    let candidates: Vec<PathBuf> = if module_path.starts_with('.') {
+        vec![Path::new(importing_file_path).parent()?.join(module_path)]
+    } else {
+        expand_alias(module_path, aliases)
+            .into_iter()
+            .map(PathBuf::from)
+            .collect()
+    };
+    candidates.into_iter().find_map(|candidate| {
+        let normalized = normalize_path(&candidate);
+        let inside = normalized
+            .components()
+            .all(|c| matches!(c, Component::Normal(_)));
+        (inside && root.join(&normalized).is_file()).then(|| super::slash_path(&normalized))
+    })
+}
+
 /// The file a module path names: as written, as the source of an emitted
 /// `.js`, with an extension added, or as a directory's index.
 fn find_module_file(path: &Path, file_paths: &HashMap<String, i64>) -> Option<i64> {
@@ -263,7 +290,9 @@ pub fn resolve_imports(db: &Database) -> anyhow::Result<()> {
             row.get(0)
         })
         .ok();
-    let mut configs = repo_path.map(|root| super::tsconfig::TsConfigs::new(Path::new(&root)));
+    let mut configs = repo_path
+        .as_ref()
+        .map(|root| super::tsconfig::TsConfigs::new(Path::new(root)));
 
     // Pre-load all file paths into a HashMap for O(1) lookup.
     // Key: relative path (e.g., "src/components/Button.tsx"), Value: file ID
@@ -379,6 +408,19 @@ pub fn resolve_imports(db: &Database) -> anyhow::Result<()> {
         } else {
             resolve_module_path(module_path, importing_file_path, &aliases, &file_paths)
         };
+
+        if resolved_file.is_none() && ecma {
+            // A file the index does not parse: JSON, a stylesheet, an image.
+            let path = repo_path.as_deref().and_then(|root| {
+                unindexed_file(module_path, importing_file_path, &aliases, Path::new(root))
+            });
+            if let Some(path) = path {
+                conn.execute(
+                    "UPDATE imports SET resolved_path = ?1, is_external = 0 WHERE id = ?2",
+                    params![path, import_id],
+                )?;
+            }
+        }
 
         if let Some(fid) = resolved_file {
             conn.execute(

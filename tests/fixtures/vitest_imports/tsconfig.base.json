@@ -1,0 +1,7 @@
+{
+  // The alias lives in the config the project's own one extends.
+  "compilerOptions": {
+    "baseUrl": ".",
+    "paths": { "@/*": ["src/*"] },
+  },
+}

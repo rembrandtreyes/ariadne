@@ -1022,6 +1022,7 @@ impl<'a> Walker<'a> {
                 line,
                 is_external: true,
                 original_name: None,
+                kind: crate::parse::types::ImportKind::Named,
             });
             self.out.bindings.push(ParsedBinding {
                 module: Vec::new(),
@@ -1038,6 +1039,7 @@ impl<'a> Walker<'a> {
             line,
             is_external: true,
             original_name: alias.as_ref().map(|_| last.clone()),
+            kind: crate::parse::types::ImportKind::Named,
         });
         self.out.bindings.push(ParsedBinding {
             module: Vec::new(),

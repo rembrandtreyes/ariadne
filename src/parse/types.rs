@@ -371,6 +371,92 @@ pub struct ParsedImport {
     /// by the source module ("helper"); `imported_name` holds the local
     /// binding ("h"). None when the import is not renamed.
     pub original_name: Option<String>,
+    /// How the module is loaded. Parsers of languages that do not tell
+    /// these apart leave it `Named`.
+    #[serde(default)]
+    pub kind: ImportKind,
+}
+
+/// How an import loads its module, as JavaScript and TypeScript tell apart.
+/// A load that names no binding (`require`, `import()`, a mock) has the
+/// module path as its `imported_name`, as a side-effect import does.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ImportKind {
+    /// `import { a } from "m"`: one name the module exports.
+    #[default]
+    Named,
+    /// `import a from "m"`: the module's default export.
+    Default,
+    /// `import * as ns from "m"`: everything the module exports.
+    Namespace,
+    /// `import "m"`: the module runs, and nothing is bound.
+    SideEffect,
+    /// `import type { T } from "m"`, `import { type T }`, `export type { T }
+    /// from "m"`: erased before the code runs.
+    Type,
+    /// `export { a } from "m"`: a name passed on from another module.
+    Reexport,
+    /// `export * from "m"`, `export * as ns from "m"`.
+    ReexportAll,
+    /// `require("m")`.
+    Require,
+    /// `import("m")` with a literal string.
+    Dynamic,
+    /// `vi.mock("m")`, `jest.mock("m")` and their `doMock`, `importMock`
+    /// and `requireMock`: a test that replaces the module.
+    Mock,
+    /// `vi.importActual("m")`, `jest.requireActual("m")`.
+    Actual,
+}
+
+impl ImportKind {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            ImportKind::Named => "named",
+            ImportKind::Default => "default",
+            ImportKind::Namespace => "namespace",
+            ImportKind::SideEffect => "side_effect",
+            ImportKind::Type => "type",
+            ImportKind::Reexport => "reexport",
+            ImportKind::ReexportAll => "reexport_all",
+            ImportKind::Require => "require",
+            ImportKind::Dynamic => "dynamic",
+            ImportKind::Mock => "mock",
+            ImportKind::Actual => "actual",
+        }
+    }
+
+    /// The kind stored as `as_str` spells it; `Named` for anything else,
+    /// including rows written before kinds were recorded.
+    pub fn parse(text: &str) -> Self {
+        match text {
+            "default" => ImportKind::Default,
+            "namespace" => ImportKind::Namespace,
+            "side_effect" => ImportKind::SideEffect,
+            "type" => ImportKind::Type,
+            "reexport" => ImportKind::Reexport,
+            "reexport_all" => ImportKind::ReexportAll,
+            "require" => ImportKind::Require,
+            "dynamic" => ImportKind::Dynamic,
+            "mock" => ImportKind::Mock,
+            "actual" => ImportKind::Actual,
+            _ => ImportKind::Named,
+        }
+    }
+
+    /// A load of the whole module rather than of names it exports.
+    pub fn takes_whole_module(self) -> bool {
+        matches!(
+            self,
+            ImportKind::Namespace
+                | ImportKind::SideEffect
+                | ImportKind::Require
+                | ImportKind::Dynamic
+                | ImportKind::Mock
+                | ImportKind::Actual
+        )
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]

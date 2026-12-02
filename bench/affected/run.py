@@ -15,7 +15,9 @@ squash-merged pull requests before the pin are replayed one at a time:
    listed.
 
 Recall is targets found / targets, file by file, pooled over every pull
-request of every repository.
+request of every repository. It is counted twice: from the tests found
+through calls alone (`via: "call"`), and from those and the tests found
+through imports (`via: "import"`) together.
 
 A test file is what the runners find by default (`*.test.*`, `*.spec.*`,
 or a file under `__tests__/`, with a JavaScript or TypeScript extension)
@@ -261,7 +263,17 @@ def run(args):
             applied = apply_non_test_changes(repo, tree, pr)
             report, seconds = check(args.binary, tree, pr["base"])
             listed = sorted({t["file"] for t in report["affected_tests"]})
+            listed_by_call = sorted(
+                {t["file"] for t in report["affected_tests"] if t.get("via", "call") == "call"}
+            )
             found = [t for t in pr["targets"] if t in listed]
+            found_by_call = [t for t in pr["targets"] if t in listed_by_call]
+            # Each file found through imports alone, with its fewest imports.
+            import_depth = {}
+            for t in report["affected_tests"]:
+                if t.get("via") == "import" and t["file"] not in listed_by_call:
+                    depth = import_depth.get(t["file"], t["distance"])
+                    import_depth[t["file"]] = min(depth, t["distance"])
             test_files = len(test_files_at(repo, pr["base"]))
             row = {
                 "pr": pr["pr"],
@@ -271,11 +283,15 @@ def run(args):
                 "non_test_files_applied": applied,
                 "targets": pr["targets"],
                 "found": found,
+                "found_by_call": found_by_call,
                 "listed_files": listed,
+                "listed_files_by_call": listed_by_call,
+                "import_depth": import_depth,
                 "affected_tests": len(report["affected_tests"]),
                 "affected_tests_omitted": report["affected_tests_omitted"],
                 "test_files_at_base": test_files,
                 "share_selected": len(listed) / test_files if test_files else 0.0,
+                "share_selected_by_call": len(listed_by_call) / test_files if test_files else 0.0,
                 "seconds": round(seconds, 2),
                 "verdict": report["verdict"],
                 "findings": sorted({f["rule"] for f in report["findings"]}),
@@ -287,9 +303,9 @@ def run(args):
             rows.append(row)
             save(results, args.json)
             print(
-                f"  #{row['pr']}: {len(found)}/{len(pr['targets'])} targets, "
-                f"{len(listed)} of {test_files} test files listed, "
-                f"{row['seconds']:.1f} s, {row['verdict']}",
+                f"  #{row['pr']}: {len(found_by_call)}/{len(pr['targets'])} targets by calls, "
+                f"{len(found)} with imports; {len(listed_by_call)} and {len(listed)} "
+                f"of {test_files} test files listed, {row['seconds']:.1f} s, {row['verdict']}",
                 flush=True,
             )
     save(results, args.json)
@@ -308,40 +324,89 @@ def save(results, path):
         f.write("\n")
 
 
+def by_call(pr, key):
+    """A row's figure from the tests found through calls alone. Rows written
+    before tests said how they were found have only those."""
+    return pr.get(key + "_by_call", pr[key])
+
+
+def depth_caps(results, caps=(1, 2, 3)):
+    """Pooled recall and median share selected when the tests found
+    through imports are taken only up to so many imports from a changed
+    file: what a consumer gives up for a smaller selection."""
+    prs = [p for r in results["repos"] for p in r["pull_requests"] if "import_depth" in p]
+    if not prs:
+        return []
+    targets = sum(len(p["targets"]) for p in prs)
+    lines = [
+        "",
+        "| Tests found through imports, taken up to | Recall | Test files a PR selects (median) |",
+        "|---|---|---|",
+    ]
+    for cap in caps + (None,):
+        found = 0
+        shares = []
+        for p in prs:
+            kept = set(p["listed_files_by_call"]) | {
+                f for f, d in p["import_depth"].items() if cap is None or d <= cap
+            }
+            found += sum(1 for t in p["targets"] if t in kept)
+            base = p["test_files_at_base"]
+            shares.append(len(kept) / base if base else 0.0)
+        label = "any depth" if cap is None else f"{cap} import{'s' if cap > 1 else ''}"
+        lines.append(
+            f"| {label} | {found}/{targets} = {found / targets:.1%} | {statistics.median(shares):.1%} |"
+        )
+    return lines
+
+
 def summary(results):
-    """The table the README quotes. A missed target whose test file named
-    none of the functions the change touched is counted apart: no call from
-    its tests reached the changed code before the pull request (a test added
+    """The table the README quotes, recall and share selected each counted
+    from the tests found through calls alone and from those and the tests
+    found through imports. A missed target whose test file named none of
+    the functions the change touched is counted apart: no call from its
+    tests reached the changed code before the pull request (a test added
     for it, a route called over HTTP, a module-level value)."""
     lines = [
-        "| Repository | Runner | Pull requests | Targets found | Recall | Missed, naming no changed function | Test files a PR selects (median) | Time per check (median, max) |",
-        "|---|---|---|---|---|---|---|---|",
+        "| Repository | Runner | Pull requests | Targets | Recall, calls | Recall, calls + imports "
+        "| Missed, naming no changed function | Test files a PR selects (median), calls "
+        "| Test files a PR selects (median), calls + imports | Time per check (median, max) |",
+        "|---|---|---|---|---|---|---|---|---|---|",
     ]
-    all_targets = all_found = all_unnamed = 0
-    all_seconds = []
+    all_targets = all_found = all_by_call = all_unnamed = 0
+    all_seconds, all_share, all_share_by_call = [], [], []
     for repo in results["repos"]:
         prs = repo["pull_requests"]
         if not prs:
-            lines.append(f"| {repo['name']} | {repo['runner']} | 0 | | | | | |")
+            lines.append(f"| {repo['name']} | {repo['runner']} | 0 | | | | | | | |")
             continue
         targets = sum(len(p["targets"]) for p in prs)
         found = sum(len(p["found"]) for p in prs)
+        found_by_call = sum(len(by_call(p, "found")) for p in prs)
         unnamed = sum(len(p.get("missed_without_mention", [])) for p in prs)
         all_targets += targets
         all_found += found
+        all_by_call += found_by_call
         all_unnamed += unnamed
         seconds = [p["seconds"] for p in prs]
         all_seconds += seconds
-        share = statistics.median(p["share_selected"] for p in prs)
+        shares = [p["share_selected"] for p in prs]
+        shares_by_call = [by_call(p, "share_selected") for p in prs]
+        all_share += shares
+        all_share_by_call += shares_by_call
         lines.append(
-            f"| {repo['name']} | {repo['runner']} | {len(prs)} | {found}/{targets} | "
-            f"{found / targets:.1%} | {unnamed} | {share:.1%} | "
+            f"| {repo['name']} | {repo['runner']} | {len(prs)} | {targets} | "
+            f"{found_by_call}/{targets} = {found_by_call / targets:.1%} | "
+            f"{found}/{targets} = {found / targets:.1%} | {unnamed} | "
+            f"{statistics.median(shares_by_call):.1%} | {statistics.median(shares):.1%} | "
             f"{statistics.median(seconds):.1f} s, {max(seconds):.1f} s |"
         )
     if all_targets:
         lines.append(
             f"| **Pooled** | | {sum(len(r['pull_requests']) for r in results['repos'])} | "
-            f"{all_found}/{all_targets} | **{all_found / all_targets:.1%}** | {all_unnamed} | | "
+            f"{all_targets} | {all_by_call}/{all_targets} = **{all_by_call / all_targets:.1%}** | "
+            f"{all_found}/{all_targets} = **{all_found / all_targets:.1%}** | {all_unnamed} | "
+            f"{statistics.median(all_share_by_call):.1%} | {statistics.median(all_share):.1%} | "
             f"{statistics.median(all_seconds):.1f} s, {max(all_seconds):.1f} s |"
         )
         named = all_targets - all_unnamed
@@ -351,6 +416,7 @@ def summary(results):
                 f"Of the {named} targets whose test file named a function the change touched, "
                 f"{all_found} were found ({all_found / named:.1%})."
             )
+    lines += depth_caps(results)
     with_parse_errors = sum(
         1 for r in results["repos"] for p in r["pull_requests"] if "parse-errors" in p["findings"]
     )

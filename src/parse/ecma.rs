@@ -630,6 +630,15 @@ impl<'a, 'r> Walker<'a, 'r> {
         let mut cursor = node.walk();
         let children: Vec<Node> = node.children(&mut cursor).collect();
         let is_default = children.iter().any(|c| c.kind() == "default");
+        // `export type { T } from …` passes on what is erased at run time.
+        let type_only = children.iter().any(|c| !c.is_named() && c.kind() == "type");
+        let reexport = |kind: crate::parse::types::ImportKind| {
+            if type_only {
+                crate::parse::types::ImportKind::Type
+            } else {
+                kind
+            }
+        };
         let mut handled = false;
         for child in &children {
             match child.kind() {
@@ -649,7 +658,13 @@ impl<'a, 'r> Walker<'a, 'r> {
                         match &module {
                             Some(module) => {
                                 // `export { a as b } from "./m"`
-                                self.ensure_import(module, &exported, Some(&original), line);
+                                self.ensure_import(
+                                    module,
+                                    &exported,
+                                    Some(&original),
+                                    line,
+                                    reexport(crate::parse::types::ImportKind::Reexport),
+                                );
                                 let kind = if original == "default" {
                                     BindingKind::Default
                                 } else {
@@ -685,7 +700,13 @@ impl<'a, 'r> Walker<'a, 'r> {
                     handled = true;
                     if let (Some(module), Some(name)) = (&module, child.named_child(0)) {
                         let name = self.text(name).to_string();
-                        self.ensure_import(module, &name, None, line);
+                        self.ensure_import(
+                            module,
+                            &name,
+                            None,
+                            line,
+                            reexport(crate::parse::types::ImportKind::ReexportAll),
+                        );
                         self.push_binding(name, vec![module.clone()], BindingKind::Module, true);
                     }
                 }
@@ -694,7 +715,13 @@ impl<'a, 'r> Walker<'a, 'r> {
                         let has_namespace = children.iter().any(|c| c.kind() == "namespace_export");
                         if !has_namespace {
                             handled = true;
-                            self.ensure_import(module, "*", None, line);
+                            self.ensure_import(
+                                module,
+                                "*",
+                                None,
+                                line,
+                                reexport(crate::parse::types::ImportKind::ReexportAll),
+                            );
                             self.push_binding(
                                 String::new(),
                                 vec![module.clone()],
@@ -749,8 +776,83 @@ impl<'a, 'r> Walker<'a, 'r> {
         }
     }
 
+    /// `require("m")`, `import("m")`, `vi.mock("m")` and the like load a
+    /// module by a literal path. An import row records the load, so the
+    /// import phase resolves it to a file as it does an import statement:
+    /// through the tsconfig's paths as well.
+    fn module_load(&mut self, function: Node, args: Option<Node>, line: u32) {
+        use crate::parse::types::ImportKind;
+        let kind = match function.kind() {
+            "import" => ImportKind::Dynamic,
+            "identifier" if self.text(function) == "require" => ImportKind::Require,
+            "member_expression" => {
+                let object = function.child_by_field_name("object").map(|o| self.text(o));
+                let property = function
+                    .child_by_field_name("property")
+                    .map(|p| self.text(p));
+                match (object, property) {
+                    (
+                        Some("vi" | "jest"),
+                        Some("mock" | "doMock" | "importMock" | "requireMock"),
+                    ) => ImportKind::Mock,
+                    (Some("vi" | "jest"), Some("importActual" | "requireActual")) => {
+                        ImportKind::Actual
+                    }
+                    _ => return,
+                }
+            }
+            _ => return,
+        };
+        let Some(first) = args.and_then(|a| a.named_child(0)) else {
+            return;
+        };
+        let literal = match first.kind() {
+            "string" => true,
+            // `import(`./x`)`, with nothing substituted into it.
+            "template_string" => {
+                let mut cursor = first.walk();
+                let substituted = first
+                    .named_children(&mut cursor)
+                    .any(|c| c.kind() == "template_substitution");
+                !substituted
+            }
+            _ => false,
+        };
+        if !literal {
+            return;
+        }
+        let module = self
+            .text(first)
+            .trim_matches(|c| c == '"' || c == '\'' || c == '`')
+            .to_string();
+        if module.is_empty()
+            || self
+                .out
+                .imports
+                .iter()
+                .any(|i| i.module_path == module && i.kind == kind)
+        {
+            return;
+        }
+        self.out.imports.push(ParsedImport {
+            imported_name: module.clone(),
+            is_external: !(module.starts_with('.') || module.starts_with('/')),
+            module_path: module,
+            line,
+            original_name: None,
+            kind,
+        });
+    }
+
     /// Re-exports name a module the import phase must resolve to a file.
-    fn ensure_import(&mut self, module: &str, name: &str, original: Option<&str>, line: u32) {
+    fn ensure_import(
+        &mut self,
+        module: &str,
+        name: &str,
+        original: Option<&str>,
+        line: u32,
+        kind: crate::parse::types::ImportKind,
+    ) {
         let exists = self
             .out
             .imports
@@ -765,6 +867,7 @@ impl<'a, 'r> Walker<'a, 'r> {
             line,
             is_external: !(module.starts_with('.') || module.starts_with('/')),
             original_name: original.filter(|o| *o != name).map(str::to_string),
+            kind,
         });
     }
 
@@ -1270,7 +1373,33 @@ impl<'a, 'r> Walker<'a, 'r> {
             self.function(inner, symbol, false, source, class);
             return TypeExpr::Unknown;
         }
-        self.expr(value)
+        let ty = self.expr(value);
+        if ty.is_unknown() && inner.kind() == "object" {
+            return self.returned_object();
+        }
+        ty
+    }
+
+    /// A function that returns an object literal with methods of its own
+    /// (`return { save() {…} }`, recorded as `createStore.save`) returns a
+    /// value whose methods are those: it is typed by the function's name, as
+    /// a class is, so `createStore().save()` reaches `createStore.save`.
+    fn returned_object(&self) -> TypeExpr {
+        let Some(&(index, DefKind::Function)) = self.defs.last() else {
+            return TypeExpr::Unknown;
+        };
+        let function = &self.out.symbols[index];
+        let prefix = format!("{}.", function.qualified_name);
+        let has_methods = self.out.symbols.iter().any(|s| {
+            s.kind == SymbolKind::Method
+                && s.qualified_name.starts_with(&prefix)
+                && !s.qualified_name[prefix.len()..].contains('.')
+        });
+        if has_methods {
+            TypeExpr::named(&function.qualified_name)
+        } else {
+            TypeExpr::Unknown
+        }
     }
 
     fn variable_declarator(&mut self, node: Node) {
@@ -1450,13 +1579,24 @@ impl<'a, 'r> Walker<'a, 'r> {
         }
     }
 
+    /// The module a value loads whole: `require("./m")`, or `await
+    /// import("./m")`, which binds what a static import would (`const { a }
+    /// = await import("./m")` takes `a` as `import { a }` does).
     fn require_source(&self, value: Node) -> Option<String> {
-        let value = unwrap(value);
+        let mut value = unwrap(value);
+        let awaited = value.kind() == "await_expression";
+        if awaited {
+            value = unwrap(value.named_child(0)?);
+        }
         if value.kind() != "call_expression" {
             return None;
         }
         let function = value.child_by_field_name("function")?;
-        if self.text(function) != "require" {
+        let loads = match function.kind() {
+            "import" => awaited,
+            _ => self.text(function) == "require",
+        };
+        if !loads {
             return None;
         }
         let argument = value.child_by_field_name("arguments")?.named_child(0)?;
@@ -1506,6 +1646,77 @@ impl<'a, 'r> Walker<'a, 'r> {
             module: Vec::new(),
             arg_count: Some(arg_count),
         });
+    }
+
+    /// The class a call is given as its first argument, of at most two
+    /// (`get(UserService)`, `get(UserService, { strict: false })`): a name
+    /// written as a class is, that is not a local value.
+    fn class_argument(&self, args: Option<Node>) -> Option<String> {
+        let args = args?;
+        let mut cursor = args.walk();
+        let list: Vec<Node> = args
+            .named_children(&mut cursor)
+            .filter(|a| a.kind() != "comment")
+            .collect();
+        if list.is_empty() || list.len() > 2 || list[0].kind() != "identifier" {
+            return None;
+        }
+        let name = self.text(list[0]);
+        let class_like = name.chars().next().is_some_and(|c| c.is_ascii_uppercase())
+            && name.chars().any(|c| c.is_ascii_lowercase());
+        (class_like && self.lookup(name).is_none()).then(|| name.to_string())
+    }
+
+    /// `vi.spyOn(service, "save")` watches `service.save`: the test that
+    /// spies on a method depends on it as one that calls it does, and it is
+    /// recorded as a call of it. `X.prototype` stands for any instance of
+    /// `X`.
+    fn spied_method(&mut self, args: Option<Node>) {
+        let Some(args) = args else { return };
+        let mut cursor = args.walk();
+        let list: Vec<Node> = args
+            .named_children(&mut cursor)
+            .filter(|a| a.kind() != "comment")
+            .collect();
+        let [object, method, ..] = list.as_slice() else {
+            return;
+        };
+        if method.kind() != "string" {
+            return;
+        }
+        let method_name = self
+            .text(*method)
+            .trim_matches(|c| c == '"' || c == '\'')
+            .to_string();
+        if method_name.is_empty() {
+            return;
+        }
+        let object = unwrap(*object);
+        let prototype_of = (object.kind() == "member_expression")
+            .then(|| {
+                let base = object.child_by_field_name("object")?;
+                let property = object.child_by_field_name("property")?;
+                (self.text(property) == "prototype" && base.kind() == "identifier")
+                    .then(|| self.text(base).to_string())
+            })
+            .flatten();
+        let receiver_ty = match (&prototype_of, object.kind()) {
+            (Some(class), _) => TypeExpr::Named {
+                path: vec![class.clone()],
+                args: Vec::new(),
+            },
+            (None, "identifier" | "this" | "member_expression") => self.expr(object),
+            _ => return,
+        };
+        let receiver = self.text(object).to_string();
+        self.emit_call(
+            *method,
+            format!("{receiver}.{method_name}"),
+            CallForm::Method,
+            Some(receiver),
+            Some(receiver_ty),
+            0,
+        );
     }
 
     /// Walk call arguments. Function arguments take untyped parameter types
@@ -1563,6 +1774,7 @@ impl<'a, 'r> Walker<'a, 'r> {
             (function, false)
         };
         let function = unwrap(function);
+        self.module_load(function, args, Self::line(node));
         let result = match function.kind() {
             "identifier" => {
                 let name = self.text(function).to_string();
@@ -1615,12 +1827,29 @@ impl<'a, 'r> Walker<'a, 'r> {
                     Some(receiver_ty.clone()),
                     arg_count,
                 );
+                // A test's spy names the method it watches.
+                if name == "spyOn" && matches!(self.text(object), "vi" | "jest") {
+                    self.spied_method(args);
+                }
                 self.reorder(before);
-                TypeExpr::Call {
-                    form: CallForm::Method,
-                    name,
-                    qualifier: Vec::new(),
-                    receiver: Some(Box::new(receiver_ty)),
+                // A dependency-injection container hands back an instance
+                // of the class it is given: `module.get(UserService)`,
+                // `moduleRef.resolve(UserService)`, `TestBed.inject(Store)`.
+                let injected = match name.as_str() {
+                    "get" | "resolve" | "inject" => self.class_argument(args),
+                    _ => None,
+                };
+                match injected {
+                    Some(class) => TypeExpr::Named {
+                        path: vec![class],
+                        args: Vec::new(),
+                    },
+                    None => TypeExpr::Call {
+                        form: CallForm::Method,
+                        name,
+                        qualifier: Vec::new(),
+                        receiver: Some(Box::new(receiver_ty)),
+                    },
                 }
             }
             "super" => {
@@ -2140,6 +2369,22 @@ impl<'a, 'r> Walker<'a, 'r> {
                         }
                     } else if left.kind() != "identifier" {
                         self.expr(left);
+                    } else if !value.is_unknown() && value.depth() <= MAX_TYPE_DEPTH {
+                        // `service = new UserService()` gives a variable
+                        // declared without a type (`let service;`) the type
+                        // of what it holds: a test's `beforeEach` sets what
+                        // the tests after it use.
+                        let name = self.text(left).to_string();
+                        let held = self
+                            .scopes
+                            .iter_mut()
+                            .rev()
+                            .find_map(|scope| scope.get_mut(&name));
+                        if let Some(held) = held {
+                            if held.is_unknown() {
+                                *held = value.clone();
+                            }
+                        }
                     }
                 }
                 value

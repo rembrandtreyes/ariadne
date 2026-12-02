@@ -60,7 +60,14 @@ CREATE TABLE IF NOT EXISTS imports (
     resolved_symbol_id INTEGER REFERENCES symbols(id) ON DELETE SET NULL,
     line INTEGER NOT NULL,
     is_external BOOLEAN DEFAULT FALSE,
-    original_name TEXT
+    original_name TEXT,
+    -- How the module is loaded (`ImportKind::as_str`): JavaScript and
+    -- TypeScript tell a named import from a namespace one, a re-export, a
+    -- `require`, an `import()` or a test's mock of the module.
+    kind TEXT NOT NULL DEFAULT 'named',
+    -- The repository path of a file the import names that is not indexed
+    -- (an import of ./en.json), when it exists.
+    resolved_path TEXT
 );
 
 -- Calls table
@@ -318,6 +325,14 @@ pub fn create_tables(conn: &Connection) -> anyhow::Result<()> {
         conn,
         "symbols",
         &[("ordinal", "INTEGER"), ("facts", "TEXT")],
+    )?;
+    add_missing_columns(
+        conn,
+        "imports",
+        &[
+            ("kind", "TEXT NOT NULL DEFAULT 'named'"),
+            ("resolved_path", "TEXT"),
+        ],
     )?;
 
     // FTS5 virtual table for hybrid search

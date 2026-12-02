@@ -131,10 +131,11 @@ fn test_agent_guide_exists_and_nonempty() {
     }
 }
 
-/// The notes of the release that ships what is on this branch: the
-/// `[Unreleased]` section while it has entries, and the newest release's
-/// once a release has been cut from them.
-fn current_release_notes(changelog: &str) -> &str {
+/// What the notes say of the release that ships what is on this branch:
+/// the `[Unreleased]` section and the newest release's together. What
+/// shipped before is in the newest release's notes; what is new since must
+/// be in `[Unreleased]`, since the older notes cannot name it.
+fn current_release_notes(changelog: &str) -> String {
     let start = changelog
         .find("## [Unreleased]")
         .expect("CHANGELOG should contain '## [Unreleased]' section");
@@ -144,15 +145,10 @@ fn current_release_notes(changelog: &str) -> &str {
         (&rest[..end], from + end)
     };
     let (unreleased, next) = section(start);
-    let has_entries = unreleased
-        .lines()
-        .skip(1)
-        .any(|line| !line.trim().is_empty());
-    if has_entries || next >= changelog.len() {
-        unreleased
-    } else {
-        section(next + 1).0
+    if next >= changelog.len() {
+        return unreleased.to_string();
     }
+    format!("{unreleased}\n{}", section(next + 1).0)
 }
 
 #[test]

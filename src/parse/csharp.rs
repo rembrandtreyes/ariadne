@@ -706,6 +706,7 @@ impl<'a> Walker<'a> {
             line,
             is_external: true,
             original_name: None,
+            kind: crate::parse::types::ImportKind::Named,
         });
         let (name, kind) = match &alias {
             Some(alias) => (alias.clone(), BindingKind::Item),

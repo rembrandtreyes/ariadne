@@ -1281,6 +1281,7 @@ impl<'s, 't> Walker<'s, 't> {
                         line: node.start_position().row as u32 + 1,
                         is_external: name == "require",
                         original_name: None,
+                        kind: crate::parse::types::ImportKind::Named,
                     });
                 }
                 true

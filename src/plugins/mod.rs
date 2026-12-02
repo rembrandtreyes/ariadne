@@ -204,6 +204,7 @@ impl PluginParsers {
                     line: i.line,
                     is_external: i.is_external,
                     original_name: None,
+                    kind: crate::parse::types::ImportKind::Named,
                 })
                 .collect(),
             calls: parsed
