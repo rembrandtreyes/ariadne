@@ -16,6 +16,7 @@ pub mod search_index;
 pub mod service_topology;
 pub mod structure;
 pub mod tsconfig;
+pub mod workspace_packages;
 
 use crate::config::RepoConfig;
 use crate::db::Database;

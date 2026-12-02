@@ -358,6 +358,18 @@ pub fn resolve_imports(db: &Database) -> anyhow::Result<()> {
     // relative file paths.
     let python_index = crate::resolve::pymod::PyIndex::new(file_paths.keys().map(String::as_str));
 
+    // Packages of the repository's own workspace, which other packages
+    // import by name (`@acme/common`) as they would an installed one.
+    let packages = repo_path
+        .as_ref()
+        .map(|root| {
+            super::workspace_packages::WorkspacePackages::discover(
+                Path::new(root),
+                file_paths.keys().map(String::as_str),
+            )
+        })
+        .unwrap_or_default();
+
     for (
         import_id,
         module_path,
@@ -373,41 +385,59 @@ pub fn resolve_imports(db: &Database) -> anyhow::Result<()> {
             .map(|s| s.as_str())
             .unwrap_or("");
 
-        // External-marked rows get exactly one chance: a tsconfig alias
-        // match. Bare package specifiers ("react") match no alias and stay
-        // external without any filesystem-shaped lookup. Python parsers
-        // cannot tell a repository package from an installed one, so every
-        // Python import is looked up in the file tree.
+        // External-marked rows get two chances: a tsconfig alias match, then
+        // a package of the repository's own workspace by name. Any other
+        // bare specifier ("react") stays external without any
+        // filesystem-shaped lookup. Python parsers cannot tell a repository
+        // package from an installed one, so every Python import is looked up
+        // in the file tree.
         let ecma = matches!(lang, "typescript" | "javascript");
         let aliases = match configs.as_mut() {
             Some(configs) if ecma => configs.for_file(importing_file_path),
             _ => std::rc::Rc::new(Vec::new()),
         };
-        if *is_external && lang != "python" && expand_alias(module_path, &aliases).is_empty() {
+        let workspace = if ecma {
+            packages.candidates(module_path)
+        } else {
+            None
+        };
+        if *is_external
+            && lang != "python"
+            && expand_alias(module_path, &aliases).is_empty()
+            && workspace.is_none()
+        {
             continue;
         }
 
-        let resolved_file = if lang == "python" {
-            // `from pkg import name` may name a submodule of `pkg`.
-            let wanted = original_name.as_deref().unwrap_or(imported_name);
-            let module = python_index.resolve_dotted(importing_file_path, module_path);
-            let direct = module
-                .as_ref()
-                .and_then(crate::resolve::pymod::module_file)
-                .and_then(|path| file_paths.get(path).copied());
-            let submodule = module
-                .as_ref()
-                .filter(|_| wanted != "*" && wanted != module_path.as_str())
-                .and_then(|m| python_index.submodule(m, wanted))
-                .as_ref()
-                .and_then(crate::resolve::pymod::module_file)
-                .and_then(|path| file_paths.get(path).copied());
-            direct.or(submodule)
-        } else if lang == "rust" {
-            resolve_rust_module_path(module_path, importing_file_path, &file_paths)
-        } else {
-            resolve_module_path(module_path, importing_file_path, &aliases, &file_paths)
-        };
+        let resolved_file =
+            if lang == "python" {
+                // `from pkg import name` may name a submodule of `pkg`.
+                let wanted = original_name.as_deref().unwrap_or(imported_name);
+                let module = python_index.resolve_dotted(importing_file_path, module_path);
+                let direct = module
+                    .as_ref()
+                    .and_then(crate::resolve::pymod::module_file)
+                    .and_then(|path| file_paths.get(path).copied());
+                let submodule = module
+                    .as_ref()
+                    .filter(|_| wanted != "*" && wanted != module_path.as_str())
+                    .and_then(|m| python_index.submodule(m, wanted))
+                    .as_ref()
+                    .and_then(crate::resolve::pymod::module_file)
+                    .and_then(|path| file_paths.get(path).copied());
+                direct.or(submodule)
+            } else if lang == "rust" {
+                resolve_rust_module_path(module_path, importing_file_path, &file_paths)
+            } else {
+                // Paths a tsconfig maps come first, as the compiler tries them
+                // before `node_modules`, where a workspace package is linked.
+                resolve_module_path(module_path, importing_file_path, &aliases, &file_paths)
+                    .or_else(|| {
+                        workspace.as_ref()?.iter().find_map(|candidate| {
+                            find_module_file(Path::new(candidate), &file_paths)
+                        })
+                    })
+            };
 
         if resolved_file.is_none() && ecma {
             // A file the index does not parse: JSON, a stylesheet, an image.
