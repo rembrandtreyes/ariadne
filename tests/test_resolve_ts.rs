@@ -595,3 +595,89 @@ fn a_variable_declared_without_a_type_takes_the_type_first_assigned_to_it() {
         "src/user.service.ts:UserService.run",
     );
 }
+
+#[test]
+fn a_namespace_beside_a_type_of_the_same_name_holds_functions() {
+    // `type Result = …` and `namespace Result { … }` are one name in two
+    // spaces: the type in annotations, the namespace in expressions.
+    let calls = index(&[
+        (
+            "src/result.ts",
+            "export class Bad<A> {\n\
+             \x20 map<B>(_: (a: A) => B): Result<B> { return new Bad<B>() }\n\
+             }\n\
+             export class Good<A> {\n\
+             \x20 constructor(readonly value: A) {}\n\
+             \x20 map<B>(f: (a: A) => B): Result<B> { return Result.ok(f(this.value)) }\n\
+             }\n\
+             export type Result<A> = Bad<A> | Good<A>\n\
+             export namespace Result {\n\
+             \x20 export function ok<A>(value: A): Result<A> { return new Good(value) }\n\
+             \x20 export const err = <A>(): Result<A> => new Bad<A>()\n\
+             \x20 export function wrap<A>(value: A): Result<A> { return ok(value) }\n\
+             \x20 export namespace Async {\n\
+             \x20   export function all(): void {}\n\
+             \x20 }\n\
+             }\n",
+        ),
+        (
+            "src/use.ts",
+            "import { Result } from './result'\n\
+             export function run(): Result<number> {\n\
+             \x20 const r = Result.ok(1)\n\
+             \x20 r.map((v) => v + 1)\n\
+             \x20 Result.Async.all()\n\
+             \x20 return Result.err()\n\
+             }\n",
+        ),
+    ]);
+    assert_target(
+        &calls,
+        "src/use.ts",
+        3,
+        "Result.ok",
+        "src/result.ts:Result.ok",
+    );
+    assert_target(
+        &calls,
+        "src/use.ts",
+        5,
+        "Result.Async.all",
+        "src/result.ts:Result.Async.all",
+    );
+    assert_target(
+        &calls,
+        "src/use.ts",
+        6,
+        "Result.err",
+        "src/result.ts:Result.err",
+    );
+    // What `Result.ok` returns is the union its declared type names: each
+    // member declares `map`.
+    let mapped = call(&calls, "src/use.ts", 4, "r.map");
+    assert_eq!(mapped.resolution, "ambiguous", "{mapped:?}");
+    // Inside the namespace its members are in scope, and in a class of the
+    // file the namespace is reached by its name.
+    assert_target(&calls, "src/result.ts", 12, "ok", "src/result.ts:Result.ok");
+    assert_target(
+        &calls,
+        "src/result.ts",
+        6,
+        "Result.ok",
+        "src/result.ts:Result.ok",
+    );
+}
+
+#[test]
+fn calls_at_file_level_are_not_the_namespaces() {
+    let calls = index(&[(
+        "src/a.ts",
+        "export namespace N {\n\
+         \x20 export function f(): void {}\n\
+         }\n\
+         N.f()\n",
+    )]);
+    let c = call(&calls, "src/a.ts", 4, "N.f");
+    assert_eq!(c.caller, "<module>", "{c:?}");
+    assert_eq!(c.target.as_deref(), Some("src/a.ts:N.f"));
+}

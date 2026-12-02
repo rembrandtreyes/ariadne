@@ -129,7 +129,10 @@ impl<'m> EcmaResolver<'m> {
                 let s = &model.symbols[sym];
                 // A test is named by a sentence, not by a name in scope:
                 // `describe("parse", …)` must not stand for `parse`.
-                if s.kind == Kind::Module || s.is_test_callback() {
+                // The file's own symbol is no name; a TypeScript namespace is.
+                if (s.kind == Kind::Module && s.name == crate::db::write::MODULE_SYMBOL)
+                    || s.is_test_callback()
+                {
                     continue;
                 }
                 match s.parent {
@@ -421,7 +424,9 @@ impl<'m> EcmaResolver<'m> {
                     .copied()
                     .filter(|&s| self.m.symbols[s].kind != Kind::Method)
                     .collect();
-                if self.m.symbols[f].kind.is_callable() && !bindings.is_empty() {
+                // What a function or a namespace declares is in scope in it.
+                let kind = self.m.symbols[f].kind;
+                if (kind.is_callable() || kind == Kind::Module) && !bindings.is_empty() {
                     return Named::Syms(bindings);
                 }
             }
@@ -463,7 +468,9 @@ impl<'m> EcmaResolver<'m> {
                 .copied()
                 .filter(|&s| {
                     let kind = self.m.symbols[s].kind;
-                    (kind.is_callable() && kind != Kind::Method) || kind.is_type()
+                    (kind.is_callable() && kind != Kind::Method)
+                        || kind.is_type()
+                        || kind == Kind::Module
                 })
                 .collect();
             if !definitions.is_empty() {
@@ -539,11 +546,12 @@ impl<'m> EcmaResolver<'m> {
     fn value_of(&self, named: Named) -> Ty {
         match named {
             Named::Syms(syms) => {
-                // A class or function is its own value; an interface or
-                // alias has none.
+                // A class, function or namespace is its own value; an
+                // interface or alias has none. A namespace is read as a class
+                // whose members are all static.
                 syms.iter()
                     .find_map(|&sym| match self.m.symbols[sym].kind {
-                        Kind::Class | Kind::Enum => Some(Ty::Class(sym)),
+                        Kind::Class | Kind::Enum | Kind::Module => Some(Ty::Class(sym)),
                         Kind::Function | Kind::Method => Some(Ty::Function(sym)),
                         _ => None,
                     })
@@ -678,6 +686,7 @@ impl<'m> EcmaResolver<'m> {
                     self.file_name(file, segment, true, depth + 1, &mut HashSet::new())
                 }
                 Ty::Module(None) => Named::External(segment.clone()),
+                Ty::Class(ns) if self.is_namespace(ns) => self.namespace_member(ns, segment),
                 _ => Named::None,
             };
         }
@@ -1037,6 +1046,20 @@ impl<'m> EcmaResolver<'m> {
         inferred
     }
 
+    /// A TypeScript `namespace`, which the index records as a module.
+    fn is_namespace(&self, sym: SymId) -> bool {
+        self.m.symbols[sym].kind == Kind::Module
+    }
+
+    /// What a namespace declares under `name`: its functions, classes and
+    /// the namespaces nested in it.
+    fn namespace_member(&self, ns: SymId, name: &str) -> Named {
+        match self.members.get(&ns).and_then(|m| m.get(name)) {
+            Some(syms) if !syms.is_empty() => Named::Syms(syms.clone()),
+            _ => Named::None,
+        }
+    }
+
     fn find_member(&self, sym: SymId, name: &str, skip_own: bool) -> Option<SymId> {
         match self.member(sym, name, skip_own) {
             Some(Member::Method(method)) => Some(method),
@@ -1068,6 +1091,9 @@ impl<'m> EcmaResolver<'m> {
                 self.value_of(self.file_name(*file, name, true, depth, &mut HashSet::new()))
             }
             Ty::Module(None) => Ty::External(name.to_string()),
+            Ty::Class(ns) if self.is_namespace(*ns) => {
+                self.value_of(self.namespace_member(*ns, name))
+            }
             Ty::Instance { sym, args } => {
                 if let Some((owner, field)) = self.find_field(*sym, name) {
                     let mut ctx = self.ctx_for_symbol(owner, Some((*sym, args)));
@@ -1318,6 +1344,31 @@ impl<'m> EcmaResolver<'m> {
             }
             Ty::Module(None) => {
                 Decision::unlinked(Label::External, "a module outside the repository")
+            }
+            Ty::Class(ns) if self.is_namespace(*ns) => {
+                let namespace = &self.m.symbols[*ns].name;
+                let targets: Vec<SymId> = match self.namespace_member(*ns, name) {
+                    Named::Syms(syms) => syms
+                        .into_iter()
+                        .filter(|&s| self.m.symbols[s].kind.is_callable())
+                        .collect(),
+                    _ => Vec::new(),
+                };
+                match targets.as_slice() {
+                    [target] => Decision::linked(
+                        *target,
+                        Label::Qualified,
+                        format!("`{name}` of namespace `{namespace}`"),
+                    ),
+                    [] => Decision::unlinked(
+                        Label::Unknown,
+                        format!("namespace `{namespace}` declares no function `{name}`"),
+                    ),
+                    many => Decision::ambiguous(
+                        many.to_vec(),
+                        format!("namespace `{namespace}` declares `{name}` more than once"),
+                    ),
+                }
             }
             Ty::Instance { sym, .. } | Ty::Class(sym) | Ty::Super(sym) => {
                 let type_name = &self.m.symbols[*sym].name;

@@ -87,6 +87,45 @@ impl TypeScriptParser {
                     }
                 }
 
+                // ── Namespaces (TS-specific) ─────────────────────────────
+                // `namespace Result { export function ok() {} }`: its
+                // members are reached as `Result.ok`. Often declared beside
+                // a type of the same name (`type Result = …`), which the
+                // namespace extends with values. A dotted name
+                // (`namespace A.B`) and `declare module "x"` are read as
+                // before: their members as the file's own.
+                "internal_module"
+                    if child
+                        .child_by_field_name("name")
+                        .is_some_and(|n| n.kind() == "identifier") =>
+                {
+                    let name = child
+                        .child_by_field_name("name")
+                        .and_then(|n| n.utf8_text(source.as_bytes()).ok())
+                        .unwrap_or_default()
+                        .to_string();
+                    let qualified = match parent_name {
+                        Some(p) => format!("{}.{}", p, name),
+                        None => name.clone(),
+                    };
+                    result.symbols.push(ParsedSymbol {
+                        name: name.clone(),
+                        qualified_name: qualified.clone(),
+                        kind: SymbolKind::Module,
+                        line_start: child.start_position().row as u32 + 1,
+                        line_end: child.end_position().row as u32 + 1,
+                        is_exported: false,
+                        signature: format!("namespace {}", name),
+                        decorators: Vec::new(),
+                        parent_name: parent_name.map(String::from),
+                        parent_index: None,
+                        facts: Default::default(),
+                    });
+                    if let Some(body) = child.child_by_field_name("body") {
+                        Self::extract_symbols(body, source, result, Some(&qualified));
+                    }
+                }
+
                 // ── Interface declarations (TS-specific) ─────────────────
                 "interface_declaration" => {
                     if let Some(name_node) = child.child_by_field_name("name") {

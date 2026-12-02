@@ -86,6 +86,8 @@ const MAX_TEST_NAME: usize = 200;
 enum DefKind {
     Class,
     Function,
+    /// A TypeScript `namespace`.
+    Namespace,
 }
 
 /// Where an untyped callback parameter gets its type from.
@@ -103,10 +105,11 @@ pub fn analyze(root: Node, source: &str, out: &mut ParseResult) {
     for (index, symbol) in out.symbols.iter().enumerate() {
         by_position.insert((symbol.line_start, symbol.name.clone()), index);
     }
+    // The file's own symbol, not a namespace declared in it.
     let module_index = out
         .symbols
         .iter()
-        .position(|s| s.kind == SymbolKind::Module);
+        .position(|s| s.kind == SymbolKind::Module && s.name == "<module>");
     let mut walker = Walker {
         src: source,
         out,
@@ -913,6 +916,26 @@ impl<'a, 'r> Walker<'a, 'r> {
         }
         self.defs.pop();
         self.generics.pop();
+    }
+
+    /// `namespace Result { … }`: what it declares is its own, reached as
+    /// `Result.name`.
+    fn namespace(&mut self, node: Node) {
+        let name = node
+            .child_by_field_name("name")
+            .filter(|n| n.kind() == "identifier")
+            .map(|n| self.text(n).to_string());
+        let index = name.as_deref().and_then(|name| self.symbol_at(node, name));
+        let Some(index) = index else {
+            self.children(node);
+            return;
+        };
+        self.out.symbols[index].parent_index = self.defs.last().map(|(i, _)| *i);
+        self.defs.push((index, DefKind::Namespace));
+        if let Some(body) = node.child_by_field_name("body") {
+            self.scoped(body);
+        }
+        self.defs.pop();
     }
 
     fn heritage(&mut self, clause: Node, child_index: usize, child_name: &str) {
@@ -2081,6 +2104,7 @@ impl<'a, 'r> Walker<'a, 'r> {
                 self.function(node, symbol, false, None, class);
             }
             "class_declaration" | "abstract_class_declaration" | "class" => self.class(node),
+            "internal_module" => self.namespace(node),
             "interface_declaration" => self.interface(node),
             "type_alias_declaration" => self.type_alias(node),
             "enum_declaration"
@@ -2439,6 +2463,7 @@ impl<'a, 'r> Walker<'a, 'r> {
             | "interface_declaration"
             | "type_alias_declaration"
             | "abstract_class_declaration"
+            | "internal_module"
             | "throw_statement"
             | "labeled_statement"
             | "generator_function_declaration" => self.visit(node),
