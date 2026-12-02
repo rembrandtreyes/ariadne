@@ -183,6 +183,8 @@ pub struct GraphData {
 pub struct GraphNode {
     pub id: String,
     pub name: String,
+    /// Disambiguated name (e.g. `Database::open`), for labels where bare names collide.
+    pub qualified_name: String,
     pub kind: String,
     pub file: String,
     pub group: u32,
@@ -389,7 +391,7 @@ fn build_graph_data(db: &Database) -> anyhow::Result<GraphData> {
     let conn = db.conn();
 
     let mut sym_stmt = conn.prepare(
-        "SELECT s.id, s.name, s.kind, f.path, s.is_dead, s.line_start, s.line_end, s.signature
+        "SELECT s.id, s.name, s.kind, f.path, s.is_dead, s.line_start, s.line_end, s.signature, s.qualified_name
          FROM symbols s JOIN files f ON s.file_id = f.id
          LIMIT 5000",
     )?;
@@ -417,6 +419,7 @@ fn build_graph_data(db: &Database) -> anyhow::Result<GraphData> {
                 line_start: row.get(5).unwrap_or(0),
                 line_end: row.get(6).unwrap_or(0),
                 signature: row.get(7).unwrap_or_default(),
+                qualified_name: row.get(8).unwrap_or_default(),
             })
         })?
         .collect::<Result<Vec<_>, _>>()?;
@@ -523,7 +526,7 @@ fn build_neighborhood(
 
     // Query symbols for the neighborhood
     let query_str = format!(
-        "SELECT s.id, s.name, s.kind, f.path, s.is_dead, s.line_start, s.line_end, s.signature
+        "SELECT s.id, s.name, s.kind, f.path, s.is_dead, s.line_start, s.line_end, s.signature, s.qualified_name
          FROM symbols s JOIN files f ON s.file_id = f.id
          WHERE s.id IN ({})",
         placeholders
@@ -563,6 +566,7 @@ fn build_neighborhood(
                 line_start: row.get(5).unwrap_or(0),
                 line_end: row.get(6).unwrap_or(0),
                 signature: row.get(7).unwrap_or_default(),
+                qualified_name: row.get(8).unwrap_or_default(),
             })
         })?
         .collect::<Result<Vec<_>, _>>()?;

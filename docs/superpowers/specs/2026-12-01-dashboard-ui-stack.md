@@ -1,72 +1,72 @@
-# Dashboard UI: move to Vite + React + TypeScript
+# Dashboard UI: two questions, two pictures (Vite + React + TypeScript)
 
-**Status:** Proposed, with a working spike in `ui/` · 2026-12-01
+**Status:** Proposed, with a working build in `ui/` · revised 2026-12-02
 **Supersedes:** the "no build step" decision in `2026-11-30-dashboard-v3-design.md` §6
 
 ## Why change
 
-The v3 UI is correct, accessible and tested, but it looks like a grey document. Three of four views open with paragraphs, and the only "graph" is 16 static boxes, in a product whose whole point is a 16,000-edge call graph.
+The v3 UI is correct, accessible and tested, but it reads like a grey document: three of four views open with paragraphs, and the only graph is 16 static boxes, in a product whose point is a call graph with thousands of edges.
 
-The cause is structural. The no-build rule shuts out the libraries that polished graph UIs are built on: WebGL graph renderers, interactive canvases, real layout algorithms, animation, and accessible component primitives. Rebuilding those by hand is slow and fragile.
+A first React spike fixed the looks but not the purpose. Its centrepiece, a WebGL "galaxy" of every symbol, was striking and answered no question anyone brings to the tool. It is gone.
+
+## What the UI is for
+
+Developers open Ariadne with one of two questions. Each gets one picture.
+
+| Question | View | The picture |
+| --- | --- | --- |
+| "I'm about to change this function. What breaks, and what do I test?" | **Trace** | Callers fan out to the left by step (what a change reaches), callees to the right (what it relies on). Hover any function to light its thread back to the one you're changing; click to re-centre. |
+| "How is this codebase built, and where is the risk?" | **Map** | Modules in dependency layers (entry points on top, foundations at the bottom). Each module is a box of its files, sized by lines and heated by change risk. |
+
+Everything else supports those two views:
+
+- **Findings** (Map rail): plain sentences computed from the graph and git history, each with evidence that lights up on the map. Covered: change hotspots, module cycles, a dependency every module leans on, the widest-reaching function, functions that probably live in the wrong module, and self-contained modules.
+- **Change details** (Trace rail): a one-line verdict, impact by step, the tests to run, a suggested edit order, the source, **Open in editor**, and **Copy brief for agent**, which puts a Markdown change brief on the clipboard for a coding agent.
+- **⌘K / `/`**: one box to jump to any function (opens Trace), file or module (opens Map).
+
+Colour has one meaning each, everywhere: violet is the thread you're following, amber to red is change risk, green is tests, and module hues are identity only (small dots, never fills that compete with risk).
 
 ## Decision
 
 | Layer | Choice | Why |
 | --- | --- | --- |
 | Build | Vite + React 19 + TypeScript (strict) | Large ecosystem, fast feedback, type safety end to end |
-| Big graphs | **sigma.js + graphology** (2D WebGL), ForceAtlas2 layout | Tens of thousands of nodes at interactive frame rates, and readable |
-| Structured graphs | **React Flow** with Ariadne's own layered layout | Pan, zoom, keyboard focus and custom nodes. Layers come from the server, so agent and UI agree |
-| Charts | d3 modules (hierarchy, scale) rendered as React SVG | Exact control, no chart-library look |
-| Data | TanStack Query | Caching, cancellation, retries, stale-while-revalidate |
-| 3D (three.js) | **Not the foundation.** Possibly one optional showcase view later | 3D graphs hide nodes behind each other, make depth ambiguous and need camera steering. They demo well and read badly |
+| Layout and drawing | Ariadne's own layered layout and flow layout, rendered as HTML + SVG; d3-hierarchy for treemaps | Both pictures are structured, not force-directed. Positions are deterministic, so the same input always draws the same picture |
+| Motion | `motion` | Re-centring a trace animates each function to its new place, so you don't lose your bearings. Honours reduced motion |
+| Data | TanStack Query | Caching, cancellation, retries |
+| Type | Geist Sans and Geist Mono, self-hosted | Neutral, compact, excellent tabular numbers |
+| WebGL / three.js | **Not used** | Neither question needs it. 3D graphs hide nodes behind each other and need camera steering |
 
 ### What we keep
 
-- `cargo build` and `cargo install` must still work **without Node**. The built UI is committed into `src/dashboard/static/`, and a CI job rebuilds it and fails if the output differs from what's committed.
-- The strict CSP. The spike was verified under the production policy with zero violations, because Vite emits no inline script and React styles go through CSSOM.
-- Every v3 contract endpoint, the glossary content, and the browser and accessibility suite in `tests/dashboard/`.
+- `cargo build` and `cargo install` must still work **without Node**. The built UI will be committed into `src/dashboard/static/`, with a CI job that rebuilds it and fails if the output differs.
+- The strict CSP. The build runs under the production policy with zero violations: Vite emits no inline script, and React sets styles through CSSOM.
+- Every v3 contract endpoint and the browser and accessibility suite in `tests/dashboard/`.
 
-## What the spike proves (`ui/`, demo artifact)
+## Checks so far
 
-- **Galaxy:**
-  - every production symbol and resolved call on a WebGL canvas, colored by module
-  - modules start in their own regions, then a live ForceAtlas2 layout settles them into clusters
-  - hovering isolates a neighbourhood, and search flies the camera to a symbol
-  - "Show blast radius" plays a breadth-first ripple through the real call graph, hop by hop, with a per-hop tally
-- **Architecture:**
-  - modules in server-computed layers, with edges routed through the gaps
-  - pan, zoom and keyboard focus
-  - cycles drawn as animated red dashes
-  - selecting a module traces its uses and used-by, with call counts, and re-fits the view
-- **Hotspots:** a treemap where area is lines of code and color is risk, switchable to commits or callers.
-- **Checks:**
-  - strict TypeScript and the production build pass
-  - zero console errors at 1440px in both themes and at 400px
-  - runs under the production CSP
+- Strict TypeScript and the production build pass.
+- axe reports no violations on any route (Map, file, module, Trace landing, Trace, not-found, palette) in either theme.
+- Zero console errors at 1440px in both themes and at 400px, where both views become stacked lists.
+- A browser smoke test covers the palette (keyboard and mouse), tracing, re-centring and back, copying the brief, file and module panels, pinning a finding, the tests toggle and the theme.
+
+## API change
+
+`/api/graph` nodes gain `qualified_name`, so labels can tell `Database::open` from `Cache::open`.
 
 ## Robustness plan for the full migration
 
-1. **Shared types:** derive TypeScript from the Rust response structs with `ts-rs`, so API drift fails `cargo test` or the TypeScript build.
-2. **Tests:**
-   - Vitest for logic: layout, risk scale, blast BFS.
-   - Port the existing Playwright and axe suite.
-   - Add visual regression snapshots per view and theme.
-3. **Accessibility:**
-   - Each canvas view keeps its table alternative.
-   - React Flow nodes get keyboard focus.
-   - The Galaxy's search and inspector are fully keyboard-driven.
-4. **Scale:**
-   - Above about 5,000 symbols, the Galaxy starts at file level and expands on demand.
-   - The ForceAtlas2 layout moves to a Web Worker, which needs `worker-src 'self'` added to the CSP.
+1. **Shared types:** derive TypeScript from the Rust response structs with `ts-rs`, so API drift fails the build.
+2. **Tests:** Vitest for the analysis layer (`lib/graph.ts`, `lib/findings.ts`); port the Playwright and axe suite to the React build; add visual snapshots per view and theme.
+3. **Scale:** `/api/graph` is capped at 5,000 symbols. Larger repositories need a per-symbol neighbourhood endpoint for Trace, so the picture never depends on a truncated graph.
 
 ## Migration order
 
-1. Shell parity: ⌘K palette, Production / With tests, thread, Settings, glossary `<Term>`.
-2. Symbol page (source, callers, a blast-radius subgraph drawn in sigma instead of rings) and Impact.
-3. Health tables (TanStack Table with virtual scrolling).
-4. Switch `ariadne dash` to the React build. Delete the v3 vanilla app once the e2e suite passes against React.
+1. Switch `ariadne dash` to the React build (committed into `src/dashboard/static/`, with the CI drift check).
+2. Port `tests/dashboard/` to the new routes.
+3. Delete the v3 vanilla app.
 
 ## Open questions
 
-- Should the Galaxy also offer a "files" level (one node per file) as the default for large repositories?
-- Should Ariadne exclude `src/dashboard/static/**` from its own self-index (`ariadne.toml`)? Otherwise the committed UI build appears in its own analysis.
+- Findings use fixed thresholds (for example, a function "may be misplaced" when at least 70% of its links are with one other module). Should they be configurable in `ariadne.toml`?
+- Should Ariadne exclude `src/dashboard/static/**` from its own index? Otherwise the committed build appears in its own analysis.

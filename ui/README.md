@@ -1,6 +1,11 @@
 # Ariadne UI (React)
 
-The next Ariadne dashboard: Vite + React + TypeScript, with sigma.js (WebGL) and React Flow. It is in progress. `ariadne dash` still serves the v3 app in `src/dashboard/static/` until this one reaches parity. See `docs/superpowers/specs/2026-12-01-dashboard-ui-stack.md`.
+The next Ariadne dashboard: Vite + React + TypeScript. It answers two questions, each with one picture:
+
+- **Trace:** "I'm about to change this function. What breaks, and what do I test?"
+- **Map:** "How is this codebase built, and where is the risk?"
+
+`ariadne dash` still serves the v3 app in `src/dashboard/static/` until this one replaces it. See `docs/superpowers/specs/2026-12-01-dashboard-ui-stack.md`.
 
 Node is only needed to work on the UI. Building or installing Ariadne never needs it.
 
@@ -37,8 +42,12 @@ npm run build
 | Path | What |
 | --- | --- |
 | `src/api.ts` | Typed client and query hooks for the dashboard API |
-| `src/views/Galaxy.tsx` | WebGL call graph, ForceAtlas2 layout, blast-radius animation |
-| `src/views/Architecture.tsx` | Module map (React Flow) on `src/lib/layered.ts` |
-| `src/views/Hotspots.tsx` | Change-risk treemap |
-| `src/lib/palette.ts` | Module and risk colors |
+| `src/App.tsx` | Top bar, routes (`#/map`, `#/trace/<id>`), keyboard shortcuts |
+| `src/views/MapView.tsx` | Layered module map with risk-heated file tiles; findings, file and module rails |
+| `src/views/Trace.tsx` | Impact flow for one function, and its change details rail |
+| `src/components/Palette.tsx` | ⌘K / `/` search across functions, files and modules |
+| `src/lib/graph.ts` | Call-graph index and breadth-first impact, shared by both views |
+| `src/lib/findings.ts` | The sentences in "What stands out", with the evidence each one highlights |
+| `src/lib/layered.ts` | Layer layout and edge routing for the map |
+| `src/lib/model.ts` | Loads shared data once and derives the index, colours and findings |
 | `src/styles.css` | Tokens (dark and light) and layout |

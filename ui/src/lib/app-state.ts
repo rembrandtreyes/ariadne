@@ -1,25 +1,37 @@
-// Small app-wide state: route (hash), scope and theme. Kept dependency-free on purpose.
+// App-wide state: the route (hash) and preferences. Kept dependency-free on purpose.
+//   #/map                 codebase map (default)
+//   #/map?module=db       ...with a module selected
+//   #/map?file=src/x.rs   ...with a file open
+//   #/trace               pick a function
+//   #/trace/<symbol id>   impact of changing that function
 import { useEffect, useState, useSyncExternalStore } from 'react';
 
-export type View = 'galaxy' | 'architecture' | 'hotspots';
-const VIEWS: View[] = ['galaxy', 'architecture', 'hotspots'];
+export type Route = { view: 'map' | 'trace'; id: string | null; params: URLSearchParams };
 
-export function useView(): [View, (v: View) => void] {
-  const read = (): View => {
-    const v = location.hash.replace(/^#\/?/, '').split(/[/?]/)[0] as View;
-    return VIEWS.includes(v) ? v : 'galaxy';
-  };
-  const [view, setView] = useState<View>(read);
+function parse(): Route {
+  const raw = location.hash.replace(/^#\/?/, '');
+  const [path = '', query = ''] = raw.split('?');
+  const [view, id] = path.split('/');
+  return { view: view === 'trace' ? 'trace' : 'map', id: id ? decodeURIComponent(id) : null, params: new URLSearchParams(query) };
+}
+
+export function useRoute(): Route {
+  const [r, setR] = useState(parse);
   useEffect(() => {
-    const on = () => setView(read());
+    const on = () => setR(parse());
     window.addEventListener('hashchange', on);
     return () => window.removeEventListener('hashchange', on);
   }, []);
-  return [view, (v: View) => { location.hash = `#/${v}`; }];
+  return r;
 }
 
+export const go = {
+  map: (q?: Record<string, string>) => { location.hash = `#/map${q ? `?${new URLSearchParams(q)}` : ''}`; },
+  trace: (id?: string) => { location.hash = id ? `#/trace/${encodeURIComponent(id)}` : '#/trace'; },
+};
+
 type Prefs = { scope: 'prod' | 'all'; theme: 'dark' | 'light' };
-const KEY = 'ariadne.ui.prefs.v1';
+const KEY = 'ariadne.ui.prefs.v2';
 let prefs: Prefs = (() => {
   try { return { scope: 'prod', theme: 'dark', ...(JSON.parse(localStorage.getItem(KEY) || '{}') as Partial<Prefs>) }; }
   catch { return { scope: 'prod', theme: 'dark' }; }

@@ -7,7 +7,7 @@ export type Box = { x: number; y: number; w: number; h: number };
 export type RoutedEdge = ArchEdge & { d: string; label: { x: number; y: number } };
 export type Layout = { boxes: Map<string, Box>; rows: { index: number; name: string; y: number; h: number }[]; edges: RoutedEdge[]; width: number; height: number };
 
-export function layeredLayout(arch: Architecture, width = 1500, rowH = 150, boxH = 92): Layout {
+export function layeredLayout(arch: Architecture, width = 1500, rowH = 150, boxH = 92, widthOf?: (m: Architecture['modules'][number]) => number): Layout {
   const gut = 40, gap = 28;
   const layers = arch.layers.length ? arch.layers : [{ index: 0, name: 'Foundation' }];
   const height = layers.length * rowH + 40;
@@ -31,7 +31,7 @@ export function layeredLayout(arch: Architecture, width = 1500, rowH = 150, boxH
     }
     const raw = row.map(m => Math.sqrt(Math.max(1, m.lines)));
     const k = (avail - gap * (row.length - 1)) / Math.max(1, raw.reduce((a, b) => a + b, 0));
-    let ws = raw.map(r => Math.min(300, Math.max(170, r * k)));
+    let ws = widthOf ? row.map(widthOf) : raw.map(r => Math.min(300, Math.max(170, r * k)));
     const sum = ws.reduce((a, b) => a + b, 0) + gap * (row.length - 1);
     if (sum > avail) { const f = (avail - gap * (row.length - 1)) / ws.reduce((a, b) => a + b, 0); ws = ws.map(w => Math.max(110, w * f)); }
     let x = gut + Math.max(0, (avail - (ws.reduce((a, b) => a + b, 0) + gap * (row.length - 1))) / 2);

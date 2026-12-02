@@ -20,6 +20,9 @@ All metrics are now computed on the server and shared with MCP:
 
 The frontend still needs no build step. It uses native ES modules with vendored Preact + htm and embedded IBM Plex fonts, and makes no third-party requests. See `docs/superpowers/specs/2026-11-30-dashboard-v3-design.md`.
 
+- **`/api/graph` nodes include `qualified_name`**, so the dashboard can label `Database::open` and `Cache::open` apart.
+- **A new dashboard UI is in progress in `ui/`** (Vite + React + TypeScript; Node is only needed to work on it). It answers two questions with one picture each: Trace (what a change to this function reaches, and which tests to run) and Map (how the codebase is layered, and where change risk sits). `ariadne dash` keeps serving the v3 app until the new one replaces it. See `docs/superpowers/specs/2026-12-01-dashboard-ui-stack.md`.
+
 ### Security
 
 - **The dashboard rejects requests whose `Host` header is not `127.0.0.1:<port>` or `localhost:<port>`.** Before this, a malicious web page could use DNS rebinding to read indexed source through `/api/source`.

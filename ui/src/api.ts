@@ -26,7 +26,7 @@ export interface Architecture {
 }
 
 export interface GraphNode {
-  id: string; name: string; kind: string; file: string; group: number;
+  id: string; name: string; qualified_name: string; kind: string; file: string; group: number;
   in_degree: number; out_degree: number; is_dead: boolean; line_start: number; line_end: number; signature: string;
 }
 export interface GraphData { nodes: GraphNode[]; edges: { source: string; target: string; confidence: number }[] }
@@ -41,7 +41,7 @@ export interface Overview {
 }
 
 export interface SymbolDetail {
-  symbol: { id: number; name: string; qualified_name: string; kind: string; file: string; line_start: number; line_end: number; signature: string; module: string; scope: Scope; is_dead: boolean };
+  symbol: { id: number; name: string; qualified_name: string; kind: string; file: string; absolute_path: string; line_start: number; line_end: number; signature: string; module: string; scope: Scope; is_dead: boolean };
   description: string;
   metrics: { callers_prod: number; callers_test: number; callees: number; commits: number | null; authors: number | null };
   blast: { total: number; prod: number; max_depth: number; by_depth: { depth: number; total: number; prod: number }[] };
@@ -76,3 +76,24 @@ export const useArchitecture = (scope: ScopeParam) => useApiQuery<Architecture>(
 export const useGraph = () => useApiQuery<GraphData>(['graph'], '/api/graph');
 export const useOverview = (scope: ScopeParam) => useApiQuery<Overview>(['overview', scope], `/api/overview?scope=${scope}`);
 export const useSymbol = (id: string | null) => useApiQuery<SymbolDetail>(['symbol', id], id ? `/api/symbol?id=${encodeURIComponent(id)}` : null);
+
+export interface FileDetail {
+  file: FileMetrics;
+  symbols: { id: number; name: string; qualified_name: string; kind: string; line_start: number; line_end: number; callers_prod: number; callers_test: number; is_dead: boolean }[];
+}
+export interface EditPlan {
+  total_dependents: number;
+  edit_order: { step: number; symbol_id: number; name: string; qualified_name: string; kind: string; file: string; depth: number; is_test: boolean }[];
+  affected_tests: { name: string; qualified_name: string; file: string }[];
+  affected_test_count: number;
+  cycle_detected: boolean;
+}
+export interface Source { code: string; line_start: number; line_end: number; language: string; file: string }
+export interface SearchHit { id: string; name: string; qualified_name?: string; kind: string; file: string; line_start: number; callers_prod?: number }
+
+export const useFile = (path: string | null) => useApiQuery<FileDetail>(['file', path], path ? `/api/file?path=${encodeURIComponent(path)}` : null);
+export const usePlan = (id: string | null) => useApiQuery<EditPlan>(['plan', id], id ? `/api/propose_edit_plan?id=${encodeURIComponent(id)}` : null);
+export const useSource = (id: string | null) => useApiQuery<Source>(['source', id], id ? `/api/source?id=${encodeURIComponent(id)}&context=0` : null);
+export function searchSymbols(q: string, signal?: AbortSignal) {
+  return get<SearchHit[]>(`/api/search?q=${encodeURIComponent(q)}&limit=12`, signal);
+}
