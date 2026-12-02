@@ -28,58 +28,69 @@ permissions:
 
 jobs:
   build:
+    name: build (${{ matrix.targets }})
     strategy:
       fail-fast: false
       matrix:
         include:
-          - target: x86_64-unknown-linux-gnu
+          - targets: x86_64-unknown-linux-gnu
             os: ubuntu-latest
-          - target: aarch64-unknown-linux-gnu
+          - targets: aarch64-unknown-linux-gnu
             os: ubuntu-latest
-          - target: x86_64-apple-darwin
+          # Both Apple targets on one runner. macOS runners are scarce, and
+          # GitHub cancels a job that waits 15 minutes for one: with a job
+          # per target, the second was cancelled while the first ran.
+          - targets: aarch64-apple-darwin,x86_64-apple-darwin
             os: macos-latest
-          - target: aarch64-apple-darwin
-            os: macos-latest
-          - target: x86_64-pc-windows-msvc
+          - targets: x86_64-pc-windows-msvc
             os: windows-latest
     runs-on: ${{ matrix.os }}
+    env:
+      TARGETS: ${{ matrix.targets }}
     steps:
       - uses: actions/checkout@v4
 
       - name: Install Rust
         uses: dtolnay/rust-toolchain@stable
         with:
-          targets: ${{ matrix.target }}
+          targets: ${{ matrix.targets }}
 
       - name: Install cross-compilation tools
-        if: matrix.target == 'aarch64-unknown-linux-gnu'
+        if: matrix.targets == 'aarch64-unknown-linux-gnu'
         run: |
           sudo apt-get update
           sudo apt-get install -y gcc-aarch64-linux-gnu g++-aarch64-linux-gnu
           echo "CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_LINKER=aarch64-linux-gnu-gcc" >> $GITHUB_ENV
 
       - name: Build
-        run: cargo build --release --target ${{ matrix.target }}
+        shell: bash
+        run: |
+          for target in ${TARGETS//,/ }; do
+            cargo build --release --target "$target"
+          done
 
       - name: Package (Unix)
         if: runner.os != 'Windows'
         run: |
-          cd target/${{ matrix.target }}/release
-          tar czf ../../../ariadne-${{ matrix.target }}.tar.gz ariadne
-          cd ../../..
+          for target in ${TARGETS//,/ }; do
+            tar czf "ariadne-$target.tar.gz" -C "target/$target/release" ariadne
+          done
 
       - name: Package (Windows)
         if: runner.os == 'Windows'
         run: |
-          cd target/${{ matrix.target }}/release
-          7z a ../../../ariadne-${{ matrix.target }}.zip ariadne.exe
+          cd target/${{ matrix.targets }}/release
+          7z a ../../../ariadne-${{ matrix.targets }}.zip ariadne.exe
           cd ../../..
 
       - name: Upload artifact
         uses: actions/upload-artifact@v4
         with:
-          name: ariadne-${{ matrix.target }}
-          path: ariadne-${{ matrix.target }}.*
+          name: ariadne-${{ matrix.os }}-${{ strategy.job-index }}
+          path: |
+            ariadne-*.tar.gz
+            ariadne-*.zip
+          if-no-files-found: error
 
   checksums:
     needs: build
