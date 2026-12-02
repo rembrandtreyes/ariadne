@@ -30,15 +30,21 @@ at least one other JavaScript or TypeScript file. For each:
    pull request modified: the tests its author had to touch. A target is
    **found** when `affected_tests` lists a test of that file.
 
+Each figure is counted twice: from the tests `affected_tests` lists with
+`via: "call"`, whose code calls what the change touched, and from those and
+the tests listed with `via: "import"`, whose file loads a changed file
+through imports, `require`, `import()` or a mock.
+
 | Term | Meaning |
 |---|---|
 | Test file | A file the runners find by default (`*.test.*`, `*.spec.*`, or under `__tests__/`, with a `.ts`, `.tsx`, `.mts`, `.cts`, `.js`, `.jsx`, `.mjs` or `.cjs` extension) that declares a test with `it`, `test` or `describe`. A file under `__tests__/` that declares none, such as a fixture, is not one: nothing in it can be listed. |
 | Recall | Targets found ÷ targets, file by file, pooled over every pull request |
 | Share selected | Distinct test files `affected_tests` lists ÷ test files in the repository at the base. The table gives the median over a repository's pull requests. |
+| Imports from a changed file | The `distance` of a test listed `via: "import"`: 1 when its file imports a changed file, one more for each file whose own code is between them. A barrel that only re-exports adds none. |
 
 A pull request's own test changes are left out on purpose: with them, the
 changed test files would be listed as changed themselves, at distance 0,
-and recall would say nothing about the call graph.
+and recall would say nothing about the call or import graph.
 
 ## Repositories
 
