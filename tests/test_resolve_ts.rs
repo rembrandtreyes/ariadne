@@ -360,3 +360,46 @@ fn a_call_in_a_default_parameter_belongs_to_the_function() {
     assert_eq!(call(&calls, "src/common.ts", 5, "kind").caller, "get");
     assert_target(&calls, "src/common.ts", 4, "kind", "src/common.ts:kind");
 }
+
+#[test]
+fn a_static_method_is_inherited_through_classes_exported_by_name() {
+    // `export default Model;` exports the class as a value: as a base class
+    // it is still the class, so a subclass inherits its static methods,
+    // whatever the class itself extends outside the repository.
+    let calls = index(&[
+        (
+            "src/models/base/Model.ts",
+            "import { Model as SequelizeModel } from \"sequelize-typescript\";\n\
+             class Model<T extends object = any> extends SequelizeModel<T> {\n\
+             \x20 static findOrCreateWithCtx(ctx: unknown) { return ctx }\n\
+             }\n\
+             export default Model;\n",
+        ),
+        (
+            "src/models/base/IdModel.ts",
+            "import Model from \"./Model\";\n\
+             class IdModel<T extends object = any> extends Model<T> {}\n\
+             export default IdModel;\n",
+        ),
+        (
+            "src/models/Pin.ts",
+            "import IdModel from \"./base/IdModel\";\n\
+             class Pin extends IdModel<{ id: string }> {}\n\
+             export default Pin;\n",
+        ),
+        (
+            "src/commands/pinCreator.ts",
+            "import Pin from \"../models/Pin\";\n\
+             export function pinCreator(ctx: unknown) {\n\
+             \x20 return Pin.findOrCreateWithCtx(ctx)\n\
+             }\n",
+        ),
+    ]);
+    assert_target(
+        &calls,
+        "src/commands/pinCreator.ts",
+        3,
+        "Pin.findOrCreateWithCtx",
+        "src/models/base/Model.ts:Model.findOrCreateWithCtx",
+    );
+}

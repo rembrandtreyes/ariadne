@@ -1,0 +1,6 @@
+{
+  "name": "ts-reexports",
+  "private": true,
+  "type": "module",
+  "devDependencies": { "vitest": "^3.2.0", "typescript": "^5.6.0" }
+}

@@ -22,7 +22,9 @@ CREATE TABLE IF NOT EXISTS files (
     last_modified REAL NOT NULL,
     last_indexed REAL NOT NULL,
     community_id INTEGER,
-    parse_error_count INTEGER NOT NULL DEFAULT 0
+    parse_error_count INTEGER NOT NULL DEFAULT 0,
+    -- Line of the first syntax error, when there is one.
+    parse_error_line INTEGER
 );
 
 -- Symbols table
@@ -270,6 +272,17 @@ pub fn create_tables(conn: &Connection) -> anyhow::Result<()> {
             "ALTER TABLE files ADD COLUMN parse_error_count INTEGER NOT NULL DEFAULT 0",
             [],
         )?;
+    }
+
+    // files.parse_error_line postdates shipped databases; rows written
+    // before it keep NULL until the file is indexed again.
+    let has_parse_error_line: bool = conn.query_row(
+        "SELECT COUNT(*) > 0 FROM pragma_table_info('files') WHERE name = 'parse_error_line'",
+        [],
+        |row| row.get(0),
+    )?;
+    if !has_parse_error_line {
+        conn.execute("ALTER TABLE files ADD COLUMN parse_error_line INTEGER", [])?;
     }
 
     // imports.original_name postdates shipped databases (renamed-import

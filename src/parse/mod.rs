@@ -39,6 +39,25 @@ pub fn count_syntax_errors(node: tree_sitter::Node) -> usize {
     count
 }
 
+/// Line (1-based) of the first ERROR or MISSING node in document order, or
+/// `None` for a clean tree. Only error-bearing subtrees are entered.
+pub fn first_syntax_error_line(node: tree_sitter::Node) -> Option<u32> {
+    let mut pending = vec![node];
+    while let Some(node) = pending.pop() {
+        if node.is_error() || node.is_missing() {
+            return Some(node.start_position().row as u32 + 1);
+        }
+        if !node.has_error() {
+            continue;
+        }
+        let mut cursor = node.walk();
+        let children: Vec<tree_sitter::Node> = node.children(&mut cursor).collect();
+        // Last pushed is first popped: keep document order.
+        pending.extend(children.into_iter().rev());
+    }
+    None
+}
+
 /// Deepest syntax tree the parsers walk. Hand-written code stays under a
 /// hundred levels; past this a file is a generated blob or a parser stress
 /// test, and a recursive walk would overflow the stack.

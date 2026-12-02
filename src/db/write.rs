@@ -50,6 +50,21 @@ pub fn set_file_parse_error_count(db: &Database, file_id: i64, count: usize) -> 
     Ok(())
 }
 
+/// Record how many syntax-error nodes the parser saw for a file, and the
+/// line of the first.
+pub fn set_file_parse_errors(
+    db: &Database,
+    file_id: i64,
+    count: usize,
+    first_line: Option<u32>,
+) -> anyhow::Result<()> {
+    db.conn().execute(
+        "UPDATE files SET parse_error_count = ?1, parse_error_line = ?2 WHERE id = ?3",
+        params![count as i64, first_line.filter(|_| count > 0), file_id],
+    )?;
+    Ok(())
+}
+
 /// Insert a single symbol record and return its row id.
 // TODO(P3): Refactor into a SymbolInsert builder struct to reduce argument count.
 #[allow(clippy::too_many_arguments)]

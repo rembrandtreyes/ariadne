@@ -69,3 +69,4 @@ bench/oracle/.cache/
 __pycache__/
 bench/agent/.cache/
 bench/scale/.cache/
+bench/affected/.cache/

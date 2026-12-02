@@ -54,6 +54,7 @@ impl LanguageParser for GoParser {
             src: source,
             out: ParseResult {
                 syntax_error_count: crate::parse::count_syntax_errors(root),
+                syntax_error_line: crate::parse::first_syntax_error_line(root),
                 ..ParseResult::default()
             },
             package: String::new(),

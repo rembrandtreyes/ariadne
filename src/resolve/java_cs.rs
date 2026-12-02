@@ -2322,6 +2322,8 @@ impl<'m> JavaCsResolver<'m> {
         if viable.len() == 1 {
             return Choice::One(cands[viable[0]]);
         }
+        // Each phase is a column of `fits`, one row per candidate.
+        #[allow(clippy::needless_range_loop)]
         for phase in 0..3 {
             let yes: Vec<usize> = viable
                 .iter()
