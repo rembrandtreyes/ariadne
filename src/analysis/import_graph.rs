@@ -44,11 +44,12 @@ impl ImportGraph {
         let conn = db.conn();
         let mut graph = ImportGraph::default();
         let mut stmt = conn.prepare(
-            "SELECT f.path, t.path, i.imported_name, COALESCE(i.original_name, i.imported_name),
-                    COALESCE(i.kind, 'named')
+            "SELECT f.path, COALESCE(t.path, i.resolved_path), i.imported_name,
+                    COALESCE(i.original_name, i.imported_name), COALESCE(i.kind, 'named')
              FROM imports i
              JOIN files f ON f.id = i.file_id
-             JOIN files t ON t.id = i.resolved_file_id
+             LEFT JOIN files t ON t.id = i.resolved_file_id
+             WHERE t.path IS NOT NULL OR i.resolved_path IS NOT NULL
              ORDER BY f.path, i.line, i.id",
         )?;
         let rows = stmt.query_map([], |row| {
@@ -143,9 +144,11 @@ impl ImportGraph {
     }
 
     /// Every file that loads one of `changed`, directly or through other
-    /// files, with the fewest imports it takes to get there: 1 for a file
-    /// that imports a changed one. The changed files themselves are not
-    /// listed.
+    /// files, with how far it is: 1 for a file that imports a changed one,
+    /// and one more for each file whose own code is between them. A file
+    /// that only passes names on (a barrel) adds nothing: taking `Button`
+    /// from `components/index.ts` is as near as importing the file that
+    /// defines it. The changed files themselves are not listed.
     pub fn importers(&self, changed: &[&str]) -> HashMap<String, u32> {
         let files = self.paths.len();
         // Nodes: a file's own code (`file`), everything it is and passes on
@@ -154,7 +157,8 @@ impl ImportGraph {
         let mut names: HashMap<(usize, String), usize> = HashMap::new();
         let mut pending: Vec<(usize, String)> = Vec::new();
         // Edges reversed: from a node to the nodes that depend on it, with
-        // the imports crossed (0 within one file).
+        // the distance added: 1 for a file's own import, 0 within a file
+        // and through a re-export.
         let mut edges: Vec<Vec<(usize, u32)>> = vec![Vec::new(); 2 * files];
         let node = |take: &Take,
                     to: usize,
@@ -178,11 +182,11 @@ impl ImportGraph {
             for passed in self.reexports[file].values() {
                 for (to, take) in passed {
                     let target = node(take, *to, &mut names, &mut pending, &mut edges);
-                    edges[target].push((all(file), 1));
+                    edges[target].push((all(file), 0));
                 }
             }
             for &star in &self.stars[file] {
-                edges[all(star)].push((all(file), 1));
+                edges[all(star)].push((all(file), 0));
             }
         }
 
@@ -193,7 +197,7 @@ impl ImportGraph {
             if let Some(passed) = self.reexports[file].get(&name) {
                 for (to, take) in passed.clone() {
                     let target = node(&take, to, &mut names, &mut pending, &mut edges);
-                    edges[target].push((here, 1));
+                    edges[target].push((here, 0));
                 }
                 continue;
             }
@@ -218,11 +222,11 @@ impl ImportGraph {
                     &mut pending,
                     &mut edges,
                 );
-                edges[target].push((here, 1));
+                edges[target].push((here, 0));
             }
         }
 
-        // Fewest imports from each node to a changed file's code.
+        // The nearest each node is to a changed file's code.
         let mut distance: Vec<u32> = vec![u32::MAX; edges.len()];
         let mut queue: VecDeque<usize> = VecDeque::new();
         for path in changed {

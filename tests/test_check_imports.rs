@@ -5,7 +5,9 @@
 //! alias of a tsconfig its own one `extends`, and through a barrel
 //! (`src/components/index.ts`) that names one component and passes on
 //! another with `export *`. Each change here is to a module-level value, so
-//! no function is touched and every test listed is found by import.
+//! no function is touched and every test listed is found by import. A
+//! barrel adds nothing to the distance: taking `Button` from it is as near
+//! as importing `Button.tsx`.
 
 use std::fs;
 use std::path::Path;
@@ -107,11 +109,11 @@ fn a_test_that_only_renders_a_changed_component_is_listed_by_import() {
     assert_eq!(
         by_import(&report),
         [
+            (COMPONENTS_TEST, "exports every component", 1),
+            (TOOLBAR_TEST, "shows a danger button", 1),
             (BUTTON_TEST, "Button", 1),
-            (COMPONENTS_TEST, "exports every component", 2),
-            (TOOLBAR_TEST, "shows a danger button", 2),
         ],
-        "the test importing the component, then those taking it from the barrel"
+        "the test importing the component, and those taking it from the barrel"
     );
 }
 
@@ -129,7 +131,7 @@ fn a_test_that_imports_through_an_alias_and_a_barrel_is_listed_by_import() {
         .iter()
         .find(|t| t.file == TOOLBAR_TEST)
         .expect("`@/components` is the barrel through the alias of the extended tsconfig");
-    assert_eq!((toolbar.via, toolbar.distance), ("import", 2));
+    assert_eq!((toolbar.via, toolbar.distance), ("import", 1));
 }
 
 #[test]
@@ -144,8 +146,8 @@ fn a_barrel_passes_on_only_the_names_taken_from_it() {
     assert_eq!(
         by_import(&report),
         [
-            (CARD_TEST, "shows a card", 2),
-            (COMPONENTS_TEST, "exports every component", 2),
+            (CARD_TEST, "shows a card", 1),
+            (COMPONENTS_TEST, "exports every component", 1),
         ],
         "the toolbar's test takes only `Button` from the barrel, and the button's test \
          imports the button itself"
@@ -194,5 +196,16 @@ fn a_require_is_an_import_and_a_type_only_import_is_none() {
         report.affected_tests.is_empty(),
         "`import type` is gone before the test runs: {:?}",
         report.affected_tests
+    );
+}
+
+#[test]
+fn a_test_that_imports_a_changed_file_the_index_does_not_parse_is_listed() {
+    let dir = repo_from("vitest_imports");
+    let report = checked(dir.path(), "src/locales/en.json", "\"Hi\"", "\"Hello\"");
+    assert_eq!(
+        by_import(&report),
+        [("src/__tests__/copy.test.ts", "greets in English", 1)],
+        "`@/locales/en.json` is a file the test imports, though no symbol is in it"
     );
 }
