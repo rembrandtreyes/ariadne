@@ -119,7 +119,7 @@ npx ariadne-graph install
 cargo install --git https://github.com/rembrandtreyes/ariadne
 ```
 
-> **No release has been tagged yet.** Until one is, `install.sh` and Cargo build from source, which needs a Rust toolchain; the PowerShell script, the npm package and the Homebrew formula in `homebrew/` need a release and do not work yet. The installers check every download against the release's `checksums.txt`.
+> Each release has binaries for macOS (Apple silicon and Intel), Linux (x86_64 and arm64) and Windows (x86_64). The installers download the one for your platform and check it against the release's `checksums.txt` before installing it; where there is none, `install.sh` builds from source, which needs a Rust toolchain. The npm package and the crate are not published yet: until they are, `npx ariadne-graph` does not work, and Cargo builds from source.
 >
 > The crate will be published as `ariadne-graph`: the `ariadne` name on crates.io belongs to the (excellent, unrelated) diagnostics library. The binary is `ariadne` either way.
 
