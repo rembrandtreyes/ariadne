@@ -1058,19 +1058,27 @@ pub fn check(
 // From a repository
 // ---------------------------------------------------------------------------
 
-/// A directory that is removed when it goes out of scope.
+/// A directory that is removed when it goes out of scope, and is no other
+/// `Scratch`'s: checks running at once in one process each get their own.
 struct Scratch(PathBuf);
 
 impl Scratch {
     fn new() -> anyhow::Result<Self> {
-        let unique = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map(|d| d.as_nanos())
-            .unwrap_or(0);
-        let path =
-            std::env::temp_dir().join(format!("ariadne-check-{}-{unique}", std::process::id()));
-        std::fs::create_dir_all(&path)?;
-        Ok(Self(path))
+        static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        let dir = std::env::temp_dir();
+        loop {
+            let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            let path = dir.join(format!("ariadne-check-{}-{n}", std::process::id()));
+            // Made here or not at all, so never shared; one left by an
+            // earlier process with this id is passed over.
+            match std::fs::create_dir(&path) {
+                Ok(()) => return Ok(Self(path)),
+                Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => continue,
+                Err(error) => {
+                    return Err(error).context("could not make a scratch directory");
+                }
+            }
+        }
     }
 }
 
@@ -1404,4 +1412,53 @@ pub fn to_sarif(report: &Report) -> Value {
             "properties": {"verdict": report.verdict.as_str()},
         }],
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Scratch;
+    use std::collections::HashSet;
+    use std::sync::{Arc, Barrier};
+
+    /// Two checks in one process (the dashboard serving two requests, or
+    /// tests running side by side) each need their own copy of the base:
+    /// a shared one is deleted under the other by whichever finishes first.
+    ///
+    /// A clock alone does not keep them apart: macOS's ticks in
+    /// microseconds, so threads released together read the same time.
+    #[test]
+    fn scratch_directories_made_at_the_same_moment_are_distinct() {
+        const THREADS: usize = 16;
+        const ROUNDS: usize = 50;
+        let mut shared = None;
+        for round in 0..ROUNDS {
+            let barrier = Arc::new(Barrier::new(THREADS));
+            let made: Vec<Scratch> = (0..THREADS)
+                .map(|_| {
+                    let barrier = Arc::clone(&barrier);
+                    std::thread::spawn(move || {
+                        barrier.wait();
+                        Scratch::new().expect("a scratch directory")
+                    })
+                })
+                .collect::<Vec<_>>()
+                .into_iter()
+                .map(|thread| thread.join().expect("the thread finished"))
+                .collect();
+            let paths: HashSet<_> = made.iter().map(|scratch| scratch.0.clone()).collect();
+            if paths.len() != THREADS {
+                shared = Some((round, THREADS - paths.len()));
+                break;
+            }
+        }
+        assert_eq!(shared, None, "(round, directories shared)");
+
+        // Each removes only its own.
+        let first = Scratch::new().unwrap();
+        let second = Scratch::new().unwrap();
+        let first_path = first.0.clone();
+        drop(first);
+        assert!(!first_path.exists());
+        assert!(second.0.is_dir());
+    }
 }
