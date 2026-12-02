@@ -20,6 +20,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- A release builds both macOS binaries on one runner. With a job per target, GitHub granted one macOS runner at a time and cancelled the second job after it waited 15 minutes, so the release was never published.
 - Two `ariadne check` runs at once in one process, such as two dashboard requests, could be given the same scratch directory for the base revision; whichever finished first deleted it under the other, which then gave no verdict. The name came from the clock, which on macOS ticks in microseconds.
 
 ## [0.2.0] — 2026-11-30
