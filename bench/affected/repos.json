@@ -1,0 +1,44 @@
+{
+  "repos": [
+    {
+      "name": "formbricks",
+      "url": "https://github.com/formbricks/formbricks",
+      "commit": "c501eaad411d3fe0d81b0cf0a7ba0c40e3084b0c",
+      "runner": "vitest",
+      "about": "Next.js app in a pnpm monorepo; tests beside the code (*.test.ts, *.test.tsx); imports through `@/` from apps/web/tsconfig.json",
+      "prs": 20
+    },
+    {
+      "name": "outline",
+      "url": "https://github.com/outline/outline",
+      "commit": "14242309ad9a2634d8e4f50db97665fea96fb0aa",
+      "runner": "vitest",
+      "about": "React and Koa app; tests beside the code (*.test.ts); imports through `@server/`, `@shared/` and `~/` from tsconfig.json",
+      "prs": 20
+    },
+    {
+      "name": "vite",
+      "url": "https://github.com/vitejs/vite",
+      "commit": "b0fee6802283b2d06e700103f41d68635ec2a29a",
+      "runner": "vitest",
+      "about": "pnpm monorepo; tests in __tests__/ directories (*.spec.ts)",
+      "prs": 20
+    },
+    {
+      "name": "react-hook-form",
+      "url": "https://github.com/react-hook-form/react-hook-form",
+      "commit": "170a9e75bd4deb44d4c90ba7e196628ba95148d1",
+      "runner": "jest",
+      "about": "React library; tests in src/__tests__/ (*.test.tsx), jest globals",
+      "prs": 20
+    },
+    {
+      "name": "twenty",
+      "url": "https://github.com/twentyhq/twenty",
+      "commit": "1dcf9efe74541c546216b7d9040a44fa01b5bb77",
+      "runner": "jest",
+      "about": "NestJS server and React front end in an Nx monorepo of 41,000 TypeScript files; tests beside the code (*.spec.ts, *.test.tsx); imports through `@/` and `src/` from each package's tsconfig.json",
+      "prs": 10
+    }
+  ]
+}

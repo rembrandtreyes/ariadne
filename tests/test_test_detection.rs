@@ -118,3 +118,44 @@ fn go_test_functions_follow_the_naming_convention() {
     assert_eq!(f["BenchmarkBuild"], (true, true));
     assert_eq!(f["helper"], (true, false));
 }
+
+#[test]
+fn javascript_and_typescript_tests_follow_the_runner_conventions() {
+    let f = flags(&[
+        (
+            "src/math.ts",
+            "export function add(a: number, b: number) { return a + b; }\n\
+             // A file that is not a test file declares no tests.\n\
+             it(\"looks like a test\", () => add(1, 2));\n",
+        ),
+        (
+            "src/math.test.ts",
+            "import { add } from './math';\n\
+             function twice(n: number) { return add(n, n); }\n\
+             describe('math', () => {\n\
+             \x20 it('adds', () => { add(1, 2); });\n\
+             \x20 it.only('doubles', () => { twice(2); });\n\
+             \x20 test.concurrent.each([[1]])('each %i', (n) => { add(n, n); });\n\
+             \x20 it.todo('subtracts');\n\
+             });\n",
+        ),
+        (
+            "src/__tests__/format.ts",
+            "test.skipIf(process.env.CI)('formats', function () {});\n",
+        ),
+        ("lib/parse.spec.mjs", "describe.skip('parses', () => {});\n"),
+        ("lib/run.spec.cts", "xit('runs', async () => {});\n"),
+        ("src/testing.ts", "export function testHelper() {}\n"),
+    ]);
+    assert_eq!(f["add"], (false, false));
+    assert_eq!(f["looks like a test"], (false, false));
+    assert_eq!(f["testHelper"], (false, false));
+    // In a test file, but not something the runner invokes.
+    assert_eq!(f["twice"], (true, false));
+    for name in [
+        "math", "adds", "doubles", "each %i", "formats", "parses", "runs",
+    ] {
+        assert_eq!(f[name], (true, true), "{name}");
+    }
+    assert!(!f.contains_key("subtracts"), "`it.todo` runs nothing");
+}

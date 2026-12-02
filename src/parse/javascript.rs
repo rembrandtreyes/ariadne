@@ -193,6 +193,7 @@ impl JavaScriptParser {
                             line,
                             is_external,
                             original_name: None,
+                            kind: crate::parse::types::ImportKind::Default,
                         });
                         found_any = true;
                     }
@@ -220,6 +221,7 @@ impl JavaScriptParser {
                 line,
                 is_external,
                 original_name: None,
+                kind: crate::parse::types::ImportKind::SideEffect,
             });
         }
     }
@@ -249,6 +251,7 @@ impl JavaScriptParser {
                             line,
                             is_external,
                             original_name: None,
+                            kind: crate::parse::types::ImportKind::Default,
                         });
                         *found_any = true;
                     }
@@ -268,6 +271,7 @@ impl JavaScriptParser {
                                     line,
                                     is_external,
                                     original_name: None,
+                                    kind: crate::parse::types::ImportKind::Namespace,
                                 });
                                 *found_any = true;
                             }
@@ -308,6 +312,7 @@ impl JavaScriptParser {
                                     line,
                                     is_external,
                                     original_name,
+                                    kind: crate::parse::types::ImportKind::Named,
                                 });
                                 *found_any = true;
                             }
@@ -610,6 +615,7 @@ impl JavaScriptParser {
                                     line,
                                     is_external,
                                     original_name: None,
+                                    kind: crate::parse::types::ImportKind::Reexport,
                                 });
                                 found_specifier = true;
                             }
@@ -624,6 +630,7 @@ impl JavaScriptParser {
                     line,
                     is_external,
                     original_name: None,
+                    kind: crate::parse::types::ImportKind::ReexportAll,
                 });
             }
             return;
@@ -707,6 +714,7 @@ impl LanguageParser for JavaScriptParser {
         crate::parse::ensure_walkable(root, file_path)?;
         let mut result = ParseResult {
             syntax_error_count: crate::parse::count_syntax_errors(root),
+            syntax_error_line: crate::parse::first_syntax_error_line(root),
             ..ParseResult::default()
         };
 

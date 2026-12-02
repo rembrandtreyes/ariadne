@@ -461,7 +461,10 @@ impl<'m> GenericResolver<'m> {
             .copied()
             .filter(|&s| {
                 let sym = &self.m.symbols[s];
-                sym.name == name && sym.kind != Kind::Module && !self.class_of.contains_key(&s)
+                sym.name == name
+                    && sym.kind != Kind::Module
+                    && !sym.is_test_callback()
+                    && !self.class_of.contains_key(&s)
             })
             .collect()
     }
@@ -495,7 +498,11 @@ impl<'m> GenericResolver<'m> {
             }
             if let Some(target_file) = import.resolved_file {
                 let wanted = import.original_name.as_deref().unwrap_or(name);
-                let candidates = self.top_level(target_file, wanted);
+                let mut candidates = self.top_level(target_file, wanted);
+                if candidates.is_empty() {
+                    // Re-exported by the file it is imported from.
+                    candidates.extend(import.resolved_symbol);
+                }
                 let path = &self.m.files[target_file].path;
                 if let Some(decision) = self.pick(
                     candidates,
@@ -643,7 +650,7 @@ impl<'m> GenericResolver<'m> {
         let mut top: Vec<SymId> = Vec::new();
         for &s in &self.m.files[call.file].symbols {
             let sym = &self.m.symbols[s];
-            if sym.name != name || sym.kind == Kind::Module {
+            if sym.name != name || sym.kind == Kind::Module || sym.is_test_callback() {
                 continue;
             }
             let in_class = self.class_of.contains_key(&s);

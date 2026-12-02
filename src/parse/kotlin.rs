@@ -167,6 +167,7 @@ impl LanguageParser for KotlinParser {
             lines: line_starts(source),
             out: ParseResult {
                 syntax_error_count: crate::parse::count_syntax_errors(root),
+                syntax_error_line: crate::parse::first_syntax_error_line(root),
                 ..ParseResult::default()
             },
             defs: Vec::new(),
@@ -1021,6 +1022,7 @@ impl<'a> Walker<'a> {
                 line,
                 is_external: true,
                 original_name: None,
+                kind: crate::parse::types::ImportKind::Named,
             });
             self.out.bindings.push(ParsedBinding {
                 module: Vec::new(),
@@ -1037,6 +1039,7 @@ impl<'a> Walker<'a> {
             line,
             is_external: true,
             original_name: alias.as_ref().map(|_| last.clone()),
+            kind: crate::parse::types::ImportKind::Named,
         });
         self.out.bindings.push(ParsedBinding {
             module: Vec::new(),

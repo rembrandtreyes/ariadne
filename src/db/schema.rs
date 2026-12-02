@@ -22,7 +22,9 @@ CREATE TABLE IF NOT EXISTS files (
     last_modified REAL NOT NULL,
     last_indexed REAL NOT NULL,
     community_id INTEGER,
-    parse_error_count INTEGER NOT NULL DEFAULT 0
+    parse_error_count INTEGER NOT NULL DEFAULT 0,
+    -- Line of the first syntax error, when there is one.
+    parse_error_line INTEGER
 );
 
 -- Symbols table
@@ -58,7 +60,14 @@ CREATE TABLE IF NOT EXISTS imports (
     resolved_symbol_id INTEGER REFERENCES symbols(id) ON DELETE SET NULL,
     line INTEGER NOT NULL,
     is_external BOOLEAN DEFAULT FALSE,
-    original_name TEXT
+    original_name TEXT,
+    -- How the module is loaded (`ImportKind::as_str`): JavaScript and
+    -- TypeScript tell a named import from a namespace one, a re-export, a
+    -- `require`, an `import()` or a test's mock of the module.
+    kind TEXT NOT NULL DEFAULT 'named',
+    -- The repository path of a file the import names that is not indexed
+    -- (an import of ./en.json), when it exists.
+    resolved_path TEXT
 );
 
 -- Calls table
@@ -272,6 +281,17 @@ pub fn create_tables(conn: &Connection) -> anyhow::Result<()> {
         )?;
     }
 
+    // files.parse_error_line postdates shipped databases; rows written
+    // before it keep NULL until the file is indexed again.
+    let has_parse_error_line: bool = conn.query_row(
+        "SELECT COUNT(*) > 0 FROM pragma_table_info('files') WHERE name = 'parse_error_line'",
+        [],
+        |row| row.get(0),
+    )?;
+    if !has_parse_error_line {
+        conn.execute("ALTER TABLE files ADD COLUMN parse_error_line INTEGER", [])?;
+    }
+
     // imports.original_name postdates shipped databases (renamed-import
     // support: `import { helper as h }` stores local binding + original name).
     let has_original_name: bool = conn.query_row(
@@ -305,6 +325,14 @@ pub fn create_tables(conn: &Connection) -> anyhow::Result<()> {
         conn,
         "symbols",
         &[("ordinal", "INTEGER"), ("facts", "TEXT")],
+    )?;
+    add_missing_columns(
+        conn,
+        "imports",
+        &[
+            ("kind", "TEXT NOT NULL DEFAULT 'named'"),
+            ("resolved_path", "TEXT"),
+        ],
     )?;
 
     // FTS5 virtual table for hybrid search

@@ -242,6 +242,16 @@ impl TypeScriptParser {
         }
     }
 
+    /// Does `node` have the keyword `word` among its own children (`type`
+    /// in `import type { T }` or `import { type T }`)?
+    fn has_keyword(node: tree_sitter::Node, word: &str) -> bool {
+        let mut cursor = node.walk();
+        let found = node
+            .children(&mut cursor)
+            .any(|child| !child.is_named() && child.kind() == word);
+        found
+    }
+
     /// Extract individual imports from an import_statement node.
     /// Handles: named imports, default imports, namespace imports, and side-effect imports.
     fn extract_imports(import_node: tree_sitter::Node, source: &str, result: &mut ParseResult) {
@@ -255,6 +265,8 @@ impl TypeScriptParser {
         };
         let is_external = !module.starts_with('.') && !module.starts_with('/');
         let line = import_node.start_position().row as u32 + 1;
+        // `import type …`: nothing of it is left once the code runs.
+        let type_only = Self::has_keyword(import_node, "type");
 
         let mut found_any = false;
 
@@ -275,6 +287,11 @@ impl TypeScriptParser {
                             line,
                             is_external,
                             original_name: None,
+                            kind: if type_only {
+                                crate::parse::types::ImportKind::Type
+                            } else {
+                                crate::parse::types::ImportKind::Default
+                            },
                         });
                         found_any = true;
                     }
@@ -287,6 +304,7 @@ impl TypeScriptParser {
                         &module,
                         line,
                         is_external,
+                        type_only,
                         result,
                         &mut found_any,
                     );
@@ -303,17 +321,20 @@ impl TypeScriptParser {
                 line,
                 is_external,
                 original_name: None,
+                kind: crate::parse::types::ImportKind::SideEffect,
             });
         }
     }
 
     /// Walk an import_clause node and extract all specifiers from it.
+    #[allow(clippy::too_many_arguments)]
     fn extract_import_clause(
         clause_node: tree_sitter::Node,
         source: &str,
         module: &str,
         line: u32,
         is_external: bool,
+        type_only: bool,
         result: &mut ParseResult,
         found_any: &mut bool,
     ) {
@@ -333,6 +354,11 @@ impl TypeScriptParser {
                             line,
                             is_external,
                             original_name: None,
+                            kind: if type_only {
+                                crate::parse::types::ImportKind::Type
+                            } else {
+                                crate::parse::types::ImportKind::Default
+                            },
                         });
                         *found_any = true;
                     }
@@ -354,6 +380,11 @@ impl TypeScriptParser {
                                     line,
                                     is_external,
                                     original_name: None,
+                                    kind: if type_only {
+                                        crate::parse::types::ImportKind::Type
+                                    } else {
+                                        crate::parse::types::ImportKind::Namespace
+                                    },
                                 });
                                 *found_any = true;
                             }
@@ -398,6 +429,11 @@ impl TypeScriptParser {
                                     line,
                                     is_external,
                                     original_name,
+                                    kind: if type_only || Self::has_keyword(spec, "type") {
+                                        crate::parse::types::ImportKind::Type
+                                    } else {
+                                        crate::parse::types::ImportKind::Named
+                                    },
                                 });
                                 *found_any = true;
                             }
@@ -654,6 +690,8 @@ impl TypeScriptParser {
                 .to_string();
             let is_external = !module.starts_with('.') && !module.starts_with('/');
             let line = export_node.start_position().row as u32 + 1;
+            // `export type { T } from …`, `export type * from …`.
+            let type_only = Self::has_keyword(export_node, "type");
             let mut found_specifier = false;
             let mut clause_cursor = export_node.walk();
             for child in export_node.children(&mut clause_cursor) {
@@ -673,6 +711,11 @@ impl TypeScriptParser {
                                     line,
                                     is_external,
                                     original_name: None,
+                                    kind: if type_only || Self::has_keyword(spec, "type") {
+                                        crate::parse::types::ImportKind::Type
+                                    } else {
+                                        crate::parse::types::ImportKind::Reexport
+                                    },
                                 });
                                 found_specifier = true;
                             }
@@ -681,13 +724,26 @@ impl TypeScriptParser {
                 }
             }
             if !found_specifier {
-                // `export * from './b'` (incl. `export * as ns from './b'`)
+                // `export * from './b'`, or `export * as ns from './b'`,
+                // which exports one name, `ns`, standing for all of `./b`.
+                let mut ns_cursor = export_node.walk();
+                let namespace = export_node
+                    .children(&mut ns_cursor)
+                    .find(|c| c.kind() == "namespace_export")
+                    .and_then(|ns| ns.named_child(0))
+                    .and_then(|name| name.utf8_text(source.as_bytes()).ok())
+                    .map(str::to_string);
                 result.imports.push(ParsedImport {
-                    imported_name: "*".to_string(),
+                    imported_name: namespace.unwrap_or_else(|| "*".to_string()),
                     module_path: module,
                     line,
                     is_external,
                     original_name: None,
+                    kind: if type_only {
+                        crate::parse::types::ImportKind::Type
+                    } else {
+                        crate::parse::types::ImportKind::ReexportAll
+                    },
                 });
             }
             return;
@@ -784,6 +840,23 @@ impl LanguageParser for TypeScriptParser {
             .ok_or_else(|| anyhow::anyhow!("Failed to parse {}", file_path))?;
         let mut error_count = crate::parse::count_syntax_errors(tree.root_node());
 
+        // Syntax the grammar (tree-sitter-typescript 0.23.2, the latest
+        // release) cannot read although TypeScript compiles it, written
+        // over with text of the same length that it can: see
+        // `rewrite_unreadable_syntax`. Offsets do not move, so names and
+        // signatures are still read from the source as written.
+        if error_count > 0 {
+            if let Some(candidate) = rewrite_unreadable_syntax(source) {
+                if let Some(retry) = parser.parse(&candidate, None) {
+                    let retry_errors = crate::parse::count_syntax_errors(retry.root_node());
+                    if retry_errors < error_count {
+                        tree = retry;
+                        error_count = retry_errors;
+                    }
+                }
+            }
+        }
+
         // The grammar misreads a call signature that starts with `<` on the
         // line after a member ending in `]`, `)` or `}` (it tries to continue
         // the previous member). Making the separator explicit keeps every
@@ -791,7 +864,8 @@ impl LanguageParser for TypeScriptParser {
         let separated;
         let mut source = source;
         if error_count > 0 {
-            if let Some(candidate) = separate_members(source) {
+            let readable = rewrite_unreadable_syntax(source);
+            if let Some(candidate) = separate_members(readable.as_deref().unwrap_or(source)) {
                 if let Some(retry) = parser.parse(&candidate, None) {
                     let retry_errors = crate::parse::count_syntax_errors(retry.root_node());
                     if retry_errors < error_count {
@@ -808,6 +882,7 @@ impl LanguageParser for TypeScriptParser {
         crate::parse::ensure_walkable(root, file_path)?;
         let mut result = ParseResult {
             syntax_error_count: error_count,
+            syntax_error_line: crate::parse::first_syntax_error_line(root),
             ..ParseResult::default()
         };
 
@@ -835,6 +910,409 @@ impl LanguageParser for TypeScriptParser {
 
         Ok(result)
     }
+}
+
+/// Which bytes of a source are code: not in a comment, a string, or the
+/// text of a template literal. A quote opened in JSX text (`Don't`) runs to
+/// the end of its line at most.
+fn code_mask(source: &str) -> Vec<bool> {
+    #[derive(Clone, Copy, PartialEq)]
+    enum Mode {
+        Code,
+        LineComment,
+        BlockComment,
+        Quoted(u8),
+        Template,
+    }
+    let bytes = source.as_bytes();
+    let mut mask = vec![false; bytes.len()];
+    let mut mode = Mode::Code;
+    // Open `${` substitutions: the brace depth inside each.
+    let mut substitutions: Vec<usize> = Vec::new();
+    let mut i = 0;
+    while i < bytes.len() {
+        let c = bytes[i];
+        let next = bytes.get(i + 1).copied();
+        match mode {
+            Mode::Code => match c {
+                b'/' if next == Some(b'/') => mode = Mode::LineComment,
+                b'/' if next == Some(b'*') => {
+                    mode = Mode::BlockComment;
+                    i += 1;
+                }
+                b'\'' | b'"' => mode = Mode::Quoted(c),
+                b'`' => mode = Mode::Template,
+                b'{' => {
+                    mask[i] = true;
+                    if let Some(depth) = substitutions.last_mut() {
+                        *depth += 1;
+                    }
+                }
+                b'}' => match substitutions.last_mut() {
+                    Some(0) => {
+                        substitutions.pop();
+                        mode = Mode::Template;
+                    }
+                    Some(depth) => {
+                        *depth -= 1;
+                        mask[i] = true;
+                    }
+                    None => mask[i] = true,
+                },
+                _ => mask[i] = true,
+            },
+            Mode::LineComment => {
+                if c == b'\n' {
+                    mode = Mode::Code;
+                    mask[i] = true;
+                }
+            }
+            Mode::BlockComment => {
+                if c == b'*' && next == Some(b'/') {
+                    mode = Mode::Code;
+                    i += 1;
+                }
+            }
+            Mode::Quoted(quote) => {
+                if c == b'\\' {
+                    i += 1;
+                } else if c == quote || c == b'\n' {
+                    mode = Mode::Code;
+                }
+            }
+            Mode::Template => {
+                if c == b'\\' {
+                    i += 1;
+                } else if c == b'`' {
+                    mode = Mode::Code;
+                } else if c == b'$' && next == Some(b'{') {
+                    substitutions.push(0);
+                    mode = Mode::Code;
+                    i += 1;
+                }
+            }
+        }
+        i += 1;
+    }
+    mask
+}
+
+/// TypeScript the grammar cannot read, written over with text of the same
+/// length that it can. `None` when there is none.
+///
+/// - An import type among type arguments before a call,
+///   `importOriginal<typeof import("./x")>()` (how vitest's `vi.mock`
+///   factories are written): `import("./x")` becomes an identifier.
+/// - Type arguments of a tagged template, `` styled.div<Props>`…` `` and
+///   `` sql<Row[]>`…` ``: the arguments become spaces.
+/// - `export type * from "./m"` and `export type * as ns from "./m"`:
+///   `type` becomes spaces.
+/// - Import attributes on a re-export, `export { a } from "./a.json" with
+///   { type: "json" }`: the attributes become spaces.
+/// - `accessor` after another modifier, `static accessor x = 1`: the
+///   keyword becomes spaces (the grammar reads `accessor x` alone).
+/// - Variance annotations, `type Box<in out T>`: `in` and `out` become
+///   spaces.
+/// - An `&` in a JSX attribute's string that starts no character reference,
+///   `href="/?a=1&b=2"`: it becomes `+` (the grammar reads it as a broken
+///   entity).
+fn rewrite_unreadable_syntax(source: &str) -> Option<String> {
+    let mask = code_mask(source);
+    let bytes = source.as_bytes();
+    let mut out = bytes.to_vec();
+    let mut changed = false;
+    let is_ident = |b: u8| b.is_ascii_alphanumeric() || b == b'_' || b == b'$';
+    let code_at = |i: usize| mask.get(i).copied().unwrap_or(false);
+    let skip_blanks_back = |mut i: usize| {
+        while i > 0 && matches!(bytes[i - 1], b' ' | b'\t' | b'\n' | b'\r') {
+            i -= 1;
+        }
+        i
+    };
+
+    for (at, _) in source.match_indices("import") {
+        if !code_at(at) || (at > 0 && is_ident(bytes[at - 1])) {
+            continue;
+        }
+        // `import` `(` string `)`, on one line.
+        let mut j = at + "import".len();
+        while matches!(bytes.get(j), Some(b' ' | b'\t')) {
+            j += 1;
+        }
+        if bytes.get(j) != Some(&b'(') {
+            continue;
+        }
+        j += 1;
+        while matches!(bytes.get(j), Some(b' ' | b'\t')) {
+            j += 1;
+        }
+        let Some(&quote) = bytes.get(j).filter(|q| matches!(q, b'"' | b'\'')) else {
+            continue;
+        };
+        let Some(close_quote) = source[j + 1..]
+            .find([quote as char, '\n'])
+            .map(|k| j + 1 + k)
+            .filter(|&k| bytes[k] == quote)
+        else {
+            continue;
+        };
+        let mut end = close_quote + 1;
+        while matches!(bytes.get(end), Some(b' ' | b'\t')) {
+            end += 1;
+        }
+        if bytes.get(end) != Some(&b')') {
+            continue;
+        }
+        end += 1;
+        // A type position: after `typeof`, or an argument of a type
+        // argument list.
+        let before = skip_blanks_back(at);
+        let after_typeof = before >= 6
+            && &source[before - 6..before] == "typeof"
+            && (before == 6 || !is_ident(bytes[before - 7]));
+        let in_type_arguments = before > 0 && matches!(bytes[before - 1], b'<' | b',') && {
+            let mut k = end;
+            while k < bytes.len() && (is_ident(bytes[k]) || bytes[k] == b'.') {
+                k += 1;
+            }
+            while matches!(bytes.get(k), Some(b' ' | b'\t')) {
+                k += 1;
+            }
+            matches!(bytes.get(k), Some(b'>' | b','))
+        };
+        if !(after_typeof || in_type_arguments) {
+            continue;
+        }
+        for byte in &mut out[at + "import".len()..end] {
+            *byte = b'_';
+        }
+        changed = true;
+    }
+
+    for (tick, _) in source.match_indices('`') {
+        // A template opens in code; its text is not code.
+        if !code_at(tick.saturating_sub(1)) || tick == 0 || bytes[tick - 1] != b'>' {
+            continue;
+        }
+        // The `<` that opens the type arguments ending just before it.
+        let mut depth = 0i32;
+        let mut k = tick - 1;
+        let open = loop {
+            let c = bytes[k];
+            if code_at(k) {
+                match c {
+                    b'>' if k > 0 && bytes[k - 1] == b'=' => {}
+                    b'>' | b')' | b']' | b'}' => depth += 1,
+                    b'<' | b'(' | b'[' | b'{' => depth -= 1,
+                    // Inside braces a `;` separates members of an
+                    // object type; outside them the statement ended.
+                    b';' if depth <= 1 => break None,
+                    _ => {}
+                }
+                if depth == 0 {
+                    break (c == b'<').then_some(k);
+                }
+            }
+            if k == 0 {
+                break None;
+            }
+            k -= 1;
+        };
+        let Some(open) = open else { continue };
+        let tag_end = skip_blanks_back(open);
+        if tag_end == 0
+            || !(is_ident(bytes[tag_end - 1]) || matches!(bytes[tag_end - 1], b')' | b']'))
+        {
+            continue;
+        }
+        for byte in &mut out[open..tick] {
+            if *byte != b'\n' {
+                *byte = b' ';
+            }
+        }
+        changed = true;
+    }
+
+    for (at, _) in source.match_indices("export") {
+        if !code_at(at) || (at > 0 && is_ident(bytes[at - 1])) {
+            continue;
+        }
+        let rest = &source[at + "export".len()..];
+        let trimmed = rest.trim_start_matches([' ', '\t']);
+        let Some(after_type) = trimmed.strip_prefix("type") else {
+            continue;
+        };
+        if !after_type.trim_start_matches([' ', '\t']).starts_with('*') {
+            continue;
+        }
+        let type_at = at + "export".len() + (rest.len() - trimmed.len());
+        for byte in &mut out[type_at..type_at + "type".len()] {
+            *byte = b' ';
+        }
+        changed = true;
+    }
+
+    // Quoted strings written straight after `=`, as JSX attributes are.
+    let mut at = 0;
+    while let Some(eq) = source[at..].find('=').map(|k| at + k) {
+        at = eq + 1;
+        let Some(&quote) = bytes.get(eq + 1).filter(|q| matches!(q, b'"' | b'\'')) else {
+            continue;
+        };
+        if !code_at(eq) || eq == 0 || !is_ident(bytes[eq - 1]) {
+            continue;
+        }
+        let Some(close) = source[eq + 2..]
+            .find([quote as char, '\n'])
+            .map(|k| eq + 2 + k)
+            .filter(|&k| bytes[k] == quote)
+        else {
+            continue;
+        };
+        for amp in eq + 2..close {
+            if bytes[amp] != b'&' {
+                continue;
+            }
+            let rest = &source[amp + 1..close];
+            let entity = rest.find(';').is_some_and(|end| {
+                let name = &rest[..end];
+                !name.is_empty()
+                    && name.len() <= 32
+                    && (name.chars().all(|c| c.is_ascii_alphanumeric())
+                        || name.strip_prefix('#').is_some_and(|n| {
+                            n.strip_prefix(['x', 'X'])
+                                .map_or(n.chars().all(|c| c.is_ascii_digit()), |hex| {
+                                    hex.chars().all(|c| c.is_ascii_hexdigit())
+                                })
+                        }))
+            });
+            if !entity {
+                out[amp] = b'+';
+                changed = true;
+            }
+        }
+        at = close + 1;
+    }
+
+    // Words of code, with where each starts.
+    let words: Vec<(usize, &str)> = {
+        let mut words = Vec::new();
+        let mut start = None;
+        for (i, &b) in bytes.iter().enumerate() {
+            let in_word = is_ident(b) && code_at(i);
+            match (in_word, start) {
+                (true, None) => start = Some(i),
+                (false, Some(from)) => {
+                    words.push((from, &source[from..i]));
+                    start = None;
+                }
+                _ => {}
+            }
+        }
+        if let Some(from) = start {
+            words.push((from, &source[from..]));
+        }
+        words
+    };
+    let blank = |out: &mut Vec<u8>, from: usize, to: usize| {
+        for byte in &mut out[from..to] {
+            if *byte != b'\n' {
+                *byte = b' ';
+            }
+        }
+    };
+    for (index, &(at, word)) in words.iter().enumerate() {
+        match word {
+            "accessor" => {
+                const MODIFIERS: &[&str] = &[
+                    "static",
+                    "override",
+                    "public",
+                    "private",
+                    "protected",
+                    "readonly",
+                    "declare",
+                    "abstract",
+                ];
+                let after_modifier = index > 0
+                    && MODIFIERS.contains(&words[index - 1].1)
+                    && source[words[index - 1].0 + words[index - 1].1.len()..at]
+                        .chars()
+                        .all(char::is_whitespace);
+                let names_member = source[at + word.len()..]
+                    .trim_start_matches([' ', '\t'])
+                    .starts_with(|c: char| c.is_alphabetic() || matches!(c, '_' | '$' | '#' | '['));
+                if after_modifier && names_member {
+                    blank(&mut out, at, at + word.len());
+                    changed = true;
+                }
+            }
+            "in" | "out" => {
+                // A type parameter: after `<` or `,`, or `in` before `out`,
+                // and followed by the parameter's name.
+                let before = skip_blanks_back(at);
+                let opens = before > 0 && matches!(bytes[before - 1], b'<' | b',');
+                let after_in = word == "out"
+                    && index > 0
+                    && words[index - 1].1 == "in"
+                    && source[words[index - 1].0 + 2..at]
+                        .chars()
+                        .all(char::is_whitespace);
+                let rest = &source[at + word.len()..];
+                let spaced = rest.starts_with([' ', '\t']);
+                let rest = rest.trim_start_matches([' ', '\t']);
+                let named = rest.starts_with(|c: char| c.is_alphabetic() || c == '_' || c == '$')
+                    && !rest.starts_with("out ")
+                    || (word == "in" && rest.starts_with("out "));
+                let then = rest
+                    .trim_start_matches(|c: char| c.is_alphanumeric() || c == '_' || c == '$')
+                    .trim_start_matches([' ', '\t']);
+                let closes = then.starts_with(['>', ',', '='])
+                    || then.starts_with("extends")
+                    || (word == "in" && rest.starts_with("out "));
+                if (opens || after_in) && spaced && named && closes {
+                    blank(&mut out, at, at + word.len());
+                    changed = true;
+                }
+            }
+            "export" => {
+                // `export … from "m" with { … }` on one statement.
+                let Some(end) = source[at..].find([';', '\n']).map(|k| at + k) else {
+                    continue;
+                };
+                let statement = &source[at..end];
+                let Some(from) = statement.find(" from ") else {
+                    continue;
+                };
+                let after = statement[from + " from ".len()..].trim_start();
+                let Some(quote) = after.chars().next().filter(|q| matches!(q, '"' | '\'')) else {
+                    continue;
+                };
+                let Some(close) = after[1..].find(quote) else {
+                    continue;
+                };
+                let tail = &after[1 + close + 1..];
+                let trimmed = tail.trim_start();
+                if !(trimmed.starts_with("with") || trimmed.starts_with("assert"))
+                    || !trimmed.trim_end().ends_with('}')
+                {
+                    continue;
+                }
+                let tail_at = end - tail.len();
+                let attrs_at = tail_at + (tail.len() - trimmed.len());
+                let attrs_end = tail_at + tail.trim_end().len();
+                blank(&mut out, attrs_at, attrs_end);
+                changed = true;
+            }
+            _ => {}
+        }
+    }
+
+    if !changed {
+        return None;
+    }
+    // Only ASCII was written, over ASCII.
+    String::from_utf8(out).ok()
 }
 
 /// Append `;` to a line ending in `]`, `)` or `}` when the next line of code

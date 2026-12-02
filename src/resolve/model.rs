@@ -76,6 +76,16 @@ pub struct Sym {
     pub decorators: Vec<String>,
 }
 
+impl Sym {
+    /// A function passed to a test declaration (`it("adds", () => …)`). It
+    /// is named by the test's sentence, and is never a name in scope.
+    pub fn is_test_callback(&self) -> bool {
+        self.decorators
+            .iter()
+            .any(|d| d == crate::parse::ecma::TEST_CALLBACK)
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct FileInfo {
     pub id: i64,
@@ -113,11 +123,15 @@ pub struct CallRow {
 /// One row of the `imports` table, as resolved by the import phase.
 #[derive(Debug, Clone)]
 pub struct ImportRow {
+    /// The row's id in the `imports` table.
+    pub id: i64,
     pub imported_name: String,
     pub module_path: String,
     pub resolved_file: Option<FileIdx>,
     pub is_external: bool,
     pub original_name: Option<String>,
+    /// The definition it brings in, when one is known.
+    pub resolved_symbol: Option<SymId>,
 }
 
 pub struct Model {
@@ -360,31 +374,40 @@ impl Model {
         {
             let mut stmt = conn.prepare(
                 "SELECT file_id, imported_name, module_path, resolved_file_id, is_external,
-                        original_name
+                        original_name, id, resolved_symbol_id
                  FROM imports ORDER BY id",
             )?;
             let rows = stmt.query_map([], |row| {
                 Ok((
-                    row.get::<_, i64>(0)?,
-                    row.get::<_, String>(1)?,
-                    row.get::<_, String>(2)?,
-                    row.get::<_, Option<i64>>(3)?,
-                    row.get::<_, Option<bool>>(4)?,
-                    row.get::<_, Option<String>>(5)?,
+                    (
+                        row.get::<_, i64>(0)?,
+                        row.get::<_, String>(1)?,
+                        row.get::<_, String>(2)?,
+                        row.get::<_, Option<i64>>(3)?,
+                        row.get::<_, Option<bool>>(4)?,
+                        row.get::<_, Option<String>>(5)?,
+                    ),
+                    row.get::<_, i64>(6)?,
+                    row.get::<_, Option<i64>>(7)?,
                 ))
             })?;
             for row in rows {
-                let (file_id, imported_name, module_path, resolved, is_external, original_name) =
-                    row?;
+                let (
+                    (file_id, imported_name, module_path, resolved, is_external, original_name),
+                    id,
+                    resolved_symbol,
+                ) = row?;
                 let Some(&file) = file_index.get(&file_id) else {
                     continue;
                 };
                 imports.entry(file).or_default().push(ImportRow {
+                    id,
                     imported_name,
                     module_path,
                     resolved_file: resolved.and_then(|r| file_index.get(&r)).copied(),
                     is_external: is_external.unwrap_or(false),
                     original_name,
+                    resolved_symbol: resolved_symbol.and_then(|s| symbol_index.get(&s)).copied(),
                 });
             }
         }

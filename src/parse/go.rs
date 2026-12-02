@@ -54,6 +54,7 @@ impl LanguageParser for GoParser {
             src: source,
             out: ParseResult {
                 syntax_error_count: crate::parse::count_syntax_errors(root),
+                syntax_error_line: crate::parse::first_syntax_error_line(root),
                 ..ParseResult::default()
             },
             package: String::new(),
@@ -409,6 +410,7 @@ impl<'a> Walker<'a> {
             line: Self::line(spec),
             is_external: true,
             original_name: None,
+            kind: crate::parse::types::ImportKind::Named,
         });
         let (name, kind) = match alias.as_deref() {
             Some("_") => return,

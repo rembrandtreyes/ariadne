@@ -49,6 +49,7 @@ impl LanguageParser for RustParser {
         let mut walker = Walker {
             out: ParseResult {
                 syntax_error_count: crate::parse::count_syntax_errors(root),
+                syntax_error_line: crate::parse::first_syntax_error_line(root),
                 ..ParseResult::default()
             },
             parser,
@@ -1070,6 +1071,7 @@ impl Walker {
                 line,
                 is_external,
                 original_name: (kind == BindingKind::Item && original != name).then_some(original),
+                kind: crate::parse::types::ImportKind::Named,
             });
             self.out.bindings.push(ParsedBinding {
                 module: self.module.clone(),

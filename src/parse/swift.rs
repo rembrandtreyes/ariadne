@@ -102,6 +102,7 @@ impl LanguageParser for SwiftParser {
             src: source,
             out: ParseResult {
                 syntax_error_count: crate::parse::count_syntax_errors(root),
+                syntax_error_line: crate::parse::first_syntax_error_line(root),
                 ..ParseResult::default()
             },
             types: Vec::new(),
@@ -532,6 +533,7 @@ impl<'a> Walker<'a> {
             line: node.start_position().row as u32 + 1,
             is_external: true,
             original_name: None,
+            kind: crate::parse::types::ImportKind::Named,
         });
     }
 

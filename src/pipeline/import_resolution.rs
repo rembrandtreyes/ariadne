@@ -4,7 +4,7 @@ use std::collections::HashMap;
 use std::path::{Component, Path, PathBuf};
 
 /// TypeScript/JavaScript file extensions to try during module resolution.
-const EXTENSIONS: &[&str] = &[".ts", ".tsx", ".js", ".jsx"];
+const EXTENSIONS: &[&str] = &[".ts", ".tsx", ".js", ".jsx", ".mts", ".cts", ".mjs", ".cjs"];
 
 /// Index file names to try when a path resolves to a directory.
 const INDEX_FILES: &[&str] = &["index.ts", "index.tsx", "index.js", "index.jsx"];
@@ -42,111 +42,46 @@ fn normalize_path(path: &Path) -> PathBuf {
 /// Expand a module path through tsconfig path aliases.
 ///
 /// Given `module_path = "@/components/Button"` and aliases containing
-/// `"@/*" -> "src/*"`, returns `Some("src/components/Button")`.
+/// `"@/*" -> "src/*"`, returns `["src/components/Button"]`.
 ///
-/// Returns `None` when no alias matches. A matched expansion is always
-/// ROOT-relative (tsconfig paths resolve against baseUrl, never against the
-/// importing file), so a leading `./` — common in real tsconfigs, e.g.
-/// `"@/*": ["./src/*"]` — is trimmed off.
-fn expand_alias(module_path: &str, aliases: &[(String, String)]) -> Option<String> {
+/// Aliases come most specific first; the targets of the first pattern that
+/// matches are returned in order, as TypeScript tries them. Empty when no
+/// alias matches. A matched expansion is always ROOT-relative (tsconfig
+/// paths resolve against baseUrl, never against the importing file), so a
+/// leading `./` — common in real tsconfigs, e.g. `"@/*": ["./src/*"]` — is
+/// trimmed off.
+fn expand_alias(module_path: &str, aliases: &[(String, String)]) -> Vec<String> {
     fn root_relative(expanded: String) -> String {
         expanded
             .strip_prefix("./")
             .map(str::to_string)
             .unwrap_or(expanded)
     }
+    let mut matched: Option<&str> = None;
+    let mut out = Vec::new();
     for (pattern, replacement) in aliases {
-        if let Some(wildcard_pos) = pattern.find('*') {
+        if matched.is_some_and(|m| m != pattern) {
+            break;
+        }
+        let expanded = if let Some(wildcard_pos) = pattern.find('*') {
             let prefix = &pattern[..wildcard_pos];
-            if let Some(rest) = module_path.strip_prefix(prefix) {
-                if let Some(rep_wildcard_pos) = replacement.find('*') {
-                    let rep_prefix = &replacement[..rep_wildcard_pos];
-                    let rep_suffix = &replacement[rep_wildcard_pos + 1..];
-                    return Some(root_relative(format!(
-                        "{}{}{}",
-                        rep_prefix, rest, rep_suffix
-                    )));
-                } else {
-                    return Some(root_relative(replacement.clone()));
-                }
-            }
-        } else if module_path == pattern {
-            // Exact match (no wildcard)
-            return Some(root_relative(replacement.clone()));
+            let suffix = &pattern[wildcard_pos + 1..];
+            module_path
+                .strip_prefix(prefix)
+                .and_then(|rest| rest.strip_suffix(suffix))
+                .map(|rest| match replacement.find('*') {
+                    Some(at) => format!("{}{}{}", &replacement[..at], rest, &replacement[at + 1..]),
+                    None => replacement.clone(),
+                })
+        } else {
+            (module_path == pattern).then(|| replacement.clone())
+        };
+        if let Some(expanded) = expanded {
+            matched = Some(pattern);
+            out.push(root_relative(expanded));
         }
     }
-    None
-}
-
-/// Load path aliases from tsconfig.json for the first service in the database.
-///
-/// Reads `compilerOptions.baseUrl` and `compilerOptions.paths` from the
-/// tsconfig.json file found at the service's `repo_path`. Returns a list
-/// of (pattern, expanded_replacement) pairs where the baseUrl has already
-/// been prepended to the replacement.
-fn load_path_aliases(db: &Database) -> Vec<(String, String)> {
-    let conn = db.conn();
-
-    // Find the repo path for the first service
-    let repo_path: Option<String> = conn
-        .query_row("SELECT repo_path FROM services LIMIT 1", [], |row| {
-            row.get(0)
-        })
-        .ok();
-
-    let repo_path = match repo_path {
-        Some(p) => p,
-        None => return Vec::new(),
-    };
-
-    // Try to read tsconfig.json
-    let tsconfig_path = Path::new(&repo_path).join("tsconfig.json");
-    let content = match std::fs::read_to_string(&tsconfig_path) {
-        Ok(c) => c,
-        Err(_) => return Vec::new(),
-    };
-
-    let parsed: serde_json::Value = match serde_json::from_str(&content) {
-        Ok(v) => v,
-        Err(_) => return Vec::new(),
-    };
-
-    let compiler_options = match parsed.get("compilerOptions") {
-        Some(v) => v,
-        None => return Vec::new(),
-    };
-
-    let base_url = compiler_options
-        .get("baseUrl")
-        .and_then(|v| v.as_str())
-        .unwrap_or(".");
-
-    let paths = match compiler_options.get("paths") {
-        Some(serde_json::Value::Object(map)) => map,
-        _ => return Vec::new(),
-    };
-
-    let mut aliases = Vec::new();
-    for (pattern, targets) in paths {
-        // paths values are arrays; take the first target
-        if let Some(first_target) = targets.as_array().and_then(|arr| arr.first()) {
-            if let Some(target_str) = first_target.as_str() {
-                // Prepend baseUrl to the replacement path
-                let full_replacement = if base_url == "." {
-                    target_str.to_string()
-                } else {
-                    format!("{}/{}", base_url.trim_end_matches('/'), target_str)
-                };
-                aliases.push((pattern.clone(), full_replacement));
-            }
-        }
-    }
-
-    // Sort by pattern length descending so more specific aliases match first
-    // e.g., "@components/*" should be tried before "@/*"
-    aliases.sort_by_key(|alias| std::cmp::Reverse(alias.0.len()));
-
-    aliases
+    out
 }
 
 /// Try to resolve a module path to a file ID in the file path map.
@@ -164,41 +99,73 @@ fn resolve_module_path(
     // Step 1: Expand aliases (only for non-relative paths). A matched alias
     // expansion is root-relative by definition and must NEVER be joined to
     // the importing file's directory, even if it begins with "./".
-    let (expanded, alias_matched) = if module_path.starts_with('.') {
-        (module_path.to_string(), false)
-    } else {
-        match expand_alias(module_path, aliases) {
-            Some(e) => (e, true),
-            None => (module_path.to_string(), false),
+    if !module_path.starts_with('.') {
+        let expansions = expand_alias(module_path, aliases);
+        if !expansions.is_empty() {
+            return expansions
+                .iter()
+                .find_map(|expanded| find_module_file(Path::new(expanded), file_paths));
         }
-    };
+    }
 
     // Step 2: Resolve relative path against importing file's directory
-    let resolved = if !alias_matched && expanded.starts_with('.') {
+    let resolved = if module_path.starts_with('.') {
         let base_dir = Path::new(importing_file_path).parent()?;
-        base_dir.join(&expanded)
+        base_dir.join(module_path)
     } else {
-        PathBuf::from(&expanded)
+        PathBuf::from(module_path)
     };
+    find_module_file(&resolved, file_paths)
+}
 
-    // Step 3: Normalize the path (resolve ../ and ./)
-    let normalized = normalize_path(&resolved);
+/// The repository path of a file a JavaScript or TypeScript module path
+/// names exactly, extension and all, that exists but is not indexed
+/// (`./en.json`, `@/styles/app.css`): through the tsconfig's aliases, or
+/// relative to the importing file.
+fn unindexed_file(
+    module_path: &str,
+    importing_file_path: &str,
+    aliases: &[(String, String)],
+    root: &Path,
+) -> Option<String> {
+    let candidates: Vec<PathBuf> = if module_path.starts_with('.') {
+        vec![Path::new(importing_file_path).parent()?.join(module_path)]
+    } else {
+        expand_alias(module_path, aliases)
+            .into_iter()
+            .map(PathBuf::from)
+            .collect()
+    };
+    candidates.into_iter().find_map(|candidate| {
+        let normalized = normalize_path(&candidate);
+        let inside = normalized
+            .components()
+            .all(|c| matches!(c, Component::Normal(_)));
+        (inside && root.join(&normalized).is_file()).then(|| super::slash_path(&normalized))
+    })
+}
+
+/// The file a module path names: as written, as the source of an emitted
+/// `.js`, with an extension added, or as a directory's index.
+fn find_module_file(path: &Path, file_paths: &HashMap<String, i64>) -> Option<i64> {
+    // Normalize the path (resolve ../ and ./)
+    let normalized = normalize_path(path);
     let norm_str = super::slash_path(&normalized);
 
-    // Step 4: Try exact match (path might already have an extension)
+    // Try exact match (path might already have an extension)
     if let Some(&id) = file_paths.get(norm_str.as_str()) {
         return Some(id);
     }
 
-    // Step 4b: ESM TypeScript names the emitted file (`./core.js`) where
-    // the source is `core.ts`.
+    // ESM TypeScript names the emitted file (`./core.js`) where the
+    // source is `core.ts`.
     for source in crate::resolve::ecma::typescript_sources(norm_str.as_str()) {
         if let Some(&id) = file_paths.get(&source) {
             return Some(id);
         }
     }
 
-    // Step 5: Try adding extensions: .ts, .tsx, .js, .jsx
+    // Try adding extensions: .ts, .tsx, .js, .jsx, …
     for ext in EXTENSIONS {
         let with_ext = format!("{}{}", norm_str, ext);
         if let Some(&id) = file_paths.get(&with_ext) {
@@ -206,7 +173,7 @@ fn resolve_module_path(
         }
     }
 
-    // Step 6: Try index files: /index.ts, /index.tsx, /index.js, /index.jsx
+    // Try index files: /index.ts, /index.tsx, /index.js, /index.jsx
     for index_file in INDEX_FILES {
         let with_index = format!("{}/{}", norm_str, index_file);
         if let Some(&id) = file_paths.get(&with_index) {
@@ -316,8 +283,16 @@ fn resolve_rust_module_path(
 pub fn resolve_imports(db: &Database) -> anyhow::Result<()> {
     let conn = db.conn();
 
-    // Load tsconfig.json path aliases
-    let aliases = load_path_aliases(db);
+    // tsconfig.json path aliases, per importing file: the config that
+    // governs it is the nearest one.
+    let repo_path: Option<String> = conn
+        .query_row("SELECT repo_path FROM services LIMIT 1", [], |row| {
+            row.get(0)
+        })
+        .ok();
+    let mut configs = repo_path
+        .as_ref()
+        .map(|root| super::tsconfig::TsConfigs::new(Path::new(root)));
 
     // Pre-load all file paths into a HashMap for O(1) lookup.
     // Key: relative path (e.g., "src/components/Button.tsx"), Value: file ID
@@ -403,7 +378,12 @@ pub fn resolve_imports(db: &Database) -> anyhow::Result<()> {
         // external without any filesystem-shaped lookup. Python parsers
         // cannot tell a repository package from an installed one, so every
         // Python import is looked up in the file tree.
-        if *is_external && lang != "python" && expand_alias(module_path, &aliases).is_none() {
+        let ecma = matches!(lang, "typescript" | "javascript");
+        let aliases = match configs.as_mut() {
+            Some(configs) if ecma => configs.for_file(importing_file_path),
+            _ => std::rc::Rc::new(Vec::new()),
+        };
+        if *is_external && lang != "python" && expand_alias(module_path, &aliases).is_empty() {
             continue;
         }
 
@@ -428,6 +408,19 @@ pub fn resolve_imports(db: &Database) -> anyhow::Result<()> {
         } else {
             resolve_module_path(module_path, importing_file_path, &aliases, &file_paths)
         };
+
+        if resolved_file.is_none() && ecma {
+            // A file the index does not parse: JSON, a stylesheet, an image.
+            let path = repo_path.as_deref().and_then(|root| {
+                unindexed_file(module_path, importing_file_path, &aliases, Path::new(root))
+            });
+            if let Some(path) = path {
+                conn.execute(
+                    "UPDATE imports SET resolved_path = ?1, is_external = 0 WHERE id = ?2",
+                    params![path, import_id],
+                )?;
+            }
+        }
 
         if let Some(fid) = resolved_file {
             conn.execute(
@@ -583,8 +576,8 @@ mod tests {
     fn expand_alias_matches_wildcard() {
         let aliases = vec![("@/*".to_string(), "src/*".to_string())];
         assert_eq!(
-            expand_alias("@/components/Button", &aliases).as_deref(),
-            Some("src/components/Button")
+            expand_alias("@/components/Button", &aliases),
+            ["src/components/Button"]
         );
     }
 
@@ -595,24 +588,21 @@ mod tests {
             ("@/*".to_string(), "src/*".to_string()),
         ];
         assert_eq!(
-            expand_alias("@components/Button", &aliases).as_deref(),
-            Some("src/components/Button")
+            expand_alias("@components/Button", &aliases),
+            ["src/components/Button"]
         );
     }
 
     #[test]
     fn expand_alias_no_match_returns_none() {
         let aliases = vec![("@/*".to_string(), "src/*".to_string())];
-        assert_eq!(expand_alias("lodash", &aliases), None);
+        assert!(expand_alias("lodash", &aliases).is_empty());
     }
 
     #[test]
     fn expand_alias_exact_match() {
         let aliases = vec![("@config".to_string(), "src/config/index".to_string())];
-        assert_eq!(
-            expand_alias("@config", &aliases).as_deref(),
-            Some("src/config/index")
-        );
+        assert_eq!(expand_alias("@config", &aliases), ["src/config/index"]);
     }
 
     #[test]
@@ -622,8 +612,8 @@ mod tests {
         // importer-relative downstream.
         let aliases = vec![("@/*".to_string(), "./src/*".to_string())];
         assert_eq!(
-            expand_alias("@/lib/ai/sanitize", &aliases).as_deref(),
-            Some("src/lib/ai/sanitize")
+            expand_alias("@/lib/ai/sanitize", &aliases),
+            ["src/lib/ai/sanitize"]
         );
     }
 

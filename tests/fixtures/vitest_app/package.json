@@ -1,0 +1,7 @@
+{
+  "name": "vitest-app",
+  "private": true,
+  "type": "module",
+  "scripts": { "test": "vitest run" },
+  "devDependencies": { "vitest": "^3.2.0", "typescript": "^5.6.0" }
+}

@@ -192,6 +192,7 @@ impl LanguageParser for CFamilyParser {
             cpp,
             out: ParseResult {
                 syntax_error_count: crate::parse::count_syntax_errors(root),
+                syntax_error_line: crate::parse::first_syntax_error_line(root),
                 ..ParseResult::default()
             },
             defs: Vec::new(),
@@ -2069,6 +2070,7 @@ impl<'a> Walker<'a> {
             line: line_of(node),
             is_external,
             original_name: None,
+            kind: crate::parse::types::ImportKind::Named,
         });
     }
 

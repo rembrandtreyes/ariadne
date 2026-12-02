@@ -1281,6 +1281,7 @@ impl<'s, 't> Walker<'s, 't> {
                         line: node.start_position().row as u32 + 1,
                         is_external: name == "require",
                         original_name: None,
+                        kind: crate::parse::types::ImportKind::Named,
                     });
                 }
                 true
@@ -1647,6 +1648,7 @@ impl LanguageParser for RubyParser {
             src: source.as_bytes(),
             out: ParseResult {
                 syntax_error_count: crate::parse::count_syntax_errors(root),
+                syntax_error_line: crate::parse::first_syntax_error_line(root),
                 ..ParseResult::default()
             },
             scopes: Vec::new(),

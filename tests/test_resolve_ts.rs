@@ -360,3 +360,238 @@ fn a_call_in_a_default_parameter_belongs_to_the_function() {
     assert_eq!(call(&calls, "src/common.ts", 5, "kind").caller, "get");
     assert_target(&calls, "src/common.ts", 4, "kind", "src/common.ts:kind");
 }
+
+#[test]
+fn a_static_method_is_inherited_through_classes_exported_by_name() {
+    // `export default Model;` exports the class as a value: as a base class
+    // it is still the class, so a subclass inherits its static methods,
+    // whatever the class itself extends outside the repository.
+    let calls = index(&[
+        (
+            "src/models/base/Model.ts",
+            "import { Model as SequelizeModel } from \"sequelize-typescript\";\n\
+             class Model<T extends object = any> extends SequelizeModel<T> {\n\
+             \x20 static findOrCreateWithCtx(ctx: unknown) { return ctx }\n\
+             }\n\
+             export default Model;\n",
+        ),
+        (
+            "src/models/base/IdModel.ts",
+            "import Model from \"./Model\";\n\
+             class IdModel<T extends object = any> extends Model<T> {}\n\
+             export default IdModel;\n",
+        ),
+        (
+            "src/models/Pin.ts",
+            "import IdModel from \"./base/IdModel\";\n\
+             class Pin extends IdModel<{ id: string }> {}\n\
+             export default Pin;\n",
+        ),
+        (
+            "src/commands/pinCreator.ts",
+            "import Pin from \"../models/Pin\";\n\
+             export function pinCreator(ctx: unknown) {\n\
+             \x20 return Pin.findOrCreateWithCtx(ctx)\n\
+             }\n",
+        ),
+    ]);
+    assert_target(
+        &calls,
+        "src/commands/pinCreator.ts",
+        3,
+        "Pin.findOrCreateWithCtx",
+        "src/models/base/Model.ts:Model.findOrCreateWithCtx",
+    );
+}
+
+#[test]
+fn a_class_got_from_a_dependency_injection_container_is_an_instance_of_it() {
+    let calls = index(&[
+        (
+            "src/user.service.ts",
+            "export class UserService {\n\
+             \x20 run(): number { return 1 }\n\
+             }\n",
+        ),
+        (
+            "src/user.service.spec.ts",
+            "import { Test } from '@nestjs/testing';\n\
+             import { TestBed } from '@angular/core/testing';\n\
+             import { UserService } from './user.service';\n\
+             \n\
+             it('runs', async () => {\n\
+             \x20 const module = await Test.createTestingModule({ providers: [UserService] }).compile();\n\
+             \x20 const service = module.get<UserService>(UserService);\n\
+             \x20 service.run();\n\
+             \x20 const resolved = await module.resolve(UserService, undefined);\n\
+             \x20 resolved.run();\n\
+             \x20 TestBed.inject(UserService).run();\n\
+             \x20 const limit = settings.get(LIMIT);\n\
+             \x20 limit.run();\n\
+             \x20 const named = registry.get(serviceName);\n\
+             \x20 named.run();\n\
+             });\n",
+        ),
+    ]);
+    let spec = "src/user.service.spec.ts";
+    let run = "src/user.service.ts:UserService.run";
+    assert_target(&calls, spec, 8, "service.run", run);
+    assert_target(&calls, spec, 10, "resolved.run", run);
+    assert_target(&calls, spec, 11, "TestBed.inject(UserService).run", run);
+    // A constant (`LIMIT`) and a local value are not classes.
+    assert_eq!(call(&calls, spec, 13, "limit.run").target, None);
+    assert_eq!(call(&calls, spec, 15, "named.run").target, None);
+}
+
+#[test]
+fn a_spy_on_a_method_is_a_call_of_it() {
+    let calls = index(&[
+        (
+            "src/user.service.ts",
+            "export class UserService {\n\
+             \x20 save(): void {}\n\
+             \x20 load(): void {}\n\
+             }\n",
+        ),
+        (
+            "src/api.ts",
+            "export function fetchUser(): string { return 'ada' }\n",
+        ),
+        (
+            "src/user.service.test.ts",
+            "import { vi, it } from 'vitest';\n\
+             import * as api from './api';\n\
+             import { UserService } from './user.service';\n\
+             \n\
+             it('spies', () => {\n\
+             \x20 const service = new UserService();\n\
+             \x20 vi.spyOn(service, 'save');\n\
+             \x20 jest.spyOn(UserService.prototype, \"load\");\n\
+             \x20 vi.spyOn(api, 'fetchUser').mockReturnValue('grace');\n\
+             \x20 vi.spyOn(console, 'log');\n\
+             });\n",
+        ),
+    ]);
+    let test = "src/user.service.test.ts";
+    assert_target(
+        &calls,
+        test,
+        7,
+        "service.save",
+        "src/user.service.ts:UserService.save",
+    );
+    assert_target(
+        &calls,
+        test,
+        8,
+        "UserService.prototype.load",
+        "src/user.service.ts:UserService.load",
+    );
+    assert_target(&calls, test, 9, "api.fetchUser", "src/api.ts:fetchUser");
+    assert_eq!(call(&calls, test, 10, "console.log").target, None);
+}
+
+#[test]
+fn names_taken_from_an_awaited_dynamic_import_are_imports() {
+    // vitest tests load the module under test after `vi.mock` this way.
+    let calls = index(&[
+        (
+            "src/autosignin.ts",
+            "export async function afterVerification(ctx: object): Promise<void> {}\n\
+             export function label(): string { return 'x' }\n",
+        ),
+        (
+            "src/autosignin.test.ts",
+            "import { it, vi } from 'vitest';\n\
+             vi.mock('./db');\n\
+             \n\
+             it('signs in', async () => {\n\
+             \x20 const { afterVerification } = await import('./autosignin');\n\
+             \x20 await afterVerification({});\n\
+             \x20 const module = await import('./autosignin');\n\
+             \x20 module.label();\n\
+             });\n",
+        ),
+    ]);
+    let test = "src/autosignin.test.ts";
+    assert_target(
+        &calls,
+        test,
+        6,
+        "afterVerification",
+        "src/autosignin.ts:afterVerification",
+    );
+    assert_target(&calls, test, 8, "module.label", "src/autosignin.ts:label");
+}
+
+#[test]
+fn a_method_of_the_object_a_factory_returns_is_reached_through_it() {
+    let calls = index(&[
+        (
+            "src/store.ts",
+            "export function createStore() {\n\
+             \x20 return {\n\
+             \x20   save(): void {},\n\
+             \x20 };\n\
+             }\n\
+             export function count(): number {\n\
+             \x20 return 1;\n\
+             }\n",
+        ),
+        (
+            "src/store.test.ts",
+            "import { createStore, count } from './store';\n\
+             \n\
+             it('saves', () => {\n\
+             \x20 const store = createStore();\n\
+             \x20 store.save();\n\
+             \x20 const n = count();\n\
+             \x20 n.save();\n\
+             });\n",
+        ),
+    ]);
+    let test = "src/store.test.ts";
+    assert_target(
+        &calls,
+        test,
+        5,
+        "store.save",
+        "src/store.ts:createStore.save",
+    );
+    // A number has no `save`, though a function of the file returns one.
+    assert_eq!(call(&calls, test, 7, "n.save").target, None);
+}
+
+#[test]
+fn a_variable_declared_without_a_type_takes_the_type_first_assigned_to_it() {
+    // The usual shape of a test suite: set up in `beforeEach`, used in `it`.
+    let calls = index(&[
+        (
+            "src/user.service.ts",
+            "export class UserService {\n\
+             \x20 run(): number { return 1 }\n\
+             }\n",
+        ),
+        (
+            "src/user.service.spec.js",
+            "import { UserService } from './user.service';\n\
+             \n\
+             describe('UserService', () => {\n\
+             \x20 let service;\n\
+             \x20 beforeEach(() => {\n\
+             \x20   service = new UserService();\n\
+             \x20 });\n\
+             \x20 it('runs', () => {\n\
+             \x20   service.run();\n\
+             \x20 });\n\
+             });\n",
+        ),
+    ]);
+    assert_target(
+        &calls,
+        "src/user.service.spec.js",
+        9,
+        "service.run",
+        "src/user.service.ts:UserService.run",
+    );
+}

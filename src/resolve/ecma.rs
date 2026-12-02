@@ -127,7 +127,9 @@ impl<'m> EcmaResolver<'m> {
             }
             for &sym in &info.symbols {
                 let s = &model.symbols[sym];
-                if s.kind == Kind::Module {
+                // A test is named by a sentence, not by a name in scope:
+                // `describe("parse", …)` must not stand for `parse`.
+                if s.kind == Kind::Module || s.is_test_callback() {
                     continue;
                 }
                 match s.parent {
@@ -145,6 +147,35 @@ impl<'m> EcmaResolver<'m> {
                         .entry(s.name.clone())
                         .or_default()
                         .push(sym),
+                }
+            }
+            // The methods of an object literal a function returns
+            // (`function createStore() { return { save() {…} } }`, recorded
+            // as `createStore.save`) are members of what the function
+            // returns, which is typed by the function's name.
+            let functions: HashMap<&str, SymId> = info
+                .symbols
+                .iter()
+                .copied()
+                .filter(|&f| model.symbols[f].kind == Kind::Function)
+                .map(|f| (model.symbols[f].qualified_name.as_str(), f))
+                .collect();
+            for &sym in &info.symbols {
+                let s = &model.symbols[sym];
+                if s.kind != Kind::Method || s.parent.is_some() {
+                    continue;
+                }
+                let Some((owner, name)) = s.qualified_name.rsplit_once('.') else {
+                    continue;
+                };
+                if let Some(&function) = functions.get(owner) {
+                    resolver
+                        .members
+                        .entry(function)
+                        .or_default()
+                        .entry(name.to_string())
+                        .or_default()
+                        .push(sym);
                 }
             }
             for (i, binding) in info.bindings.iter().enumerate() {
@@ -209,6 +240,36 @@ impl<'m> EcmaResolver<'m> {
             }
         }
         resolver
+    }
+
+    /// Imports that name a definition the file they import from does not
+    /// define itself but re-exports (`export { f } from "./b"`,
+    /// `export * from "./b"`, an import it exports again): the row and the
+    /// definition it reaches.
+    pub fn reexported_imports(&self) -> Vec<(FileIdx, usize, SymId)> {
+        let mut found = Vec::new();
+        for (&file, rows) in &self.m.imports {
+            if !is_ecma(self.m.files[file].language) {
+                continue;
+            }
+            for (index, row) in rows.iter().enumerate() {
+                let Some(target) = row.resolved_file else {
+                    continue;
+                };
+                if row.resolved_symbol.is_some() || row.imported_name == "*" {
+                    continue;
+                }
+                let wanted = row.original_name.as_deref().unwrap_or(&row.imported_name);
+                if let Named::Syms(syms) =
+                    self.file_name(target, wanted, true, 0, &mut HashSet::new())
+                {
+                    if let [one] = syms.as_slice() {
+                        found.push((file, index, *one));
+                    }
+                }
+            }
+        }
+        found
     }
 
     // ------------------------------------------------------------------
@@ -631,9 +692,27 @@ impl<'m> EcmaResolver<'m> {
                         args.iter().map(|a| self.eval(a, ctx, depth + 1)).collect();
                     return self.instance_of(sym, evaluated, depth + 1);
                 }
-                Ty::Unknown
+                // What a function that returns an object literal with
+                // methods returns: the methods are its members.
+                syms.iter()
+                    .copied()
+                    .find(|&s| {
+                        self.m.symbols[s].kind == Kind::Function && self.members.contains_key(&s)
+                    })
+                    .map(|sym| Ty::Instance {
+                        sym,
+                        args: Vec::new(),
+                    })
+                    .unwrap_or(Ty::Unknown)
             }
             Named::External(name) => Ty::External(name),
+            // A class reached as a value, as `export default Model;` exports
+            // it: as a type it is an instance of the class.
+            Named::Value(Ty::Class(sym)) => {
+                let evaluated: Vec<Ty> =
+                    args.iter().map(|a| self.eval(a, ctx, depth + 1)).collect();
+                self.instance_of(sym, evaluated, depth + 1)
+            }
             Named::Value(_) | Named::Conflict(_) | Named::None => {
                 let last = path.last().map(String::as_str).unwrap_or_default();
                 match last {
@@ -1402,7 +1481,9 @@ impl<'m> EcmaResolver<'m> {
                 syms.iter()
                     .copied()
                     .filter(|&s| {
-                        self.m.symbols[s].kind.is_callable() && is_ecma(self.m.language_of(s))
+                        self.m.symbols[s].kind.is_callable()
+                            && is_ecma(self.m.language_of(s))
+                            && !self.m.symbols[s].is_test_callback()
                     })
                     .collect()
             })

@@ -18,11 +18,12 @@ use serde_json::{json, Value};
 use crate::config::{ArchRule, RuleSeverity};
 use crate::db::Database;
 
-/// Entries listed under one finding, and tests listed in a report.
+/// Entries listed under one finding, and tests listed in a report before
+/// only one test per further file is.
 const MAX_RELATED: usize = 25;
 const MAX_TESTS: usize = 200;
 /// A changed file is high risk when this many functions outside the change
-/// call into what it touches and no test reaches it.
+/// and outside tests call into what it touches and no test reaches it.
 const MANY_CALLERS: usize = 10;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize)]
@@ -75,6 +76,12 @@ pub struct Touched {
     pub callers: usize,
     /// Of those, the ones whose call the change did not touch.
     pub callers_outside_change: usize,
+    /// Of those, the ones that are not test code (in a test file): the
+    /// count to rank risk by, since a test that calls a function is
+    /// coverage rather than a dependant.
+    pub callers_outside_change_non_test: usize,
+    /// Callers that are test code, whether or not the change touched them.
+    pub test_callers: usize,
     /// Functions that reach it through any chain of calls.
     pub reach: usize,
 }
@@ -83,9 +90,16 @@ pub struct Touched {
 pub struct TestRef {
     pub file: String,
     pub name: String,
-    /// Calls between the test and the nearest touched function; 0 when the
-    /// test itself was changed.
+    /// For a test found by `call`: calls between the test and the nearest
+    /// touched function, 0 when the test itself was changed. For one found
+    /// by `import`: imports between its file and the nearest changed file,
+    /// 1 when it imports one itself.
     pub distance: u32,
+    /// How the test was found. `call`: a chain of calls from it reaches what
+    /// the change touched, or its file is part of the change. `import`: no
+    /// call does, but its file loads a changed file, directly or through
+    /// other files (an import, `require`, `import()`, or a mock of it).
+    pub via: &'static str,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -102,8 +116,12 @@ pub struct Report {
     pub base: String,
     pub changed_files: usize,
     pub touched: Vec<Touched>,
-    /// Tests to run, nearest first.
+    /// Tests to run: those found by `call`, nearest first, then those found
+    /// by `import`, nearest first. The first 200, and past those the first
+    /// test of every other test file.
     pub affected_tests: Vec<TestRef>,
+    /// Tests the change reaches that are not listed; each is in a file that
+    /// is.
     pub affected_tests_omitted: usize,
     pub risks: Vec<FileRisk>,
     pub findings: Vec<Finding>,
@@ -213,7 +231,10 @@ struct Func {
     qualified: String,
     start: u32,
     end: u32,
+    /// A function a test runner invokes.
     test: bool,
+    /// Code that exists for tests: anything in a test file.
+    test_code: bool,
     signature: String,
 }
 
@@ -250,10 +271,17 @@ struct Snapshot {
     callers: HashMap<i64, Vec<(i64, u32)>>,
     /// Caller to callees.
     callees: HashMap<i64, Vec<i64>>,
+    /// A function defined inside another function, to that function. The
+    /// nested one runs when the outer one does (`items.map(nameQuestion)`
+    /// passes it by name, which links no call), so what reaches it reaches
+    /// the outer one too. A test inside a suite is called by the runner, not
+    /// by the suite, and has none.
+    enclosing: HashMap<i64, i64>,
     /// Caller to the calls it makes that reach no definition: the name
     /// called, and what is written before it (`other` in `other.send()`).
     unlinked: HashMap<i64, Vec<(String, String)>>,
     imports: Vec<Import>,
+    import_graph: super::import_graph::ImportGraph,
 }
 
 /// The last segment of a call as written: `a.b.c` and `a::b::c` call `c`.
@@ -270,33 +298,47 @@ impl Snapshot {
         let conn = db.conn();
         let mut stmt = conn.prepare(
             "SELECT s.id, f.path, s.name, s.qualified_name, s.line_start, s.line_end,
-                    COALESCE(s.decorators, ''), COALESCE(s.signature, '')
+                    COALESCE(s.decorators, ''), COALESCE(s.signature, ''), s.parent_symbol_id
              FROM symbols s JOIN files f ON f.id = s.file_id
              WHERE s.kind IN ('function', 'method') AND s.name NOT LIKE '<%'
              ORDER BY f.path, s.line_start, s.id",
         )?;
+        let mut parents: Vec<(i64, i64)> = Vec::new();
         let rows = stmt.query_map([], |row| {
             let decorators: String = row.get(6)?;
-            Ok(Func {
-                id: row.get(0)?,
-                file: row.get(1)?,
-                name: row.get(2)?,
-                qualified: row.get(3)?,
-                start: row.get(4)?,
-                end: row.get(5)?,
-                test: decorators.contains("\"test_fn\""),
-                signature: row.get(7)?,
-            })
+            let parent: Option<i64> = row.get(8)?;
+            Ok((
+                parent,
+                Func {
+                    id: row.get(0)?,
+                    file: row.get(1)?,
+                    name: row.get(2)?,
+                    qualified: row.get(3)?,
+                    start: row.get(4)?,
+                    end: row.get(5)?,
+                    test: decorators.contains("\"test_fn\""),
+                    test_code: decorators.contains("\"test\""),
+                    signature: row.get(7)?,
+                },
+            ))
         })?;
         let mut funcs = HashMap::new();
         let mut by_key = HashMap::new();
-        for func in rows {
-            let func = func?;
+        for row in rows {
+            let (parent, func) = row?;
+            if let Some(parent) = parent.filter(|_| !func.test) {
+                parents.push((func.id, parent));
+            }
             by_key
                 .entry((func.file.clone(), func.qualified.clone()))
                 .or_insert(func.id);
             funcs.insert(func.id, func);
         }
+
+        let enclosing: HashMap<i64, i64> = parents
+            .into_iter()
+            .filter(|(_, parent)| funcs.contains_key(parent))
+            .collect();
 
         let mut callers: HashMap<i64, Vec<(i64, u32)>> = HashMap::new();
         let mut callees: HashMap<i64, Vec<i64>> = HashMap::new();
@@ -365,8 +407,10 @@ impl Snapshot {
             by_key,
             callers,
             callees,
+            enclosing,
             unlinked,
             imports,
+            import_graph: super::import_graph::ImportGraph::load(db)?,
         })
     }
 
@@ -389,13 +433,16 @@ impl Snapshot {
             .unwrap_or_default()
     }
 
-    /// Every function that reaches one of `from`, with its distance.
+    /// Every function that reaches one of `from`, with its distance: by
+    /// calls, and from a nested function to the one it is defined in.
     fn upstream(&self, from: &[i64]) -> HashMap<i64, u32> {
         let mut distance: HashMap<i64, u32> = from.iter().map(|&id| (id, 0)).collect();
         let mut queue: VecDeque<i64> = from.iter().copied().collect();
         while let Some(id) = queue.pop_front() {
             let next = distance[&id] + 1;
-            for &(caller, _) in self.callers.get(&id).map(Vec::as_slice).unwrap_or(&[]) {
+            let callers = self.callers.get(&id).map(Vec::as_slice).unwrap_or(&[]);
+            let outer = self.enclosing.get(&id).copied();
+            for caller in callers.iter().map(|&(c, _)| c).chain(outer) {
                 if let std::collections::hash_map::Entry::Vacant(slot) = distance.entry(caller) {
                     slot.insert(next);
                     queue.push_back(caller);
@@ -501,6 +548,14 @@ fn finding(
         related,
         related_omitted: omitted,
     }
+}
+
+/// Is `f` declared inside another of the tests of its file (an `it` in a
+/// `describe`)?
+fn inside_another_test(f: &Func, tests_here: &[&&Func]) -> bool {
+    tests_here.iter().any(|g| {
+        g.id != f.id && g.start <= f.start && f.end <= g.end && g.end - g.start > f.end - f.start
+    })
 }
 
 fn plural(n: usize, one: &str, many: &str) -> String {
@@ -833,13 +888,42 @@ pub fn check(
                 line: f.start,
                 callers: callers.len(),
                 callers_outside_change: outside.len(),
+                callers_outside_change_non_test: outside
+                    .iter()
+                    .filter(|&&c| !new.func(c).test_code)
+                    .count(),
+                test_callers: callers.iter().filter(|&&c| new.func(c).test_code).count(),
                 reach: new.upstream(&[f.id]).len() - 1,
             }
         })
         .collect();
 
     let touched_ids: Vec<i64> = touched_funcs.iter().map(|f| f.id).collect();
-    let reached = new.upstream(&touched_ids);
+    let mut reached = new.upstream(&touched_ids);
+    // A test file the change touched runs again, whichever of its lines
+    // changed (an import, a setup line): its outermost tests are listed as
+    // changed themselves.
+    let mut funcs_by_file: HashMap<&str, Vec<&Func>> = HashMap::new();
+    for f in new.funcs.values() {
+        funcs_by_file.entry(f.file.as_str()).or_default().push(f);
+    }
+    for (path, change) in &diff.by_path {
+        let Some(funcs) = funcs_by_file.get(path.as_str()) else {
+            continue;
+        };
+        if change.deleted || !funcs.iter().all(|f| f.test_code) {
+            continue;
+        }
+        let tests_here: Vec<&&Func> = funcs.iter().filter(|f| f.test).collect();
+        if tests_here.iter().any(|f| reached.get(&f.id) == Some(&0)) {
+            continue;
+        }
+        for f in &tests_here {
+            if !inside_another_test(f, &tests_here) {
+                reached.insert(f.id, 0);
+            }
+        }
+    }
     let mut tests: Vec<TestRef> = reached
         .iter()
         .map(|(id, distance)| (new.func(*id), *distance))
@@ -848,18 +932,88 @@ pub fn check(
             file: f.file.clone(),
             name: f.name.clone(),
             distance,
+            via: "call",
         })
         .collect();
     tests.sort_by(|a, b| (a.distance, &a.file, &a.name).cmp(&(b.distance, &b.file, &b.name)));
-    let tests_omitted = tests.len().saturating_sub(MAX_TESTS);
-    tests.truncate(MAX_TESTS);
+
+    // Test files no call reaches that load a changed file: by the import
+    // graph of the working tree, and of the base for files the change
+    // deleted or moved, which nothing can import now.
+    let found_files: HashSet<String> = tests.iter().map(|t| t.file.clone()).collect();
+    let mut loading: HashMap<String, u32> = HashMap::new();
+    let now_paths: Vec<&str> = diff
+        .by_path
+        .values()
+        .filter(|c| !c.deleted)
+        .map(|c| c.path.as_str())
+        .collect();
+    let gone_paths: Vec<&str> = diff
+        .by_path
+        .values()
+        .filter_map(|c| match (&c.old_path, c.deleted) {
+            (Some(old), _) => Some(old.as_str()),
+            (None, true) => Some(c.path.as_str()),
+            (None, false) => None,
+        })
+        .collect();
+    let mut keep = |file: String, depth: u32| {
+        let slot = loading.entry(file).or_insert(depth);
+        *slot = (*slot).min(depth);
+    };
+    for (file, depth) in new.import_graph.importers(&now_paths) {
+        keep(file, depth);
+    }
+    if !gone_paths.is_empty() {
+        for (file, depth) in old.import_graph.importers(&gone_paths) {
+            keep(diff.now(&file), depth);
+        }
+    }
+    let mut by_import: Vec<TestRef> = Vec::new();
+    for (file, depth) in loading {
+        if found_files.contains(&file) {
+            continue;
+        }
+        let Some(funcs) = funcs_by_file.get(file.as_str()) else {
+            continue;
+        };
+        let tests_here: Vec<&&Func> = funcs.iter().filter(|f| f.test).collect();
+        for f in &tests_here {
+            if !inside_another_test(f, &tests_here) {
+                by_import.push(TestRef {
+                    file: f.file.clone(),
+                    name: f.name.clone(),
+                    distance: depth,
+                    via: "import",
+                });
+            }
+        }
+    }
+    by_import.sort_by(|a, b| (a.distance, &a.file, &a.name).cmp(&(b.distance, &b.file, &b.name)));
+    tests.extend(by_import);
+    // Test runners select by file: past the nearest `MAX_TESTS`, the
+    // nearest test of each file not yet named is still listed, so every
+    // test file the change reaches is in the list.
+    let reached_tests = tests.len();
+    let mut named_files: HashSet<String> = HashSet::new();
+    let mut listed = Vec::new();
+    for (rank, test) in tests.into_iter().enumerate() {
+        let new_file = named_files.insert(test.file.clone());
+        if rank < MAX_TESTS || new_file {
+            listed.push(test);
+        }
+    }
+    let tests_omitted = reached_tests - listed.len();
+    let tests = listed;
 
     // --- Risk of each changed file ------------------------------------------
-    let parse_errors: HashMap<String, u32> = {
-        let mut stmt = head
-            .conn()
-            .prepare("SELECT path, parse_error_count FROM files WHERE parse_error_count > 0")?;
-        let rows = stmt.query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?;
+    // Count of syntax errors, and the line of the first, by file.
+    let parse_errors: HashMap<String, (u32, Option<u32>)> = {
+        let mut stmt = head.conn().prepare(
+            "SELECT path, parse_error_count, parse_error_line FROM files
+             WHERE parse_error_count > 0",
+        )?;
+        let rows = stmt.query_map([], |row| Ok((row.get(0)?, (row.get(1)?, row.get(2)?))))?;
         rows.collect::<Result<_, _>>()?
     };
     let mut by_file: BTreeMap<&str, Vec<&Func>> = BTreeMap::new();
@@ -877,10 +1031,19 @@ pub fn check(
     for path in paths {
         let funcs = by_file.get(path.as_str()).cloned().unwrap_or_default();
         let ids: Vec<i64> = funcs.iter().map(|f| f.id).collect();
+        // Callers outside the change, tests left out: a test calling the
+        // file's functions is coverage, not something that depends on them.
         let mut outside: HashSet<i64> = HashSet::new();
+        let mut outside_tests: HashSet<i64> = HashSet::new();
         for f in &funcs {
             for &(caller, line) in new.callers.get(&f.id).map(Vec::as_slice).unwrap_or(&[]) {
-                if !diff.covers(&new.func(caller).file, line) {
+                let caller_func = new.func(caller);
+                if diff.covers(&caller_func.file, line) {
+                    continue;
+                }
+                if caller_func.test_code {
+                    outside_tests.insert(caller);
+                } else {
                     outside.insert(caller);
                 }
             }
@@ -893,29 +1056,42 @@ pub fn check(
         let mut reasons = Vec::new();
         if !outside.is_empty() {
             reasons.push(format!(
-                "{} outside the change {} what it touches",
+                "{} outside the change and outside tests {} what it touches",
                 plural(outside.len(), "function", "functions"),
                 if outside.len() == 1 { "calls" } else { "call" }
+            ));
+        }
+        if !outside_tests.is_empty() {
+            reasons.push(format!(
+                "{} outside the change {} it",
+                plural(outside_tests.len(), "test function", "test functions"),
+                if outside_tests.len() == 1 {
+                    "calls"
+                } else {
+                    "call"
+                }
             ));
         }
         if !funcs.is_empty() && reaching_tests == 0 {
             reasons.push("no test reaches what changed".to_string());
         }
-        if let Some(errors) = parse_errors.get(path.as_str()) {
+        if let Some(&(errors, first_line)) = parse_errors.get(path.as_str()) {
             reasons.push(format!(
                 "{} in the file",
-                plural(*errors as usize, "syntax error", "syntax errors")
+                plural(errors as usize, "syntax error", "syntax errors")
             ));
+            let line = first_line.unwrap_or(1);
             findings.push(finding(
                 Verdict::Warn,
                 "parse-errors",
                 format!(
-                    "{path} has {}: the index may miss functions or calls in it.",
-                    plural(*errors as usize, "syntax error", "syntax errors")
+                    "{path} has {}, the first at line {line}: the index may miss functions \
+                     or calls in it.",
+                    plural(errors as usize, "syntax error", "syntax errors")
                 ),
                 Some(&Place {
                     file: path.clone(),
-                    line: 1,
+                    line,
                     name: String::new(),
                 }),
                 Vec::new(),
@@ -934,7 +1110,8 @@ pub fn check(
                 Verdict::Warn,
                 "file-risk",
                 format!(
-                    "{path}: {} outside the change call what it touches, and no test reaches it.",
+                    "{path}: {} outside the change and outside tests call what it touches, \
+                     and no test reaches it.",
                     plural(outside.len(), "function", "functions")
                 ),
                 Some(&Place {
@@ -981,19 +1158,27 @@ pub fn check(
 // From a repository
 // ---------------------------------------------------------------------------
 
-/// A directory that is removed when it goes out of scope.
+/// A directory that is removed when it goes out of scope, and is no other
+/// `Scratch`'s: checks running at once in one process each get their own.
 struct Scratch(PathBuf);
 
 impl Scratch {
     fn new() -> anyhow::Result<Self> {
-        let unique = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map(|d| d.as_nanos())
-            .unwrap_or(0);
-        let path =
-            std::env::temp_dir().join(format!("ariadne-check-{}-{unique}", std::process::id()));
-        std::fs::create_dir_all(&path)?;
-        Ok(Self(path))
+        static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        let dir = std::env::temp_dir();
+        loop {
+            let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            let path = dir.join(format!("ariadne-check-{}-{n}", std::process::id()));
+            // Made here or not at all, so never shared; one left by an
+            // earlier process with this id is passed over.
+            match std::fs::create_dir(&path) {
+                Ok(()) => return Ok(Self(path)),
+                Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => continue,
+                Err(error) => {
+                    return Err(error).context("could not make a scratch directory");
+                }
+            }
+        }
     }
 }
 
@@ -1224,11 +1409,20 @@ pub fn to_markdown(report: &Report) -> String {
     }
     if !report.touched.is_empty() {
         out.push_str("\n### What the change touches\n\n");
-        out.push_str("| Function | File | Callers | Not in this change | Reached by |\n|---|---|---|---|---|\n");
+        out.push_str(
+            "| Function | File | Callers | Not in this change or tests | Tests calling | Reached by |\n\
+             |---|---|---|---|---|---|\n",
+        );
         for t in report.touched.iter().take(30) {
             out.push_str(&format!(
-                "| `{}` | {}:{} | {} | {} | {} |\n",
-                t.name, t.file, t.line, t.callers, t.callers_outside_change, t.reach
+                "| `{}` | {}:{} | {} | {} | {} | {} |\n",
+                t.name,
+                t.file,
+                t.line,
+                t.callers,
+                t.callers_outside_change_non_test,
+                t.test_callers,
+                t.reach
             ));
         }
         if report.touched.len() > 30 {
@@ -1245,10 +1439,12 @@ pub fn to_markdown(report: &Report) -> String {
                 "- `{}` in {} ({})\n",
                 t.name,
                 t.file,
-                match t.distance {
-                    0 => "changed itself".to_string(),
-                    1 => "calls a changed function".to_string(),
-                    n => format!("{n} calls away"),
+                match (t.via, t.distance) {
+                    ("import", 1) => "imports a changed file".to_string(),
+                    ("import", n) => format!("{n} imports from a changed file"),
+                    (_, 0) => "changed itself".to_string(),
+                    (_, 1) => "calls a changed function".to_string(),
+                    (_, n) => format!("{n} calls away"),
                 }
             ));
         }
@@ -1327,4 +1523,53 @@ pub fn to_sarif(report: &Report) -> Value {
             "properties": {"verdict": report.verdict.as_str()},
         }],
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Scratch;
+    use std::collections::HashSet;
+    use std::sync::{Arc, Barrier};
+
+    /// Two checks in one process (the dashboard serving two requests, or
+    /// tests running side by side) each need their own copy of the base:
+    /// a shared one is deleted under the other by whichever finishes first.
+    ///
+    /// A clock alone does not keep them apart: macOS's ticks in
+    /// microseconds, so threads released together read the same time.
+    #[test]
+    fn scratch_directories_made_at_the_same_moment_are_distinct() {
+        const THREADS: usize = 16;
+        const ROUNDS: usize = 50;
+        let mut shared = None;
+        for round in 0..ROUNDS {
+            let barrier = Arc::new(Barrier::new(THREADS));
+            let made: Vec<Scratch> = (0..THREADS)
+                .map(|_| {
+                    let barrier = Arc::clone(&barrier);
+                    std::thread::spawn(move || {
+                        barrier.wait();
+                        Scratch::new().expect("a scratch directory")
+                    })
+                })
+                .collect::<Vec<_>>()
+                .into_iter()
+                .map(|thread| thread.join().expect("the thread finished"))
+                .collect();
+            let paths: HashSet<_> = made.iter().map(|scratch| scratch.0.clone()).collect();
+            if paths.len() != THREADS {
+                shared = Some((round, THREADS - paths.len()));
+                break;
+            }
+        }
+        assert_eq!(shared, None, "(round, directories shared)");
+
+        // Each removes only its own.
+        let first = Scratch::new().unwrap();
+        let second = Scratch::new().unwrap();
+        let first_path = first.0.clone();
+        drop(first);
+        assert!(!first_path.exists());
+        assert!(second.0.is_dir());
+    }
 }

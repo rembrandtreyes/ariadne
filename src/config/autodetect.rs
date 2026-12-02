@@ -37,10 +37,8 @@ const EXCLUDED_DIRS: &[&str] = &[
 fn extension_to_language(ext: &str) -> Option<&'static str> {
     match ext {
         "py" => Some("python"),
-        "js" => Some("javascript"),
-        "jsx" => Some("javascript"),
-        "ts" => Some("typescript"),
-        "tsx" => Some("typescript"),
+        "js" | "jsx" | "mjs" | "cjs" => Some("javascript"),
+        "ts" | "tsx" | "mts" | "cts" => Some("typescript"),
         "go" => Some("go"),
         "java" => Some("java"),
         "rs" => Some("rust"),
