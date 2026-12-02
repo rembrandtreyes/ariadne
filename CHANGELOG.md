@@ -21,7 +21,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 
 - **Blast radius reported callers at the wrong distance, past `--depth`, or not at all.** `ariadne blast-radius`, `ariadne why`, the dashboard's descriptions and the legacy MCP tools walked callers depth-first while saying breadth-first. A caller was recorded at the length of the first path that reached it, not the shortest (`cmd_check` came out three calls from `plural` when it is two), `--depth N` listed callers N + 1 calls away, and a caller within the depth could be dropped when a longer path reached the function before it. The walk is breadth-first now, so `--depth N` can list fewer callers than before. The `impact` tool had its own walk and was not affected.
-
+- A release builds both macOS binaries on one runner. With a job per target, GitHub granted one macOS runner at a time and cancelled the second job after it waited 15 minutes, so the release was never published.
 - Two `ariadne check` runs at once in one process, such as two dashboard requests, could be given the same scratch directory for the base revision; whichever finished first deleted it under the other, which then gave no verdict. The name came from the clock, which on macOS ticks in microseconds.
 
 ## [0.2.0] — 2026-11-30
