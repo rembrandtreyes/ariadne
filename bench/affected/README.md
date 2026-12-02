@@ -66,38 +66,71 @@ test files listed, the functions touched, the verdict and the time. The
 README's table of measured figures quotes the pooled line. Run on 4 cores
 and 15 GB, one check at a time:
 
-| Repository | Runner | Pull requests | Targets found | Recall | Missed, naming no changed function | Test files a PR selects (median) | Time per check (median, max) |
-|---|---|---|---|---|---|---|---|
-| formbricks | vitest | 20 | 143/279 | 51.3% | 67 | 0.5% | 94.5 s, 96.0 s |
-| outline | vitest | 20 | 10/32 | 31.2% | 18 | 0.0% | 46.0 s, 47.8 s |
-| react-hook-form | jest | 20 | 20/23 | 87.0% | 2 | 36.1% | 33.3 s, 33.6 s |
-| twenty | jest | 10 | 21/29 | 72.4% | 4 | 0.1% | 333.4 s, 374.0 s |
-| vite | vitest | 20 | 14/26 | 53.8% | 9 | 18.6% | 37.8 s, 39.7 s |
-| **Pooled** | | 90 | 208/389 | **53.5%** | 100 | | 45.7 s, 374.0 s |
+| Repository | Runner | Pull requests | Targets | Recall, calls | Recall, calls + imports | Missed, naming no changed function | Test files a PR selects (median), calls | Test files a PR selects (median), calls + imports | Time per check (median, max) |
+|---|---|---|---|---|---|---|---|---|---|
+| formbricks | vitest | 20 | 279 | 146/279 = 52.3% | 257/279 = 92.1% | 17 | 0.5% | 11.1% | 89.0 s, 95.7 s |
+| outline | vitest | 20 | 32 | 10/32 = 31.2% | 32/32 = 100.0% | 0 | 0.0% | 24.3% | 46.1 s, 47.4 s |
+| react-hook-form | jest | 20 | 23 | 20/23 = 87.0% | 23/23 = 100.0% | 0 | 36.1% | 36.3% | 33.2 s, 33.5 s |
+| twenty | jest | 10 | 29 | 21/29 = 72.4% | 29/29 = 100.0% | 0 | 0.1% | 0.3% | 330.6 s, 347.9 s |
+| vite | vitest | 20 | 26 | 14/26 = 53.8% | 21/26 = 80.8% | 4 | 18.6% | 26.6% | 37.2 s, 38.5 s |
+| **Pooled** | | 90 | 389 | 211/389 = **54.2%** | 362/389 = **93.1%** | 21 | 0.5% | 26.4% | 45.0 s, 347.9 s |
 
-Of the 289 targets whose test file named a function the change touched, 208 were found (72.0%).
+Of the 368 targets whose test file named a function the change touched, 362 were found (98.4%).
+
+| Tests found through imports, taken up to | Recall | Test files a PR selects (median) |
+|---|---|---|
+| 1 import | 331/389 = 85.1% | 2.9% |
+| 2 imports | 348/389 = 89.5% | 17.3% |
+| 3 imports | 350/389 = 90.0% | 19.8% |
+| any depth | 362/389 = 93.1% | 26.4% |
 
 Pull requests with a parse-errors finding: 0 of 90.
 Peak memory of a check: 3908 MB. Binary: ariadne 0.2.0.
 
-A missed target, where one was traced, fell into one of these:
+Pooled over the targets, 93.1% are found and a typical pull request
+selects 26.4% of a repository's test files. Recall of 90% or more with a
+small selection is met in twenty (100% at 0.3%) and, taking the tests
+found through imports only up to 2 imports, in formbricks (91.0% at 3.6%);
+it is not met pooled or in the other three:
 
-- **No call reaches it.** outline's API tests call routes over HTTP
-  (`server.post("/api/pins.info")`) and the route handlers are anonymous
-  functions passed to `router.post`; formbricks' Playwright specs drive a
-  browser. Every outline miss traced was of this kind.
-- **The change is not to a function.** A module-level value
-  (`const nodeBuiltins = …` in vite) changed; no function's lines did.
-- **The test was written for the change.** The target's tests did not call
-  the changed code before the pull request: it added the test that does
-  (outline's `Model.test.ts`).
-- **Dispatch the source does not state.** A method reached through a
-  plugin context or a callback held in an object.
+- **vite and react-hook-form** select 18.6% and 36.1% through calls alone.
+  Their tests call `build`, `createServer` or `useForm`, which reach most
+  of the code: a change to vite's `cssPostPlugin` is reached from 37 test
+  files, through the plugin list every resolved config builds, and a change
+  to react-hook-form's `createFormControl` from 62, through `useForm`.
+- **outline**'s tests import `server/test/factories.ts`, which imports 39
+  models, and `server/test/support.ts`, which loads the web service and
+  with it every route. 69% of its targets lie within 3 imports, at 0.7%;
+  the rest only past that, at 24.3%. Its API tests call routes by URL
+  (`server.post("/api/pins.info")`), so no call reaches them.
+
+A program that wants a smaller selection can keep the `via: "import"` tests
+up to a `distance` of its choosing, and give up the recall the table above
+prices.
+
+All 27 missed targets were traced:
+
+- **A browser drives the test (17).** 13 of formbricks' 22 misses are
+  Playwright specs and 4 of vite's 5 are playground specs, run against a
+  served app; neither calls nor imports the code under test.
+- **The test was extended for the change (7, formbricks).** Before the pull
+  request it did not use the changed code: two authorization tests import
+  a function the change touched for the first time, a fixture gains a field
+  the change added, and one pull request moved checks out of Playwright
+  into unit tests of code it did not change.
+- **The test is type-level (1).** formbricks' `contract.typecheck.test.ts`
+  takes its subject with `import type`, which the check counts as no
+  dependency because it is erased before the code runs.
+- **The import goes to built output (1).** vite's `terser.spec.ts` imports
+  `build` from `vite`, the package's own name, which resolves to its
+  `dist/` entry and not to the source the change edits.
+- **The path is computed (1).** formbricks loads a file with
+  `require(require.resolve("…/cube.js"))`.
 
 The column of misses naming no changed function counts targets whose test
 file, at the base, does not contain the name of any function the check
-reported as touched: the first and third kinds, mostly. It is a text
-search, so a common name (`i18n`) counts as named.
+reported as touched. It is a text search, so a common name (`i18n`)
+counts as named.
 
 Much of the time of a check is the `git_history` phase of indexing the
 working tree: 30 s of the 42 s outline takes to index, and 32 s of the
