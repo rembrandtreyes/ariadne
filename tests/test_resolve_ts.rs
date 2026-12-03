@@ -910,3 +910,65 @@ fn a_mock_from_a_mocking_library_stands_for_what_it_mocks() {
         "src/repo.ts:Mailer.send",
     );
 }
+
+#[test]
+fn what_a_factory_returns_in_an_object_is_reached_through_it() {
+    // The usual test factory: build the subject and its collaborators and
+    // return them together.
+    let calls = index(&[
+        (
+            "src/svc.ts",
+            "export class Repo {\n\
+             \x20 find(): string { return '' }\n\
+             }\n\
+             export class Service {\n\
+             \x20 constructor(private repo: Repo) {}\n\
+             \x20 run(): void {}\n\
+             }\n",
+        ),
+        (
+            "src/svc.test.ts",
+            "import { Repo, Service } from './svc'\n\
+             function createService() {\n\
+             \x20 const repo = new Repo()\n\
+             \x20 const service = new Service(repo)\n\
+             \x20 return { service, repo, label: 'x', 'spare': new Repo() }\n\
+             }\n\
+             describe('service', () => {\n\
+             \x20 function setup() {\n\
+             \x20   const service = new Service(new Repo())\n\
+             \x20   const rows = [1, 2].map((n) => { return { n, row: new Repo() } })\n\
+             \x20   return { service, rows }\n\
+             \x20 }\n\
+             \x20 it('runs', () => {\n\
+             \x20   const { service, repo } = createService()\n\
+             \x20   service.run()\n\
+             \x20   repo.find()\n\
+             \x20   createService().spare.find()\n\
+             \x20   const env = setup()\n\
+             \x20   env.service.run()\n\
+             \x20   setup().row.find()\n\
+             \x20 })\n\
+             })\n",
+        ),
+    ]);
+    let test = "src/svc.test.ts";
+    assert_target(&calls, test, 15, "service.run", "src/svc.ts:Service.run");
+    assert_target(&calls, test, 16, "repo.find", "src/svc.ts:Repo.find");
+    assert_target(
+        &calls,
+        test,
+        17,
+        "createService().spare.find",
+        "src/svc.ts:Repo.find",
+    );
+    assert_target(
+        &calls,
+        test,
+        19,
+        "env.service.run",
+        "src/svc.ts:Service.run",
+    );
+    // What a callback inside the factory returns is not the factory's.
+    assert_eq!(call(&calls, test, 20, "setup().row.find").target, None);
+}

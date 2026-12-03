@@ -743,7 +743,8 @@ impl<'m> EcmaResolver<'m> {
                 syms.iter()
                     .copied()
                     .find(|&s| {
-                        self.m.symbols[s].kind == Kind::Function && self.members.contains_key(&s)
+                        self.m.symbols[s].kind == Kind::Function
+                            && (self.members.contains_key(&s) || self.fields.contains_key(&s))
                     })
                     .map(|sym| Ty::Instance {
                         sym,

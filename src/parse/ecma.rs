@@ -118,6 +118,8 @@ pub fn analyze(root: Node, source: &str, out: &mut ParseResult) {
         defs: Vec::new(),
         scopes: vec![HashMap::new()],
         returns: Vec::new(),
+        return_owners: Vec::new(),
+        object_fields: Vec::new(),
         generics: Vec::new(),
         return_types: Vec::new(),
         unknown_fields: Vec::new(),
@@ -159,6 +161,11 @@ struct Walker<'a, 'r> {
     scopes: Vec<HashMap<String, TypeExpr>>,
     /// Types of `return` expressions in each enclosing function.
     returns: Vec<Vec<TypeExpr>>,
+    /// The symbol of each enclosing function, when it has one, innermost
+    /// last: whose `return` a `return` is.
+    return_owners: Vec<Option<usize>>,
+    /// What the named properties of the object literal walked last hold.
+    object_fields: Vec<(String, TypeExpr)>,
     generics: Vec<Vec<(String, Vec<TypeExpr>)>>,
     /// Declared return type of each enclosing function, when annotated.
     return_types: Vec<Option<TypeExpr>>,
@@ -1329,6 +1336,7 @@ impl<'a, 'r> Walker<'a, 'r> {
         }
         self.scopes.push(scope);
         self.returns.push(Vec::new());
+        self.return_owners.push(symbol);
         self.return_types.push(declared_return.clone());
 
         let mut body_ty = TypeExpr::Unknown;
@@ -1342,6 +1350,7 @@ impl<'a, 'r> Walker<'a, 'r> {
         }
 
         self.return_types.pop();
+        self.return_owners.pop();
         let mut returns = self.returns.pop().unwrap_or_default();
         self.scopes.pop();
         if symbol.is_some() {
@@ -1398,28 +1407,57 @@ impl<'a, 'r> Walker<'a, 'r> {
         }
         let ty = self.expr(value);
         if ty.is_unknown() && inner.kind() == "object" {
-            return self.returned_object();
+            let fields = std::mem::take(&mut self.object_fields);
+            return self.returned_object(fields);
         }
         ty
     }
 
-    /// A function that returns an object literal with methods of its own
-    /// (`return { save() {…} }`, recorded as `createStore.save`) returns a
-    /// value whose methods are those: it is typed by the function's name, as
-    /// a class is, so `createStore().save()` reaches `createStore.save`.
-    fn returned_object(&self) -> TypeExpr {
+    /// A function that returns an object literal (`return { save() {…} }`,
+    /// `return { service, repo }`) returns a value whose members are the
+    /// object's: its methods (recorded as `createStore.save`) and what its
+    /// other properties hold (recorded as fields of the function). It is
+    /// typed by the function's name, as a class is, so
+    /// `createStore().save()` reaches `createStore.save`. Only the
+    /// function's own `return` counts, not one of a callback inside it.
+    fn returned_object(&mut self, fields: Vec<(String, TypeExpr)>) -> TypeExpr {
         let Some(&(index, DefKind::Function)) = self.defs.last() else {
             return TypeExpr::Unknown;
         };
+        if self.return_owners.last() != Some(&Some(index)) {
+            return TypeExpr::Unknown;
+        }
         let function = &self.out.symbols[index];
-        let prefix = format!("{}.", function.qualified_name);
+        let (name, prefix) = (
+            function.name.clone(),
+            format!("{}.", function.qualified_name),
+        );
         let has_methods = self.out.symbols.iter().any(|s| {
             s.kind == SymbolKind::Method
                 && s.qualified_name.starts_with(&prefix)
                 && !s.qualified_name[prefix.len()..].contains('.')
         });
-        if has_methods {
-            TypeExpr::named(&function.qualified_name)
+        for (field, ty) in fields {
+            let known = self
+                .out
+                .fields
+                .iter()
+                .any(|f| f.owner_index == Some(index) && f.name == field);
+            if known || ty.depth() > MAX_TYPE_DEPTH {
+                continue;
+            }
+            self.out.fields.push(ParsedField {
+                module: Vec::new(),
+                owner: vec![name.clone()],
+                owner_index: Some(index),
+                name: field,
+                ty,
+                kind: FieldKind::Inferred,
+            });
+        }
+        let has_fields = self.out.fields.iter().any(|f| f.owner_index == Some(index));
+        if has_methods || has_fields {
+            TypeExpr::named(&name)
         } else {
             TypeExpr::Unknown
         }
@@ -2471,6 +2509,56 @@ impl<'a, 'r> Walker<'a, 'r> {
                     .unwrap_or_default();
                 let symbol = self.symbol_at(node, &name).filter(|_| !name.is_empty());
                 self.function(node, symbol, false, None, class);
+                TypeExpr::Unknown
+            }
+            "object" => {
+                // What each named property holds is kept for a function
+                // that returns the object (see `returned_object`).
+                let mut fields = Vec::new();
+                let mut cursor = node.walk();
+                let children: Vec<Node> = node.named_children(&mut cursor).collect();
+                for child in children {
+                    if is_type_node(child.kind()) {
+                        continue;
+                    }
+                    let property = match child.kind() {
+                        "shorthand_property_identifier" => {
+                            Some((self.text(child).to_string(), child))
+                        }
+                        "pair" => match (
+                            child.child_by_field_name("key"),
+                            child.child_by_field_name("value"),
+                        ) {
+                            (Some(key), Some(value))
+                                if matches!(key.kind(), "property_identifier" | "string")
+                                    && !matches!(
+                                        unwrap(value).kind(),
+                                        "arrow_function"
+                                            | "function_expression"
+                                            | "function"
+                                            | "generator_function"
+                                    ) =>
+                            {
+                                let key = self.text(key).trim_matches(['"', '\'', '`']);
+                                Some((key.to_string(), value))
+                            }
+                            _ => None,
+                        },
+                        _ => None,
+                    };
+                    match property {
+                        Some((name, value)) => {
+                            let ty = self.expr(value);
+                            if !ty.is_unknown() {
+                                fields.push((name, ty));
+                            }
+                        }
+                        None => {
+                            self.visit(child);
+                        }
+                    }
+                }
+                self.object_fields = fields;
                 TypeExpr::Unknown
             }
             "array" => {
