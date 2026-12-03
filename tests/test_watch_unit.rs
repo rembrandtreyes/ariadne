@@ -254,7 +254,7 @@ fn test_incremental_relabels_stale_edges_after_edit() {
     // but leaves its old label. Post-reindex resolution must reset that row
     // — otherwise it stays counted as resolved while pointing at nothing.
     const POINTING_LABELS: &str =
-        "('import_guided','same_file','dotted_same_file','dotted_import_guided',\
+        "('import_guided','same_file','dotted_receiver_type','dotted_same_file','dotted_import_guided',\
           'dotted_same_service','import_file_affinity','same_service','global')";
 
     let dir = tempfile::tempdir().expect("temp dir");

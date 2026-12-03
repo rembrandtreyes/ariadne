@@ -141,9 +141,188 @@ fn test_csharp_parser() {
     assert!(!result.imports.is_empty(), "should find using directives");
 }
 
+/// `caller -> callee` for every call a parser found, in source order.
+fn call_pairs(result: &ariadne::parse::types::ParseResult) -> Vec<String> {
+    result
+        .calls
+        .iter()
+        .map(|c| format!("{} -> {}", c.caller_name, c.callee_name))
+        .collect()
+}
+
+#[test]
+fn test_csharp_calls_in_bodies_are_qualified_by_receiver_type() {
+    let source = r#"using Shop;
+var app = new App();
+app.Run();
+namespace Shop.Tests {
+  public class CartTests {
+    private readonly Cart _cart = new Cart();
+    private Repo Store { get; set; }
+    public int Total => _cart.Total();
+    [Fact]
+    public void Adds(Item given) {
+      var cart = new Cart();
+      Cart other = Factory.Make();
+      cart.Add(given);
+      other?.Clear();
+      this._cart.Total();
+      Store.Save(cart);
+      given.Price();
+      new Shop.Cart().Total();
+      Helper<int>(1);
+      System.Console.WriteLine("x");
+    }
+    void Helper<T>(T x) { }
+  }
+  public record Money(Cart Owner) { public int Twice() { return Owner.Total() * 2; } }
+}"#;
+    let result = get_parser(Language::CSharp)
+        .parse_file(source, "CartTests.cs")
+        .expect("parse succeeds");
+    assert_eq!(
+        call_pairs(&result),
+        [
+            // Top-level statements belong to `<module>`.
+            "<module> -> App",
+            "<module> -> App.Run",
+            // A field initializer runs on the class's behalf.
+            "CartTests -> Cart",
+            // A property body calls on the property's behalf.
+            "CartTests.Total -> Cart.Total",
+            "CartTests.Adds -> Cart",
+            "CartTests.Adds -> Factory.Make",
+            // Locals (`var` and declared), `?.`, `this.` fields, properties,
+            // parameters and `new T()` receivers name their type.
+            "CartTests.Adds -> Cart.Add",
+            "CartTests.Adds -> Cart.Clear",
+            "CartTests.Adds -> Cart.Total",
+            "CartTests.Adds -> Repo.Save",
+            "CartTests.Adds -> Item.Price",
+            "CartTests.Adds -> Cart.Total",
+            "CartTests.Adds -> Shop.Cart",
+            "CartTests.Adds -> Helper",
+            // An unknown receiver keeps its name.
+            "CartTests.Adds -> System.Console.WriteLine",
+            // Record parameters are properties.
+            "Money.Twice -> Cart.Total",
+        ]
+    );
+    let symbol = |name: &str| {
+        result
+            .symbols
+            .iter()
+            .find(|s| s.name == name)
+            .unwrap_or_else(|| panic!("no symbol {name}"))
+    };
+    assert_eq!(symbol("<module>").kind, SymbolKind::Module);
+    assert_eq!(symbol("Twice").qualified_name, "Money.Twice");
+    assert_eq!(symbol("Adds").decorators, ["test"], "[Fact] marks a test");
+    assert!(symbol("Helper").decorators.is_empty());
+}
+
+#[test]
+fn test_csharp_fixture_records_calls_inside_methods() {
+    let source =
+        std::fs::read_to_string("tests/fixtures/csharp_repo/Program.cs").expect("fixture exists");
+    let result = get_parser(Language::CSharp)
+        .parse_file(&source, "Program.cs")
+        .expect("parse succeeds");
+    let calls = call_pairs(&result);
+    for expected in [
+        "UserService.CreateUser -> ValidateName",
+        "Program.Main -> UserService",
+        "Program.Main -> UserService.CreateUser",
+    ] {
+        assert!(
+            calls.contains(&expected.to_string()),
+            "{expected} in {calls:?}"
+        );
+    }
+}
+
 // ---------------------------------------------------------------------------
 // Ruby
 // ---------------------------------------------------------------------------
+
+#[test]
+fn test_ruby_calls_in_methods_blocks_and_specs() {
+    let source = r#"require_relative '../lib/cart'
+RSpec.describe Shop::Cart do
+  let(:cart) { described_class.new }
+  subject(:order) { Order.new }
+  it 'totals' do
+    expect(cart.total).to eq(0)
+    order.place
+    [1].each { |n| n.zero? }
+  end
+end
+
+class Shop::Cart
+  attr_reader :items
+
+  def initialize(log)
+    @log = Logger.new
+  end
+
+  def total(scale = 1)
+    sum = items.sum
+    @log.info(sum)
+    validate!
+    refresh
+    Shop::Pricing.round(sum * scale)
+  end
+
+  private
+
+  def refresh; end
+end
+"#;
+    let result = get_parser(Language::Ruby)
+        .parse_file(source, "cart_spec.rb")
+        .expect("parse succeeds");
+    assert_eq!(
+        call_pairs(&result),
+        [
+            // RSpec blocks are top-level code.
+            "<module> -> RSpec.describe",
+            "<module> -> let",
+            "<module> -> Shop.Cart",
+            "<module> -> Order",
+            "<module> -> it",
+            "<module> -> to",
+            "<module> -> expect",
+            // `let(:cart) { described_class.new }` is a Shop::Cart.
+            "<module> -> Shop.Cart.total",
+            "<module> -> eq",
+            // `subject(:order) { Order.new }` is an Order.
+            "<module> -> Order.place",
+            "<module> -> each",
+            "<module> -> zero?",
+            "Shop::Cart#initialize -> Logger",
+            // `items.sum`: an unknown receiver keeps the bare method name.
+            // `items` itself is a call (a bare word that isn't a local); the
+            // locals `sum` and `scale` are not.
+            "Shop::Cart#total -> sum",
+            "Shop::Cart#total -> items",
+            // `@log = Logger.new` in initialize types the ivar.
+            "Shop::Cart#total -> Logger.info",
+            "Shop::Cart#total -> validate!",
+            "Shop::Cart#total -> refresh",
+            "Shop::Cart#total -> Shop.Pricing.round",
+        ]
+    );
+    let cart = result
+        .symbols
+        .iter()
+        .find(|s| s.qualified_name == "Shop::Cart");
+    assert_eq!(
+        cart.map(|s| s.name.as_str()),
+        Some("Cart"),
+        "class Shop::Cart is named Cart"
+    );
+    assert!(result.symbols.iter().any(|s| s.name == "<module>"));
+}
 
 #[test]
 fn test_ruby_parser() {

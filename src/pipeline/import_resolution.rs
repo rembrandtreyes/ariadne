@@ -209,6 +209,41 @@ fn resolve_module_path(
     None
 }
 
+/// Resolve a Ruby `require_relative` (against the requiring file's directory)
+/// or `require` (against the load path) to a file in the repository.
+///
+/// Ruby declares no load path in a manifest. `lib/` is on it for gems and
+/// RSpec, and a suite's own directory (`spec/`, `test/`) for its helpers, so
+/// a `require` is tried against the requiring file's directory and each one
+/// above it, directly and under `lib/`: from `spec/models/cart_spec.rb`,
+/// `require 'cart'` finds `lib/cart.rb` and `require 'spec_helper'` finds
+/// `spec/spec_helper.rb`. Gems (`require 'json'`) match no file and stay
+/// external.
+fn resolve_ruby_require(
+    module_path: &str,
+    importing_file_path: &str,
+    relative: bool,
+    file_paths: &HashMap<String, i64>,
+) -> Option<i64> {
+    let lookup = |base: &Path| -> Option<i64> {
+        let normalized = normalize_path(&base.join(module_path));
+        let path = normalized.to_string_lossy();
+        if path.ends_with(".rb") {
+            file_paths.get(path.as_ref()).copied()
+        } else {
+            file_paths.get(&format!("{path}.rb")).copied()
+        }
+    };
+    let dir = Path::new(importing_file_path)
+        .parent()
+        .unwrap_or_else(|| Path::new(""));
+    if relative {
+        return lookup(dir);
+    }
+    dir.ancestors()
+        .find_map(|d| lookup(d).or_else(|| lookup(&d.join("lib"))))
+}
+
 /// Resolve a Rust module path (e.g. `crate::db::query`) to a file ID.
 ///
 /// Handles `crate::`, `super::`, and `self::` prefixes by mapping them
@@ -296,6 +331,7 @@ fn resolve_rust_module_path(
 /// 2. Pre-loads all file paths into a HashMap for O(1) lookup
 /// 3. Resolves each import using language-appropriate module resolution:
 ///    - Rust: `crate::`, `super::`, `self::` module path mapping
+///    - Ruby: `require_relative` paths and `require` against the load path
 ///    - JS/TS: relative paths, extensions, index files, path aliases
 /// 4. After resolving the file, matches the imported symbol name
 pub fn resolve_imports(db: &Database) -> anyhow::Result<()> {
@@ -374,22 +410,27 @@ pub fn resolve_imports(db: &Database) -> anyhow::Result<()> {
         original_name,
     ) in &imports
     {
-        // External-marked rows get exactly one chance: a tsconfig alias
-        // match. Bare package specifiers ("react") match no alias and stay
-        // external without any filesystem-shaped lookup.
-        if *is_external && expand_alias(module_path, &aliases).is_none() {
-            continue;
-        }
-
-        // Dispatch to language-appropriate resolution
         let lang = file_languages
             .get(file_id)
             .map(|s| s.as_str())
             .unwrap_or("");
-        let resolved_file = if lang == "rust" {
-            resolve_rust_module_path(module_path, importing_file_path, &file_paths)
-        } else {
-            resolve_module_path(module_path, importing_file_path, &aliases, &file_paths)
+
+        // External-marked rows get exactly one chance: a tsconfig alias
+        // match. Bare package specifiers ("react") match no alias and stay
+        // external without any filesystem-shaped lookup. Ruby is the
+        // exception: its parser marks every `require` external, and the
+        // load-path lookup below tells the repository's own files from gems.
+        if *is_external && lang != "ruby" && expand_alias(module_path, &aliases).is_none() {
+            continue;
+        }
+
+        // Dispatch to language-appropriate resolution
+        let resolved_file = match lang {
+            "rust" => resolve_rust_module_path(module_path, importing_file_path, &file_paths),
+            "ruby" => {
+                resolve_ruby_require(module_path, importing_file_path, !*is_external, &file_paths)
+            }
+            _ => resolve_module_path(module_path, importing_file_path, &aliases, &file_paths),
         };
 
         if let Some(fid) = resolved_file {
@@ -879,5 +920,46 @@ mod tests {
 
         assert_eq!(get_resolved_file(&db, import_id), Some(utils_id));
         assert_eq!(get_resolved_symbol(&db, import_id), Some(sym_id));
+    }
+
+    #[test]
+    fn resolve_ruby_requires() {
+        let file_paths: HashMap<String, i64> = [
+            ("lib/shop/cart.rb", 1),
+            ("spec/spec_helper.rb", 2),
+            ("spec/shop/cart_spec.rb", 3),
+            ("lib/shout.rb", 4),
+        ]
+        .into_iter()
+        .map(|(p, id)| (p.to_string(), id))
+        .collect();
+        let from = "spec/shop/cart_spec.rb";
+
+        // require_relative: against the requiring file's directory.
+        assert_eq!(
+            resolve_ruby_require("../../lib/shop/cart", from, true, &file_paths),
+            Some(1)
+        );
+        assert_eq!(
+            resolve_ruby_require("../spec_helper.rb", from, true, &file_paths),
+            Some(2)
+        );
+        // require: up the tree, directly and under lib/.
+        assert_eq!(
+            resolve_ruby_require("shop/cart", from, false, &file_paths),
+            Some(1)
+        );
+        assert_eq!(
+            resolve_ruby_require("spec_helper", from, false, &file_paths),
+            Some(2)
+        );
+        assert_eq!(
+            resolve_ruby_require("shout", from, false, &file_paths),
+            Some(4)
+        );
+        // A gem.
+        assert_eq!(resolve_ruby_require("json", from, false, &file_paths), None);
+        // require_relative never searches the load path.
+        assert_eq!(resolve_ruby_require("shout", from, true, &file_paths), None);
     }
 }

@@ -40,9 +40,10 @@ pub fn detect_dead_code(db: &Database, config: &RepoConfig) -> anyhow::Result<()
     )?;
 
     // Mark synthetic <module> symbols as entry points. These are inserted by
-    // the JS/TS parsers to anchor module-level call edges (calls made at file
-    // scope with caller_name = "<module>"). They must be reachable so the BFS
-    // follows the call edges they own into actual callees.
+    // the JS/TS, Ruby and C# (top-level statements) parsers to anchor
+    // module-level call edges (calls made at file scope with caller_name =
+    // "<module>"). They must be reachable so the BFS follows the call edges
+    // they own into actual callees.
     conn.execute(
         "UPDATE symbols SET is_entry_point = 1 WHERE name = '<module>'",
         [],

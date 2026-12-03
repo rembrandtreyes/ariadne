@@ -124,6 +124,7 @@ fn test_resolve_calls_resolution_field_set() {
     let known_resolutions = [
         "import_guided",
         "same_file",
+        "dotted_receiver_type",
         "dotted_same_file",
         "dotted_import_guided",
         "dotted_same_service",
@@ -529,5 +530,77 @@ fn test_name_fallback_never_crosses_language_families() {
     assert_eq!(
         to_ts, 1,
         "JavaScript calls should still resolve to TypeScript exports"
+    );
+}
+
+#[test]
+fn test_receiver_type_beats_a_same_named_method_nearby() {
+    // `cart.Total()` inside Order calls Cart.Total, not Order's own Total.
+    // The name alone would pick the same-file method; the receiver's type
+    // (`Cart cart`) names the right one. Likewise in Ruby, where
+    // `cart = Shop::Cart.new` types the local.
+    let (db, _tmp) = setup_ts_fixture(&[
+        (
+            "Shop/Cart.cs",
+            "namespace Shop { public class Cart { public int Total() { return 3; } } }\n",
+        ),
+        (
+            "Shop/Order.cs",
+            "namespace Shop {\n  public class Order {\n    public int Total() { return 9; }\n    public int Sum(Cart cart) { return cart.Total() + Total(); }\n  }\n}\n",
+        ),
+        (
+            "lib/shop/cart.rb",
+            "module Shop\n  class Cart\n    def total\n      3\n    end\n  end\nend\n",
+        ),
+        (
+            "lib/shop/order.rb",
+            "module Shop\n  class Order\n    def total\n      9\n    end\n\n    def sum\n      cart = Shop::Cart.new\n      cart.total + total\n    end\n  end\nend\n",
+        ),
+    ]);
+    let targets = |caller_file: &str| -> Vec<(String, String, String)> {
+        let mut stmt = db
+            .conn()
+            .prepare(
+                "SELECT c.callee_name, s.qualified_name, c.resolution FROM calls c
+                 JOIN files cf ON cf.id = c.file_id
+                 JOIN symbols s ON s.id = c.callee_symbol_id
+                 WHERE cf.path = ?1 AND s.name IN ('Total', 'total')
+                 ORDER BY c.line, c.id",
+            )
+            .expect("prepare");
+        let rows = stmt
+            .query_map([caller_file], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
+            .expect("query");
+        rows.collect::<Result<_, _>>().expect("rows")
+    };
+    assert_eq!(
+        targets("Shop/Order.cs"),
+        [
+            (
+                "Cart.Total".to_string(),
+                "Cart.Total".to_string(),
+                "dotted_receiver_type".to_string()
+            ),
+            (
+                "Total".to_string(),
+                "Order.Total".to_string(),
+                "same_file".to_string()
+            ),
+        ]
+    );
+    assert_eq!(
+        targets("lib/shop/order.rb"),
+        [
+            (
+                "Shop.Cart.total".to_string(),
+                "Shop::Cart#total".to_string(),
+                "dotted_receiver_type".to_string()
+            ),
+            (
+                "total".to_string(),
+                "Shop::Order#total".to_string(),
+                "same_file".to_string()
+            ),
+        ]
     );
 }

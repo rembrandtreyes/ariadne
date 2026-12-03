@@ -213,7 +213,40 @@ const BUILTIN_NAMES: &[&str] = &[
     "or_insert",
     "or_insert_with",
     "default",
+    // Test-framework DSLs (RSpec, Jest, Mocha): `describe`/`it` blocks are
+    // calls, and whatever they don't resolve to user code is the framework.
+    "describe",
+    "context",
+    "it",
+    "specify",
+    "test",
+    "before",
+    "after",
+    "around",
+    "beforeEach",
+    "afterEach",
+    "beforeAll",
+    "afterAll",
+    "let",
+    "to",
+    "not_to",
+    "to_not",
+    "eq",
+    "eql",
+    "be",
+    // Ruby Kernel
+    "puts",
+    "raise",
 ];
+
+/// Whether a callee segment is a plain identifier (`Cart`, `total?`), not a
+/// fragment of an expression such as `Where(x => x`.
+fn is_name(segment: &str) -> bool {
+    !segment.is_empty()
+        && segment
+            .chars()
+            .all(|c| c.is_alphanumeric() || matches!(c, '_' | '?' | '!'))
+}
 
 fn is_builtin(name: &str) -> bool {
     // Strip trailing `!` for Rust macro calls (e.g., "format!" -> "format")
@@ -229,7 +262,7 @@ fn is_builtin(name: &str) -> bool {
 /// Multi-pass approach:
 ///   Pass 0 - Import-guided resolution        (confidence 0.98)
 ///   Pass 1 - Same-file exact match            (confidence 0.95)
-///   Pass 2 - Dotted expression resolution     (confidence 0.85-0.88)
+///   Pass 2 - Dotted expression resolution     (confidence 0.65-0.90)
 ///   Pass 3 - Import-file affinity             (confidence 0.80)
 ///   Pass 4 - Same-service exact match         (confidence 0.75)
 ///   Pass 5 - Global exact match               (confidence 0.50)
@@ -365,6 +398,20 @@ pub fn resolve_calls(db: &Database) -> anyhow::Result<()> {
              AND i.resolved_file_id IS NOT NULL
              LIMIT 1",
         )?;
+        // `Type.method`: qualified names join with `.`, `::` (Ruby modules)
+        // or `#` (Ruby instance methods), so both sides are compared with
+        // every separator read as `.`. `?2` is `.Type.method`.
+        let mut receiver_type_stmt = conn.prepare(&format!(
+            "SELECT s.id FROM symbols s
+             JOIN files f ON s.file_id = f.id
+             JOIN files cf ON cf.id = ?3
+             WHERE s.name = ?1
+               AND substr('.' || REPLACE(REPLACE(s.qualified_name, '::', '.'), '#', '.'),
+                          -length(?2)) = ?2
+               AND {SAME_LANGUAGE_FAMILY}
+             ORDER BY (s.file_id = ?3) DESC, f.path ASC, s.line_start ASC, s.id ASC
+             LIMIT 1"
+        ))?;
         let mut same_service_stmt = conn.prepare(&format!(
             "SELECT s.id FROM symbols s
              JOIN files f ON s.file_id = f.id
@@ -379,6 +426,23 @@ pub fn resolve_calls(db: &Database) -> anyhow::Result<()> {
                 Some(m) if !m.is_empty() => m,
                 _ => continue,
             };
+
+            // 2t: The receiver names a type (`Cart.Total`, or `cart.Total`
+            // that the parser qualified from `Cart cart`): the method
+            // declared on that type, ahead of any same-named method that
+            // merely shares the file or service.
+            let mut segments = callee_name.rsplit('.');
+            let receiver_type = segments.nth(1).filter(|t| is_name(t));
+            if let Some(receiver_type) = receiver_type {
+                let suffix = format!(".{receiver_type}.{method_name}");
+                let found: Option<i64> = receiver_type_stmt
+                    .query_row(params![method_name, suffix, file_id], |row| row.get(0))
+                    .ok();
+                if let Some(sym_id) = found {
+                    update_stmt.execute(params![sym_id, 0.90, "dotted_receiver_type", call_id])?;
+                    continue;
+                }
+            }
 
             // 2a: Same-file match on extracted method name
             let found: Option<i64> = same_file_stmt
