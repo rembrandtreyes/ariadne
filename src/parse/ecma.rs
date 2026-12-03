@@ -2494,13 +2494,24 @@ impl<'a, 'r> Walker<'a, 'r> {
                 }
             }
             "ternary_expression" => {
+                // `e instanceof C ? e.f() : …`: in the first branch `e` is a `C`.
+                let mut narrowed = Vec::new();
                 if let Some(condition) = node.child_by_field_name("condition") {
                     self.expr(condition);
+                    self.instance_checks(condition, &mut narrowed);
                 }
                 let mut members = Vec::new();
                 for field in ["consequence", "alternative"] {
                     if let Some(branch) = node.child_by_field_name(field) {
+                        let scoped = field == "consequence" && !narrowed.is_empty();
+                        if scoped {
+                            self.scopes
+                                .push(std::mem::take(&mut narrowed).into_iter().collect());
+                        }
                         let ty = self.expr(branch);
+                        if scoped {
+                            self.scopes.pop();
+                        }
                         if !ty.is_unknown() {
                             members.push(ty);
                         }
@@ -2509,18 +2520,32 @@ impl<'a, 'r> Walker<'a, 'r> {
                 union_of(members)
             }
             "binary_expression" => {
-                let left = node
-                    .child_by_field_name("left")
-                    .map(|l| self.expr(l))
-                    .unwrap_or(TypeExpr::Unknown);
-                let right = node
-                    .child_by_field_name("right")
-                    .map(|r| self.expr(r))
-                    .unwrap_or(TypeExpr::Unknown);
                 let operator = node
                     .child_by_field_name("operator")
                     .map(|o| self.text(o))
                     .unwrap_or_default();
+                let left = node
+                    .child_by_field_name("left")
+                    .map(|l| self.expr(l))
+                    .unwrap_or(TypeExpr::Unknown);
+                // `e instanceof C && e.f()`: on the right, `e` is a `C`.
+                let mut narrowed = Vec::new();
+                if operator == "&&" {
+                    if let Some(left) = node.child_by_field_name("left") {
+                        self.instance_checks(left, &mut narrowed);
+                    }
+                }
+                let scoped = !narrowed.is_empty();
+                if scoped {
+                    self.scopes.push(narrowed.into_iter().collect());
+                }
+                let right = node
+                    .child_by_field_name("right")
+                    .map(|r| self.expr(r))
+                    .unwrap_or(TypeExpr::Unknown);
+                if scoped {
+                    self.scopes.pop();
+                }
                 match operator {
                     "||" | "??" => union_of(
                         [left, right]

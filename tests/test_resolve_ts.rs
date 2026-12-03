@@ -1054,3 +1054,33 @@ fn calls_in_decorators_are_recorded_for_what_they_decorate() {
     assert_target(&calls, file, 13, "token", "src/app.ts:token");
     assert_eq!(call(&calls, file, 13, "token").caller, "Api.constructor");
 }
+
+#[test]
+fn instanceof_narrows_in_a_conditional_expression_and_after_and() {
+    let calls = index(&[(
+        "src/errors.ts",
+        "export class RequestError extends Error {\n\
+         \x20 context(): string { return '' }\n\
+         }\n\
+         export function describe(error: unknown): string {\n\
+         \x20 const a = error instanceof RequestError ? error.context() : ''\n\
+         \x20 const b = error instanceof RequestError && error.context()\n\
+         \x20 return a + b\n\
+         }\n",
+    )]);
+    let file = "src/errors.ts";
+    assert_target(
+        &calls,
+        file,
+        5,
+        "error.context",
+        "src/errors.ts:RequestError.context",
+    );
+    assert_target(
+        &calls,
+        file,
+        6,
+        "error.context",
+        "src/errors.ts:RequestError.context",
+    );
+}
