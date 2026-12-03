@@ -98,6 +98,9 @@ pub struct EcmaResolver<'m> {
     /// Definitions written directly inside another, by name.
     members: HashMap<SymId, HashMap<String, Vec<SymId>>>,
     parents: HashMap<SymId, Vec<TypeExpr>>,
+    /// The namespaces merged with a class, enum, function or namespace of
+    /// the same name in the same scope (`class A {}` and `namespace A {}`).
+    merged: HashMap<SymId, Vec<SymId>>,
     /// Import specifier → file, per importing file.
     specifiers: HashMap<FileIdx, HashMap<String, Option<FileIdx>>>,
 }
@@ -119,6 +122,7 @@ impl<'m> EcmaResolver<'m> {
             fields: HashMap::new(),
             members: HashMap::new(),
             parents: HashMap::new(),
+            merged: HashMap::new(),
             specifiers: HashMap::new(),
         };
         for (file, info) in model.files.iter().enumerate() {
@@ -242,6 +246,37 @@ impl<'m> EcmaResolver<'m> {
                 }
             }
         }
+        // TypeScript merges a namespace with the class, enum, function or
+        // namespace of its name in the same scope: `A.f` may be either's.
+        let mut merged: HashMap<SymId, Vec<SymId>> = HashMap::new();
+        for syms in resolver
+            .top
+            .values()
+            .chain(resolver.members.values())
+            .flat_map(HashMap::values)
+        {
+            let namespaces: Vec<SymId> = syms
+                .iter()
+                .copied()
+                .filter(|&s| model.symbols[s].kind == Kind::Module)
+                .collect();
+            if namespaces.is_empty() {
+                continue;
+            }
+            for &sym in syms {
+                if matches!(
+                    model.symbols[sym].kind,
+                    Kind::Class | Kind::Enum | Kind::Function | Kind::Module
+                ) {
+                    let others: Vec<SymId> =
+                        namespaces.iter().copied().filter(|&n| n != sym).collect();
+                    if !others.is_empty() {
+                        merged.insert(sym, others);
+                    }
+                }
+            }
+        }
+        resolver.merged = merged;
         resolver
     }
 
@@ -686,7 +721,9 @@ impl<'m> EcmaResolver<'m> {
                     self.file_name(file, segment, true, depth + 1, &mut HashSet::new())
                 }
                 Ty::Module(None) => Named::External(segment.clone()),
-                Ty::Class(ns) if self.is_namespace(ns) => self.namespace_member(ns, segment),
+                Ty::Class(sym) => self
+                    .namespace_with(sym, segment)
+                    .map_or(Named::None, |ns| self.namespace_member(ns, segment)),
                 _ => Named::None,
             };
         }
@@ -1116,6 +1153,20 @@ impl<'m> EcmaResolver<'m> {
         }
     }
 
+    /// The namespace that declares `name` for the value `sym`: `sym` itself
+    /// when it is a namespace that does, else a namespace merged with it.
+    fn namespace_with(&self, sym: SymId, name: &str) -> Option<SymId> {
+        let declares = |ns: SymId| self.members.get(&ns).is_some_and(|m| m.contains_key(name));
+        if self.is_namespace(sym) && declares(sym) {
+            return Some(sym);
+        }
+        self.merged
+            .get(&sym)?
+            .iter()
+            .copied()
+            .find(|&ns| declares(ns))
+    }
+
     fn find_member(&self, sym: SymId, name: &str, skip_own: bool) -> Option<SymId> {
         match self.member(sym, name, skip_own) {
             Some(Member::Method(method)) => Some(method),
@@ -1141,6 +1192,11 @@ impl<'m> EcmaResolver<'m> {
     fn attribute(&self, base: &Ty, name: &str, depth: u32) -> Ty {
         if depth > MAX_DEPTH {
             return Ty::Unknown;
+        }
+        if let Ty::Class(sym) | Ty::Function(sym) = base {
+            if let Some(ns) = self.namespace_with(*sym, name) {
+                return self.value_of(self.namespace_member(ns, name));
+            }
         }
         match base {
             Ty::Module(Some(file)) => {
@@ -1196,6 +1252,12 @@ impl<'m> EcmaResolver<'m> {
     fn method_result(&self, receiver: &Ty, name: &str, depth: u32) -> Ty {
         if depth > MAX_DEPTH {
             return Ty::Unknown;
+        }
+        if let Ty::Class(sym) | Ty::Function(sym) = receiver {
+            if let Some(ns) = self.namespace_with(*sym, name) {
+                let callee = self.value_of(self.namespace_member(ns, name));
+                return self.call_result(&callee, depth + 1);
+            }
         }
         match receiver {
             Ty::Module(Some(file)) => {
@@ -1355,6 +1417,14 @@ impl<'m> EcmaResolver<'m> {
     }
 
     fn method_decision(&self, receiver: &Ty, name: &str, depth: u32) -> Decision {
+        if let Ty::Class(sym) | Ty::Function(sym) = receiver {
+            match self.namespace_with(*sym, name) {
+                Some(ns) if ns != *sym => {
+                    return self.method_decision(&Ty::Class(ns), name, depth + 1);
+                }
+                _ => {}
+            }
+        }
         match receiver {
             Ty::Module(Some(file)) => {
                 let path = &self.m.files[*file].path;

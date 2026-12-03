@@ -742,3 +742,92 @@ fn awaiting_a_thenable_class_gives_what_it_resolves_to() {
         "src/task.ts:Item.name",
     );
 }
+
+#[test]
+fn a_namespace_merged_with_a_class_or_enum_adds_to_its_members() {
+    // TypeScript merges `namespace X` into the class, enum or function `X`
+    // of the same scope, and two `namespace X` blocks into one.
+    let calls = index(&[
+        (
+            "src/period.ts",
+            "export enum Period { Year = 'year', Quarter = 'quarter' }\n\
+             export namespace Period {\n\
+             \x20 export function rank(p: Period): number { return p === Period.Year ? 0 : 1 }\n\
+             }\n\
+             export class Line {\n\
+             \x20 static empty(): Line { return new Line() }\n\
+             \x20 version(): number { return 1 }\n\
+             }\n\
+             export namespace Line {\n\
+             \x20 export function fromRow(row: string): Line { return new Line() }\n\
+             \x20 export interface Props { id: string }\n\
+             }\n\
+             export function make() {}\n\
+             export namespace make { export function twice() {} }\n\
+             export namespace Ids { export function next() {} }\n\
+             export namespace Ids { export function reset() {} }\n",
+        ),
+        (
+            "src/use.ts",
+            "import { Period, Line, make, Ids } from './period'\n\
+             export function run(props: Line.Props) {\n\
+             \x20 Period.rank(Period.Year)\n\
+             \x20 const line = Line.fromRow(props.id)\n\
+             \x20 line.version()\n\
+             \x20 Line.empty()\n\
+             \x20 make.twice()\n\
+             \x20 Ids.next()\n\
+             \x20 Ids.reset()\n\
+             }\n",
+        ),
+    ]);
+    assert_target(
+        &calls,
+        "src/use.ts",
+        3,
+        "Period.rank",
+        "src/period.ts:Period.rank",
+    );
+    assert_target(
+        &calls,
+        "src/use.ts",
+        4,
+        "Line.fromRow",
+        "src/period.ts:Line.fromRow",
+    );
+    assert_target(
+        &calls,
+        "src/use.ts",
+        5,
+        "line.version",
+        "src/period.ts:Line.version",
+    );
+    assert_target(
+        &calls,
+        "src/use.ts",
+        6,
+        "Line.empty",
+        "src/period.ts:Line.empty",
+    );
+    assert_target(
+        &calls,
+        "src/use.ts",
+        7,
+        "make.twice",
+        "src/period.ts:make.twice",
+    );
+    assert_target(
+        &calls,
+        "src/use.ts",
+        8,
+        "Ids.next",
+        "src/period.ts:Ids.next",
+    );
+    assert_target(
+        &calls,
+        "src/use.ts",
+        9,
+        "Ids.reset",
+        "src/period.ts:Ids.reset",
+    );
+}
