@@ -1,0 +1,7 @@
+{
+  "name": "@shop/cart",
+  "version": "1.0.0",
+  "type": "module",
+  "main": "src/total.ts",
+  "dependencies": { "@shop/money": "*" }
+}

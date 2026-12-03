@@ -209,3 +209,43 @@ fn a_test_that_imports_a_changed_file_the_index_does_not_parse_is_listed() {
         "`@/locales/en.json` is a file the test imports, though no symbol is in it"
     );
 }
+
+#[test]
+fn a_step_into_another_package_counts_one_more() {
+    // `@shop/cart` takes `format` from the barrel of `@shop/money`, a
+    // package of the same workspace. The library's own test is nearest;
+    // the app's test that imports the library is one step further for the
+    // package it crosses into, and the app's test of its own module that
+    // imports the library is one further still.
+    let dir = repo_from("vitest_workspace");
+    let report = checked(
+        dir.path(),
+        "packages/money/src/format.ts",
+        "SYMBOL = \"$\"",
+        "SYMBOL = \"€\"",
+    );
+    assert_eq!(
+        by_import(&report),
+        [
+            ("packages/money/src/format.test.ts", "format", 1),
+            ("packages/cart/src/price.test.ts", "shows a price", 2),
+            ("packages/cart/src/total.test.ts", "adds the prices", 3),
+        ],
+    );
+}
+
+#[test]
+fn a_package_passes_on_only_the_names_taken_from_it() {
+    let dir = repo_from("vitest_workspace");
+    let report = checked(
+        dir.path(),
+        "packages/money/src/round.ts",
+        "PLACES = 2",
+        "PLACES = 3",
+    );
+    assert!(
+        report.affected_tests.is_empty(),
+        "the app takes only `format` from the library: {:?}",
+        report.affected_tests
+    );
+}

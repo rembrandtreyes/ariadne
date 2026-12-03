@@ -8,8 +8,15 @@
 //! the whole module (`import * as`, `import "./x"`, `require`, `import()`,
 //! a mock) depends on everything it passes on. A type-only import is erased
 //! before the code runs and is no dependency at all.
+//!
+//! A step from one package into another counts one more than a step within
+//! one, a package being the nearest directory above a file that holds a
+//! `package.json`. In a monorepo, a change to a shared library reaches the
+//! tests of every app that loads it; the library's own tests stay nearest.
 
-use std::collections::{HashMap, HashSet, VecDeque};
+use std::cmp::Reverse;
+use std::collections::{BinaryHeap, HashMap, HashSet};
+use std::path::{Path, PathBuf};
 
 use crate::db::Database;
 use crate::parse::types::ImportKind;
@@ -37,6 +44,8 @@ pub struct ImportGraph {
     stars: Vec<Vec<usize>>,
     /// Names each file exports and defines itself.
     defines: Vec<HashSet<String>>,
+    /// The package each file is in (see [`package_of`]).
+    packages: Vec<Option<String>>,
 }
 
 impl ImportGraph {
@@ -99,7 +108,30 @@ impl ImportGraph {
                 graph.defines[id].insert(name);
             }
         }
+        let root: Option<PathBuf> = conn
+            .query_row("SELECT repo_path FROM services LIMIT 1", [], |row| {
+                row.get::<_, String>(0)
+            })
+            .ok()
+            .map(PathBuf::from)
+            .filter(|root| root.is_dir());
+        if let Some(root) = root {
+            let mut known = HashMap::new();
+            graph.packages = graph
+                .paths
+                .iter()
+                .map(|path| package_of(&root, path, &mut known))
+                .collect();
+        } else {
+            graph.packages = vec![None; graph.paths.len()];
+        }
         Ok(graph)
+    }
+
+    /// What a step from `from` to `to` adds for crossing into another
+    /// package: 1, or 0 within one.
+    fn crossing(&self, from: usize, to: usize) -> u32 {
+        u32::from(self.packages.get(from) != self.packages.get(to))
     }
 
     fn id(&mut self, path: &str) -> usize {
@@ -148,7 +180,8 @@ impl ImportGraph {
     /// and one more for each file whose own code is between them. A file
     /// that only passes names on (a barrel) adds nothing: taking `Button`
     /// from `components/index.ts` is as near as importing the file that
-    /// defines it. The changed files themselves are not listed.
+    /// defines it. Each step into another package adds one more. The
+    /// changed files themselves are not listed.
     pub fn importers(&self, changed: &[&str]) -> HashMap<String, u32> {
         let files = self.paths.len();
         // Nodes: a file's own code (`file`), everything it is and passes on
@@ -158,7 +191,7 @@ impl ImportGraph {
         let mut pending: Vec<(usize, String)> = Vec::new();
         // Edges reversed: from a node to the nodes that depend on it, with
         // the distance added: 1 for a file's own import, 0 within a file
-        // and through a re-export.
+        // and through a re-export, and 1 more into another package.
         let mut edges: Vec<Vec<(usize, u32)>> = vec![Vec::new(); 2 * files];
         let node = |take: &Take,
                     to: usize,
@@ -176,17 +209,17 @@ impl ImportGraph {
         for file in 0..files {
             for (to, take) in &self.uses[file] {
                 let target = node(take, *to, &mut names, &mut pending, &mut edges);
-                edges[target].push((file, 1));
+                edges[target].push((file, 1 + self.crossing(file, *to)));
             }
             edges[file].push((all(file), 0));
             for passed in self.reexports[file].values() {
                 for (to, take) in passed {
                     let target = node(take, *to, &mut names, &mut pending, &mut edges);
-                    edges[target].push((all(file), 0));
+                    edges[target].push((all(file), self.crossing(file, *to)));
                 }
             }
             for &star in &self.stars[file] {
-                edges[all(star)].push((all(file), 0));
+                edges[all(star)].push((all(file), self.crossing(file, star)));
             }
         }
 
@@ -197,7 +230,7 @@ impl ImportGraph {
             if let Some(passed) = self.reexports[file].get(&name) {
                 for (to, take) in passed.clone() {
                     let target = node(&take, to, &mut names, &mut pending, &mut edges);
-                    edges[target].push((here, 0));
+                    edges[target].push((here, self.crossing(file, to)));
                 }
                 continue;
             }
@@ -222,29 +255,28 @@ impl ImportGraph {
                     &mut pending,
                     &mut edges,
                 );
-                edges[target].push((here, 0));
+                edges[target].push((here, self.crossing(file, star)));
             }
         }
 
         // The nearest each node is to a changed file's code.
         let mut distance: Vec<u32> = vec![u32::MAX; edges.len()];
-        let mut queue: VecDeque<usize> = VecDeque::new();
+        let mut queue: BinaryHeap<Reverse<(u32, usize)>> = BinaryHeap::new();
         for path in changed {
             if let Some(&file) = self.ids.get(*path) {
                 distance[file] = 0;
-                queue.push_back(file);
+                queue.push(Reverse((0, file)));
             }
         }
-        while let Some(at) = queue.pop_front() {
+        while let Some(Reverse((at_distance, at))) = queue.pop() {
+            if at_distance > distance[at] {
+                continue;
+            }
             for &(dependent, cost) in &edges[at] {
-                let through = distance[at] + cost;
+                let through = at_distance + cost;
                 if through < distance[dependent] {
                     distance[dependent] = through;
-                    if cost == 0 {
-                        queue.push_front(dependent);
-                    } else {
-                        queue.push_back(dependent);
-                    }
+                    queue.push(Reverse((through, dependent)));
                 }
             }
         }
@@ -256,4 +288,42 @@ impl ImportGraph {
             .map(|file| (self.paths[file].clone(), distance[file]))
             .collect()
     }
+}
+
+/// The package `path` is in: the nearest directory above it, the
+/// repository's root included, that holds a `package.json`, from `root`;
+/// `None` when none does. `known` remembers what each directory looked up
+/// so far is in.
+fn package_of(
+    root: &Path,
+    path: &str,
+    known: &mut HashMap<String, Option<String>>,
+) -> Option<String> {
+    let mut looked: Vec<&str> = Vec::new();
+    let mut dir = parent(path);
+    let found = loop {
+        let Some(at) = dir else {
+            break None;
+        };
+        if let Some(found) = known.get(at) {
+            break found.clone();
+        }
+        looked.push(at);
+        if root.join(at).join("package.json").is_file() {
+            break Some(at.to_string());
+        }
+        dir = parent(at);
+    };
+    for at in looked {
+        known.insert(at.to_string(), found.clone());
+    }
+    found
+}
+
+/// The directory `path` is in, `""` for the root; `None` above the root.
+fn parent(path: &str) -> Option<&str> {
+    if path.is_empty() {
+        return None;
+    }
+    Some(path.rsplit_once('/').map_or("", |(dir, _)| dir))
 }
