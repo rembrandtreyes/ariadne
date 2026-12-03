@@ -17,6 +17,15 @@ const FIXTURE_SEGMENTS: [&str; 4] = ["fixtures", "__fixtures__", "testdata", "te
 /// Path segments that mark a file as test code.
 const TEST_SEGMENTS: [&str; 5] = ["tests", "test", "__tests__", "spec", "specs"];
 
+/// Whether a directory name is a .NET test project (`MyApp.Tests`,
+/// `MyApp.UnitTests`, `MyApp.IntegrationTests`, `MyApp.Test`), the usual
+/// home of C# tests, which often sit at the repository root.
+fn is_dotnet_test_project(segment: &str) -> bool {
+    segment
+        .rsplit_once('.')
+        .is_some_and(|(stem, last)| !stem.is_empty() && (last == "Test" || last.ends_with("Tests")))
+}
+
 /// A file whose risk score is at or above this value is a hotspot.
 pub const HOTSPOT_THRESHOLD: f64 = 0.4;
 
@@ -145,8 +154,13 @@ fn is_fixture_path(path: &str) -> bool {
 }
 
 fn is_test_path(path: &str) -> bool {
-    segments(path).any(|s| TEST_SEGMENTS.contains(&s))
-        || is_test_file_name(segments(path).last().unwrap_or(""))
+    let segs: Vec<&str> = segments(path).collect();
+    let Some((file_name, dirs)) = segs.split_last() else {
+        return false;
+    };
+    segs.iter().any(|s| TEST_SEGMENTS.contains(s))
+        || dirs.iter().any(|d| is_dotnet_test_project(d))
+        || is_test_file_name(file_name)
 }
 
 /// True when strictly more than half of `symbol_count` symbols are tests.
@@ -216,6 +230,27 @@ mod tests {
             Scope::Test
         );
         assert_eq!(symbol_scope("src/app.py", false), Scope::Prod);
+        assert_eq!(symbol_scope("spec/models/user_spec.rb", false), Scope::Test);
+        assert_eq!(
+            symbol_scope("src/test/java/com/acme/FooTest.java", false),
+            Scope::Test
+        );
+        assert_eq!(
+            symbol_scope("web/src/__tests__/app.tsx", false),
+            Scope::Test
+        );
+        assert_eq!(
+            symbol_scope("MyApp.Tests/OrderTests.cs", false),
+            Scope::Test
+        );
+        assert_eq!(
+            symbol_scope("src/MyApp.UnitTests/OrderTests.cs", false),
+            Scope::Test
+        );
+        // A .NET test-project name only counts as a directory, and only with a stem.
+        assert_eq!(symbol_scope("src/MyApp/Order.Tests", false), Scope::Prod);
+        assert_eq!(symbol_scope("src/.Tests/order.cs", false), Scope::Prod);
+        assert_eq!(symbol_scope("src/MyApp/Contest.cs", false), Scope::Prod);
         // Fixtures win over everything.
         assert_eq!(
             symbol_scope("tests/fixtures/repo/app.py", true),

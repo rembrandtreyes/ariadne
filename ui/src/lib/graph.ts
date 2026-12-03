@@ -17,7 +17,15 @@ export function buildIndex(graph: GraphData, files: FileMetrics[]): GraphIndex {
   for (const n of graph.nodes) {
     const f = byPath.get(n.file);
     const scope = n.scope ?? f?.scope;
-    if (!f || scope === 'fixture' || n.name.startsWith('<')) continue;
+    if (!f || scope === 'fixture') continue;
+    if (n.name.startsWith('<')) {
+      // Top-level code. In a test file it is the test (JS/TS describe/it blocks), so keep it, named by file;
+      // in production it is noise in the picture.
+      if (scope !== 'test') continue;
+      const base = n.file.split('/').pop() ?? n.file;
+      syms.set(n.id, { id: n.id, name: base, qn: n.file, kind: 'module', file: n.file, module: f.module, scope, line: n.line_start });
+      continue;
+    }
     syms.set(n.id, { id: n.id, name: n.name, qn: n.qualified_name || n.name, kind: n.kind, file: n.file, module: f.module, scope, line: n.line_start });
   }
   const callers = new Map<string, Set<string>>(), callees = new Map<string, Set<string>>();

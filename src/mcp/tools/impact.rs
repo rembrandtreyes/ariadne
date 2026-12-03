@@ -159,16 +159,16 @@ impl AriadneService {
                 }
             }
 
-            // Deduplicate tests by name
-            affected_tests.sort_by(|a, b| {
-                a.get("name")
-                    .and_then(|v| v.as_str())
-                    .cmp(&b.get("name").and_then(|v| v.as_str()))
-            });
-            affected_tests.dedup_by(|a, b| {
-                a.get("name").and_then(|v| v.as_str())
-                    == b.get("name").and_then(|v| v.as_str())
-            });
+            // Deduplicate tests reached from several changed symbols. Key on the
+            // symbol (qualified name + file), not the bare name: `test_create`
+            // in two files, or the `<module>` of two JS test files whose
+            // describe/it blocks hold the calls, are different tests.
+            let key = |t: &serde_json::Value| {
+                let f = |k: &str| t.get(k).and_then(|v| v.as_str()).unwrap_or("").to_string();
+                (f("name"), f("file"), f("qualified_name"))
+            };
+            affected_tests.sort_by_key(key);
+            affected_tests.dedup_by(|a, b| key(a) == key(b));
 
             // Build review focus: files ranked by how many affected symbols they contain
             let mut review_focus: Vec<_> = all_affected_files.into_iter().collect();
@@ -317,7 +317,9 @@ impl AriadneService {
                             continue;
                         }
                         if let Some(sym) = graph.get_symbol(idx) {
-                            if sym.is_test && visited_global.insert(sym.name.clone()) {
+                            // One entry per test symbol: names repeat across files
+                            // (`test_create`, or `<module>` for JS describe/it).
+                            if sym.is_test && visited_global.insert(idx) {
                                 tests.push(serde_json::json!({
                                     "name": sym.name,
                                     "qualified_name": sym.qualified_name,

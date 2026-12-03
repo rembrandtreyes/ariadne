@@ -71,7 +71,7 @@ Colour has one meaning each, everywhere: violet is the thread you're following, 
 
 Every test number on the Impact view (the caption, the stat, the chip under each column, the bars, "Tests to run", the copied brief and the suggestion cards on the landing page) comes from one list: every test that reaches the function at any distance, walking through test helpers too (`testsReaching` in `lib/graph.ts`). Each column's chip holds the tests that many calls away, and the last column also holds any further away, so the chips add up to the total.
 
-This walk uses `scope` rather than the server's edit plan, because the plan only recognises tests the parser marked, and today only the Rust parser marks them. For a Rust repository the two agree exactly.
+Indexing marks every symbol in a test path as a test, in every language (`pipeline::parsing::mark_test_file_symbols`, using the same path rules), so this count agrees with the server's edit plan and the MCP `affected_tests` tool. Top-level code in a test file (`<module>`, where JS/TS `describe`/`it` blocks put their calls) counts as a test and is shown by its file name. The walk runs in the browser so the numbers appear with the picture, without waiting for the plan.
 
 ## Robustness plan for the full migration
 

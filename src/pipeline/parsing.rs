@@ -1,3 +1,4 @@
+use crate::analysis::scope::{symbol_scope, Scope};
 use crate::db::write;
 use crate::db::Database;
 use crate::parse;
@@ -7,19 +8,22 @@ use std::path::Path;
 
 use super::discovery::DiscoveryResult;
 
-/// Detect integration test files (tests/test_*.rs) and mark all their
-/// functions as test symbols so dead code analysis seeds them.
-fn mark_test_file_symbols(path: &Path, result: &mut ParseResult) {
-    let is_test_file = path
-        .file_name()
-        .and_then(|f| f.to_str())
-        .is_some_and(|name| name.starts_with("test_") && name.ends_with(".rs"))
-        && path.to_string_lossy().contains("/tests/");
-    if is_test_file {
-        for sym in &mut result.symbols {
-            if !sym.decorators.contains(&"test".to_string()) {
-                sym.decorators.push("test".to_string());
-            }
+/// Mark every symbol in a test file as a test, in every language.
+///
+/// Only some parsers mark tests themselves (Rust's `#[test]` and `mod tests`),
+/// so for the rest the file's repo-relative path decides: `tests/`, `spec/`,
+/// `__tests__/`, `test_*.py`, `*_test.go`, `*.spec.ts`, `MyApp.Tests/` and so
+/// on (see [`crate::analysis::scope`]). Everything that answers "which tests
+/// cover this?" reads the resulting `symbols.is_test`: affected tests, the
+/// edit plan, diff impact and dead-code seeding. Fixtures are sample input,
+/// not tests, and stay unmarked.
+fn mark_test_file_symbols(rel_path: &str, result: &mut ParseResult) {
+    if symbol_scope(rel_path, false) != Scope::Test {
+        return;
+    }
+    for sym in &mut result.symbols {
+        if !sym.decorators.iter().any(|d| d == "test") {
+            sym.decorators.push("test".to_string());
         }
     }
 }
@@ -52,7 +56,12 @@ pub fn ingest_parse_result(
     let abs_path = path.to_string_lossy();
     let mut errors = Vec::new();
 
-    mark_test_file_symbols(path, result);
+    // The repo-relative path, not the absolute one: a checkout that happens to
+    // live under a `tests/` directory must not turn every file into a test.
+    match crate::db::query::file_path_by_id(db, file_id) {
+        Ok(rel_path) => mark_test_file_symbols(&rel_path, result),
+        Err(e) => errors.push(format!("Path lookup for {}: {}", abs_path, e)),
+    }
 
     if let Err(e) = write::set_file_line_count(db, file_id, line_count) {
         errors.push(format!("Line-count update for {}: {}", abs_path, e));

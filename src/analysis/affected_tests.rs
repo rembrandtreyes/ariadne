@@ -92,7 +92,13 @@ pub fn find_affected_tests_for_files(
     let mut test_file_set = HashSet::new();
     for (id, name, path) in &all_tests {
         if affected.contains(id) {
-            test_functions.push(name.clone());
+            // Top-level test code (a JS/TS `describe`/`it` block) is recorded on the
+            // file's `<module>` symbol; the file is the useful name for it.
+            test_functions.push(if name.starts_with('<') {
+                path.clone()
+            } else {
+                name.clone()
+            });
             test_file_set.insert(path.clone());
         }
     }
