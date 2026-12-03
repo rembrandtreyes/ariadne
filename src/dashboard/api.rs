@@ -194,6 +194,8 @@ pub struct GraphNode {
     pub line_start: u32,
     pub line_end: u32,
     pub signature: String,
+    /// Production, test or fixture code, per symbol: see [`crate::analysis::scope::symbol_scope`].
+    pub scope: crate::analysis::scope::Scope,
 }
 
 #[derive(Serialize)]
@@ -391,7 +393,7 @@ fn build_graph_data(db: &Database) -> anyhow::Result<GraphData> {
     let conn = db.conn();
 
     let mut sym_stmt = conn.prepare(
-        "SELECT s.id, s.name, s.kind, f.path, s.is_dead, s.line_start, s.line_end, s.signature, s.qualified_name
+        "SELECT s.id, s.name, s.kind, f.path, s.is_dead, s.line_start, s.line_end, s.signature, s.qualified_name, s.is_test
          FROM symbols s JOIN files f ON s.file_id = f.id
          LIMIT 5000",
     )?;
@@ -420,6 +422,10 @@ fn build_graph_data(db: &Database) -> anyhow::Result<GraphData> {
                 line_end: row.get(6).unwrap_or(0),
                 signature: row.get(7).unwrap_or_default(),
                 qualified_name: row.get(8).unwrap_or_default(),
+                scope: crate::analysis::scope::symbol_scope(
+                    &row.get::<_, String>(3)?,
+                    row.get(9).unwrap_or(false),
+                ),
             })
         })?
         .collect::<Result<Vec<_>, _>>()?;
@@ -526,7 +532,7 @@ fn build_neighborhood(
 
     // Query symbols for the neighborhood
     let query_str = format!(
-        "SELECT s.id, s.name, s.kind, f.path, s.is_dead, s.line_start, s.line_end, s.signature, s.qualified_name
+        "SELECT s.id, s.name, s.kind, f.path, s.is_dead, s.line_start, s.line_end, s.signature, s.qualified_name, s.is_test
          FROM symbols s JOIN files f ON s.file_id = f.id
          WHERE s.id IN ({})",
         placeholders
@@ -567,6 +573,10 @@ fn build_neighborhood(
                 line_end: row.get(6).unwrap_or(0),
                 signature: row.get(7).unwrap_or_default(),
                 qualified_name: row.get(8).unwrap_or_default(),
+                scope: crate::analysis::scope::symbol_scope(
+                    &row.get::<_, String>(3)?,
+                    row.get(9).unwrap_or(false),
+                ),
             })
         })?
         .collect::<Result<Vec<_>, _>>()?;

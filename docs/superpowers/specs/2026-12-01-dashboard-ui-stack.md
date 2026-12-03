@@ -62,7 +62,16 @@ Colour has one meaning each, everywhere: violet is the thread you're following, 
 
 ## API change
 
-`/api/graph` nodes gain `qualified_name`, so labels can tell `Database::open` from `Cache::open`.
+`/api/graph` nodes gain:
+
+- `qualified_name`, so labels can tell `Database::open` from `Cache::open`.
+- `scope`, per symbol (`analysis::scope::symbol_scope`). File scope was wrong in both directions for this: it counted Rust `mod tests` functions in production files as production callers, and production functions in mostly-test files as tests.
+
+## One count of tests
+
+Every test number on the Impact view (the caption, the stat, the chip under each column, the bars, "Tests to run", the copied brief and the suggestion cards on the landing page) comes from one list: every test that reaches the function at any distance, walking through test helpers too (`testsReaching` in `lib/graph.ts`). Each column's chip holds the tests that many calls away, and the last column also holds any further away, so the chips add up to the total.
+
+This walk uses `scope` rather than the server's edit plan, because the plan only recognises tests the parser marked, and today only the Rust parser marks them. For a Rust repository the two agree exactly.
 
 ## Robustness plan for the full migration
 

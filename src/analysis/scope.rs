@@ -116,17 +116,37 @@ pub fn is_test_file_name(name: &str) -> bool {
 /// `is_test_symbol_majority` is true when most of the file's symbols carry
 /// `symbols.is_test = 1`.
 pub fn scope_of(path: &str, is_test_symbol_majority: bool) -> Scope {
-    if segments(path).any(|s| FIXTURE_SEGMENTS.contains(&s)) {
+    if is_fixture_path(path) {
         return Scope::Fixture;
     }
-    let file_name = segments(path).last().unwrap_or("");
-    if segments(path).any(|s| TEST_SEGMENTS.contains(&s))
-        || is_test_file_name(file_name)
-        || is_test_symbol_majority
-    {
+    if is_test_path(path) || is_test_symbol_majority {
         return Scope::Test;
     }
     Scope::Prod
+}
+
+/// Classify one symbol. Unlike [`scope_of`], this ignores the file's majority:
+/// a production function in a test-heavy file stays production, and a test the
+/// parser marked (a Rust `#[test]` or `mod tests`) is a test even inside a
+/// production file. Symbols in test paths are tests in every language, since
+/// only some parsers mark tests themselves.
+pub fn symbol_scope(path: &str, is_test: bool) -> Scope {
+    if is_fixture_path(path) {
+        Scope::Fixture
+    } else if is_test || is_test_path(path) {
+        Scope::Test
+    } else {
+        Scope::Prod
+    }
+}
+
+fn is_fixture_path(path: &str) -> bool {
+    segments(path).any(|s| FIXTURE_SEGMENTS.contains(&s))
+}
+
+fn is_test_path(path: &str) -> bool {
+    segments(path).any(|s| TEST_SEGMENTS.contains(&s))
+        || is_test_file_name(segments(path).last().unwrap_or(""))
 }
 
 /// True when strictly more than half of `symbol_count` symbols are tests.
@@ -173,5 +193,33 @@ mod tests {
         assert_eq!(ScopeFilter::from_query(Some("all")), Some(ScopeFilter::All));
         assert_eq!(ScopeFilter::from_query(Some("tests")), None);
         assert!(!ScopeFilter::All.includes(Scope::Fixture));
+    }
+
+    #[test]
+    fn symbol_scope_follows_the_symbol_not_the_file_majority() {
+        // A Rust `mod tests` inside a production file.
+        assert_eq!(symbol_scope("src/db/query.rs", true), Scope::Test);
+        // A production function in a file that is mostly tests.
+        assert_eq!(
+            symbol_scope("src/pipeline/import_resolution.rs", false),
+            Scope::Prod
+        );
+        assert_eq!(
+            scope_of("src/pipeline/import_resolution.rs", true),
+            Scope::Test
+        );
+        // Languages whose parsers don't mark tests: the path decides.
+        assert_eq!(symbol_scope("tests/test_api.py", false), Scope::Test);
+        assert_eq!(symbol_scope("web/src/app.spec.ts", false), Scope::Test);
+        assert_eq!(
+            symbol_scope("pkg/server/handler_test.go", false),
+            Scope::Test
+        );
+        assert_eq!(symbol_scope("src/app.py", false), Scope::Prod);
+        // Fixtures win over everything.
+        assert_eq!(
+            symbol_scope("tests/fixtures/repo/app.py", true),
+            Scope::Fixture
+        );
     }
 }

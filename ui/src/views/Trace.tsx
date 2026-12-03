@@ -8,7 +8,7 @@ import { usePlan, useSource, useSymbol } from '../api';
 import { cardProps } from '../components/HoverCard';
 import { Icon } from '../components/icons';
 import { go } from '../lib/app-state';
-import { impactOf, shortName, type GraphIndex, type Impact, type Sym } from '../lib/graph';
+import { impactOf, shortName, testsReaching, type GraphIndex, type Impact, type Sym, type TestHit } from '../lib/graph';
 import { highlight, langOf } from '../lib/highlight';
 import type { Model } from '../lib/model';
 import { useSize } from '../lib/use-size';
@@ -36,30 +36,40 @@ export default function TraceView({ model, id, onSearch }: { model: Model; id: s
 
 function Traced({ model, sym }: { model: Model; sym: Sym }) {
   const impact = useMemo(() => impactOf(model.ix, sym.id, 3, 1), [model.ix, sym.id]);
+  // The one list of tests every number on this page comes from: caption, columns, bars, list and brief.
+  const tests = useMemo(() => testsReaching(model.ix, sym.id), [model.ix, sym.id]);
   const canvas = useRef<HTMLDivElement>(null);
   const size = useSize(canvas);
   const narrow = size.w > 0 && size.w < 760;
   return (
     <div className="stage">
       <div className="canvas">
-        <TraceCaption model={model} sym={sym} impact={impact} narrow={narrow} />
+        <TraceCaption model={model} sym={sym} impact={impact} tests={tests} narrow={narrow} />
         <div className="scroller" ref={canvas} aria-label={`What a change to ${sym.qn} could affect`} role="region">
           {size.w > 0 && (narrow
-            ? <TraceList model={model} sym={sym} impact={impact} />
-            : <TraceFlow model={model} sym={sym} impact={impact} w={size.w} h={size.h} />)}
+            ? <TraceList model={model} sym={sym} impact={impact} tests={tests} />
+            : <TraceFlow model={model} sym={sym} impact={impact} tests={tests} w={size.w} h={size.h} />)}
         </div>
       </div>
-      <aside className="rail" aria-label="Change details"><Rail model={model} sym={sym} impact={impact} /></aside>
+      <aside className="rail" aria-label="Change details"><Rail model={model} sym={sym} impact={impact} tests={tests} /></aside>
     </div>
   );
 }
 
-type Col = { key: string; side: 'up' | 'focus' | 'down'; depth: number; ids: string[]; tests: string[] };
+type Col = { key: string; side: 'up' | 'focus' | 'down'; depth: number; ids: string[]; tests: TestHit[] };
 type Placed = { id: string; kind: 'fn' | 'focus' | 'more' | 'tests'; col: Col; x: number; y: number; w: number; h: number; label: string };
 
+/** Tests per caller column: column i holds the tests i + 1 calls away, and the last column also holds every
+ *  test further away, so the columns always add up to the full count. */
+function testsPerColumn(impact: Impact, tests: TestHit[]): TestHit[][] {
+  const n = impact.up.length;
+  return impact.up.map((_, i) => tests.filter(t => (i === n - 1 ? t.depth >= i + 1 : t.depth === i + 1)));
+}
+
 /** Columns in reading order: what it uses, the focus, then callers one, two and three calls away. */
-function columnsOf(impact: Impact, focus: string): Col[] {
-  const up = impact.up.map((h, i) => ({ key: `u${i + 1}`, side: 'up' as const, depth: i + 1, ids: h.prod, tests: h.tests }));
+function columnsOf(impact: Impact, focus: string, tests: TestHit[]): Col[] {
+  const per = testsPerColumn(impact, tests);
+  const up = impact.up.map((h, i) => ({ key: `u${i + 1}`, side: 'up' as const, depth: i + 1, ids: h.prod, tests: per[i] ?? [] }));
   const down = impact.down.slice(0, 1).map(h => ({ key: 'd1', side: 'down' as const, depth: 1, ids: h.prod, tests: [] })).filter(c => c.ids.length);
   return [...down, { key: 'f', side: 'focus', depth: 0, ids: [focus], tests: [] }, ...up];
 }
@@ -68,8 +78,8 @@ function importance(ix: GraphIndex, id: string, side: Col['side']) {
   return side === 'down' ? (ix.callees.get(id)?.size ?? 0) : (ix.callers.get(id)?.size ?? 0);
 }
 
-function layout(model: Model, sym: Sym, impact: Impact, w: number, h: number, open: Set<string>) {
-  const cols = columnsOf(impact, sym.id);
+function layout(model: Model, sym: Sym, impact: Impact, tests: TestHit[], w: number, h: number, open: Set<string>) {
+  const cols = columnsOf(impact, sym.id, tests);
   const n = cols.length;
   const pad = 28;
   const colW = Math.max(150, Math.min(232, (w - pad * 2 - (n - 1) * 44) / (n + 0.3)));
@@ -135,10 +145,10 @@ function colTitle(c: Col): [string, string] {
   return ['It uses', n];
 }
 
-function TraceFlow({ model, sym, impact, w, h }: { model: Model; sym: Sym; impact: Impact; w: number; h: number }) {
+function TraceFlow({ model, sym, impact, tests, w, h }: { model: Model; sym: Sym; impact: Impact; tests: TestHit[]; w: number; h: number }) {
   const [open, setOpen] = useState<Set<string>>(new Set());
   const [hover, setHover] = useState<string | null>(null);
-  const L = useMemo(() => layout(model, sym, impact, w, h, open), [model, sym, impact, w, h, open]);
+  const L = useMemo(() => layout(model, sym, impact, tests, w, h, open), [model, sym, impact, tests, w, h, open]);
   const byId = new Map(L.placed.map(p => [p.id, p]));
 
   const thread = useMemo(() => {
@@ -208,12 +218,19 @@ function TraceFlow({ model, sym, impact, w, h }: { model: Model; sym: Sym; impac
             );
           }
           if (p.kind === 'tests') {
+            const ts = p.col.tests, d = p.col.depth;
+            const beyond = ts.filter(t => t.depth > d).length;
+            const where = d === 1 ? 'call it directly' : `are ${d} calls from your change`;
             return (
               <motion.div key={p.id} className="node tests" {...common}
                 {...cardProps({
-                  title: plural(p.col.tests.length, 'test'), tone: 'test',
-                  lines: ['They call functions in this column, so they exercise your change:', ...p.col.tests.slice(0, 4).map(t => model.ix.syms.get(t)?.name ?? ''), ...(p.col.tests.length > 4 ? [`and ${p.col.tests.length - 4} more`] : [])],
-                  action: 'Every test to run is listed on the right',
+                  title: plural(ts.length, 'test'), tone: 'test',
+                  lines: [
+                    beyond ? `${(ts.length - beyond).toLocaleString()} ${where}, and ${beyond.toLocaleString()} are further away` : `They ${where}`,
+                    ...ts.slice(0, 4).map(t => model.ix.syms.get(t.id)?.name ?? ''),
+                    ...(ts.length > 4 ? [`and ${ts.length - 4} more`] : []),
+                  ],
+                  action: `All ${plural(tests.length, 'test')} to run are listed on the right`,
                 })}>
                 <Icon name="test" size={14} />{p.label}
               </motion.div>
@@ -245,8 +262,8 @@ function TraceFlow({ model, sym, impact, w, h }: { model: Model; sym: Sym; impac
 }
 
 /** Narrow screens: the same information as stacked lists. */
-function TraceList({ model, sym, impact }: { model: Model; sym: Sym; impact: Impact }) {
-  const cols = columnsOf(impact, sym.id).filter(c => c.side !== 'focus');
+function TraceList({ model, sym, impact, tests }: { model: Model; sym: Sym; impact: Impact; tests: TestHit[] }) {
+  const cols = columnsOf(impact, sym.id, tests).filter(c => c.side !== 'focus');
   const ups = cols.filter(c => c.side === 'up'), downs = cols.filter(c => c.side === 'down');
   const Section = ({ c }: { c: Col }) => {
     const [t, sub] = colTitle(c);
@@ -276,19 +293,21 @@ function TraceList({ model, sym, impact }: { model: Model; sym: Sym; impact: Imp
   );
 }
 
-function Rail({ model, sym, impact }: { model: Model; sym: Sym; impact: Impact }) {
+function Rail({ model, sym, impact, tests }: { model: Model; sym: Sym; impact: Impact; tests: TestHit[] }) {
   const detail = useSymbol(sym.id);
   const plan = usePlan(sym.id);
   const source = useSource(sym.id);
   const [toast, setToast] = useState<string | null>(null);
 
   const reached = impact.up.flatMap(h => h.prod);
-  const tests = impact.up.flatMap(h => h.tests);
+  const per = testsPerColumn(impact, tests);
+  const beyond = per.length ? (per[per.length - 1] ?? []).filter(t => t.depth > per.length).length : 0;
   const mods = new Set(reached.map(id => model.ix.syms.get(id)?.module).filter((m): m is string => !!m && m !== sym.module));
   const direct = impact.up[0]?.prod.length ?? 0;
-  const maxHop = Math.max(1, ...impact.up.map(h => h.prod.length + h.tests.length));
-  const planTests = plan.data?.affected_tests ?? [];
-  const steps = (plan.data?.edit_order ?? []).filter(s => !s.is_test && String(s.symbol_id) !== sym.id);
+  const maxHop = Math.max(1, ...impact.up.flatMap((h, i) => [h.prod.length, per[i]?.length ?? 0]));
+  const testSym = (t: TestHit) => model.ix.syms.get(t.id)!;
+  // Test code never needs editing for the change, whichever way the indexer flagged it.
+  const steps = (plan.data?.edit_order ?? []).filter(s => !s.is_test && model.ix.syms.get(String(s.symbol_id))?.scope !== 'test' && String(s.symbol_id) !== sym.id);
   const d = detail.data;
 
   const brief = () => {
@@ -300,8 +319,9 @@ function Rail({ model, sym, impact }: { model: Model; sym: Sym; impact: Impact }
       '### Direct callers',
       ...(impact.up[0]?.prod ?? []).slice(0, 25).map(id => { const s = model.ix.syms.get(id)!; return `- \`${s.qn}\` (${s.file}:${s.line})`; }),
       '',
-      `### Tests to run (${plan.data?.affected_test_count ?? tests.length})`,
-      ...(planTests.length ? planTests.slice(0, 40).map(t => `- \`${t.qualified_name || t.name}\` (${t.file})`) : tests.map(id => `- \`${model.ix.syms.get(id)?.qn}\``)),
+      `### Tests to run (${tests.length})`,
+      ...tests.slice(0, 40).map(t => `- \`${testSym(t).qn}\` (${testSym(t).file})`),
+      ...(tests.length > 40 ? [`- …and ${tests.length - 40} more`] : []),
       ...(steps.length ? ['', '### Suggested edit order', ...steps.slice(0, 20).map((s, i) => `${i + 1}. \`${s.qualified_name || s.name}\` (${s.file})`)] : []),
     ];
     const text = lines.join('\n');
@@ -337,26 +357,27 @@ function Rail({ model, sym, impact }: { model: Model; sym: Sym; impact: Impact }
             {impact.up.map((hop, i) => (
               <div key={i} style={{ display: 'contents' }}>
                 <div className="bar"><span>{i === 0 ? 'Direct callers' : `${i + 1} calls away`}</span><span className="track"><span className="fill" style={{ width: `${(hop.prod.length / maxHop) * 100}%`, display: 'block' }} /></span><span className="num">{hop.prod.length}</span></div>
-                {hop.tests.length > 0 && <div className="bar"><span className="muted">tests</span><span className="track"><span className="fill test" style={{ width: `${(hop.tests.length / maxHop) * 100}%`, display: 'block' }} /></span><span className="num">{hop.tests.length}</span></div>}
+                {(per[i]?.length ?? 0) > 0 && <div className="bar"><span className="muted">tests</span><span className="track"><span className="fill test" style={{ width: `${((per[i]?.length ?? 0) / maxHop) * 100}%`, display: 'block' }} /></span><span className="num">{per[i]?.length}</span></div>}
               </div>
             ))}
           </div>
+          {beyond > 0 && <p className="note">The last tests row also counts {plural(beyond, 'test')} more than {plural(per.length, 'call')} away.</p>}
         </div>
       )}
 
       <div className="sec">
-        <h2>Tests to run<span className="num">{plan.data ? plan.data.affected_test_count : ''}</span></h2>
-        {plan.isLoading ? <div className="skel" style={{ height: 60 }} /> : plan.error ? <p className="note" style={{ marginTop: 0 }}>The test plan couldn’t be loaded ({plan.error.message}).</p> : planTests.length ? (
+        <h2>Tests to run<span className="num">{tests.length}</span></h2>
+        {tests.length ? (
           <div className="row-list">
-            {planTests.slice(0, 8).map(t => (
-              <div key={`${t.file}:${t.qualified_name}`} className="row-btn" style={{ cursor: 'default' }}>
-                <span className="nm mono" style={{ color: 'var(--test)' }}>{t.name}</span><span className="sub">{t.file}</span>
+            {tests.slice(0, 8).map(t => (
+              <div key={t.id} className="row-btn" style={{ cursor: 'default' }}>
+                <span className="nm mono" style={{ color: 'var(--test)' }}>{testSym(t).name}</span><span className="sub">{testSym(t).file}</span>
               </div>
             ))}
-            {(plan.data?.affected_test_count ?? 0) > 8 && <p className="note" style={{ margin: '4px 8px 0' }}>and {(plan.data?.affected_test_count ?? 0) - 8} more (the copied brief lists up to 40)</p>}
+            {tests.length > 8 && <p className="note" style={{ margin: '4px 8px 0' }}>and {tests.length - 8} more (the copied brief lists up to 40)</p>}
           </div>
         ) : <p className="note" style={{ marginTop: 0 }}>No test reaches this function. Consider adding one before you change it.</p>}
-        {planTests.length > 0 && <p className="note">Counts tests at any distance; the picture shows the nearest {plural(impact.up.length, 'call')}.</p>}
+        {tests.length > 0 && <p className="note">Every test that calls it, directly or through other code, nearest first.</p>}
       </div>
 
       {steps.length > 0 && (
@@ -391,9 +412,8 @@ function Rail({ model, sym, impact }: { model: Model; sym: Sym; impact: Impact }
 }
 
 /** The answer in one sentence, and how to read the picture, above it. */
-function TraceCaption({ model, sym, impact, narrow }: { model: Model; sym: Sym; impact: Impact; narrow: boolean }) {
+function TraceCaption({ model, sym, impact, tests, narrow }: { model: Model; sym: Sym; impact: Impact; tests: TestHit[]; narrow: boolean }) {
   const reached = impact.up.flatMap(h => h.prod);
-  const tests = impact.up.flatMap(h => h.tests).length;
   const mods = new Set(reached.map(id => model.ix.syms.get(id)?.module));
   const uses = impact.down[0]?.prod.length ?? 0;
   return (
@@ -401,8 +421,11 @@ function TraceCaption({ model, sym, impact, narrow }: { model: Model; sym: Sym; 
       <h1>If you change <span className="mono">{sym.qn}</span></h1>
       <p>
         {reached.length
-          ? <><b>{plural(reached.length, 'function')}</b> could be affected, up to {plural(impact.up.length, 'call')} away, in {plural(mods.size, 'module')}. {tests ? <><b className="t-test">{plural(tests, 'test')}</b> run through them.</> : <b className="t-risk">No tests run through them.</b>}</>
-          : <>Nothing in this codebase calls it, so a change stays inside this function{uses ? <>. It uses {plural(uses, 'function')}, shown on the left</> : null}.</>}
+          ? <><b>{plural(reached.length, 'function')}</b> could be affected, up to {plural(impact.up.length, 'call')} away, in {plural(mods.size, 'module')}. </>
+          : <>Nothing in production calls it, so a change stays inside this function{uses ? <>. It uses {plural(uses, 'function')}, shown on the left</> : null}. </>}
+        {tests.length
+          ? <><b className="t-test">{plural(tests.length, 'test')}</b> {tests.length === 1 ? 'reaches' : 'reach'} it, directly or through other code.</>
+          : <b className="t-risk">No tests reach it.</b>}
       </p>
       <div className="key" aria-label="How to read this picture">
         <span className="k"><i className="k-focus" aria-hidden="true" />the function you’re changing</span>
@@ -423,8 +446,10 @@ function Landing({ model, onSearch }: { model: Model; onSearch: () => void }) {
       const imp = impactOf(model.ix, c.id, 3, 0);
       const reached = imp.up.flatMap(h => h.prod);
       const mods = new Set(reached.map(r => model.ix.syms.get(r)?.module));
-      return { ...c, reached: reached.length, mods: mods.size, tests: imp.up.flatMap(h => h.tests).length };
-    }).sort((a, b) => b.reached - a.reached).slice(0, 6);
+      return { ...c, reached: reached.length, mods: mods.size };
+    }).sort((a, b) => b.reached - a.reached).slice(0, 6)
+      // Same count as the Impact page shows for each.
+      .map(c => ({ ...c, tests: testsReaching(model.ix, c.id).length }));
   }, [model.ix]);
   return (
     <div className="canvas" style={{ height: '100%' }}>

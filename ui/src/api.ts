@@ -28,6 +28,8 @@ export interface Architecture {
 export interface GraphNode {
   id: string; name: string; qualified_name: string; kind: string; file: string; group: number;
   in_degree: number; out_degree: number; is_dead: boolean; line_start: number; line_end: number; signature: string;
+  /** Per symbol: a test inside a production file is 'test', a production function in a test-heavy file is 'prod'. */
+  scope: Scope;
 }
 export interface GraphData { nodes: GraphNode[]; edges: { source: string; target: string; confidence: number }[] }
 

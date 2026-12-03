@@ -1,5 +1,6 @@
 // In-memory index over /api/graph: who calls whom, with every symbol classified as production or test
-// by its file. Both views read from here, so "callers" and "impact" mean the same thing everywhere.
+// (by the server, per symbol). Both views read from here, so "callers", "impact" and "tests" mean the same
+// thing everywhere.
 import type { FileMetrics, GraphData, Scope } from '../api';
 
 export interface Sym { id: string; name: string; qn: string; kind: string; file: string; module: string; scope: Scope; line: number }
@@ -15,8 +16,9 @@ export function buildIndex(graph: GraphData, files: FileMetrics[]): GraphIndex {
   const syms = new Map<string, Sym>();
   for (const n of graph.nodes) {
     const f = byPath.get(n.file);
-    if (!f || f.scope === 'fixture' || n.name.startsWith('<')) continue;
-    syms.set(n.id, { id: n.id, name: n.name, qn: n.qualified_name || n.name, kind: n.kind, file: n.file, module: f.module, scope: f.scope, line: n.line_start });
+    const scope = n.scope ?? f?.scope;
+    if (!f || scope === 'fixture' || n.name.startsWith('<')) continue;
+    syms.set(n.id, { id: n.id, name: n.name, qn: n.qualified_name || n.name, kind: n.kind, file: n.file, module: f.module, scope, line: n.line_start });
   }
   const callers = new Map<string, Set<string>>(), callees = new Map<string, Set<string>>();
   let prodEdges = 0;
@@ -62,6 +64,30 @@ export function impactOf(ix: GraphIndex, focus: string, upHops = 3, downHops = 2
     return out;
   };
   return { up: walk(ix.callers, upHops), down: walk(ix.callees, downHops), parent };
+}
+
+export interface TestHit { id: string; depth: number }
+
+/** Every test that reaches `focus`, at any distance, each at its nearest distance (1 = calls it directly).
+ *  Unlike `impactOf`, this walks through test code too: a test that calls a shared test helper which calls
+ *  `focus` exercises it. This is the one count of "tests to run" every part of the UI shows. */
+export function testsReaching(ix: GraphIndex, focus: string): TestHit[] {
+  const seen = new Set([focus]);
+  const out: TestHit[] = [];
+  let frontier = [focus];
+  for (let d = 1; frontier.length; d++) {
+    const next: string[] = [];
+    for (const n of frontier) {
+      for (const m of ix.callers.get(n) ?? []) {
+        if (seen.has(m)) continue;
+        seen.add(m); next.push(m);
+        if (ix.syms.get(m)?.scope === 'test') out.push({ id: m, depth: d });
+      }
+    }
+    frontier = next;
+  }
+  const name = (id: string) => ix.syms.get(id)?.qn ?? '';
+  return out.sort((a, b) => a.depth - b.depth || name(a.id).localeCompare(name(b.id)));
 }
 
 export function shortName(s: Sym): string {

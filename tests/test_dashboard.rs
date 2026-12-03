@@ -1989,6 +1989,65 @@ mod v3 {
     }
 
     #[tokio::test]
+    async fn graph_nodes_carry_a_per_symbol_scope() {
+        let s = build_synthetic();
+        {
+            // A Rust `mod tests` function inside a production file.
+            let db = Database::open(s.state.as_path()).unwrap();
+            let f: i64 = db
+                .conn()
+                .query_row(
+                    "SELECT id FROM files WHERE path = 'src/db/query.rs'",
+                    [],
+                    |r| r.get(0),
+                )
+                .unwrap();
+            write::insert_symbol(
+                &db,
+                f,
+                "inline_test",
+                "tests::inline_test",
+                "function",
+                90,
+                99,
+                false,
+                true,
+                "sig",
+                "",
+                None,
+            )
+            .unwrap();
+        }
+        let g = ariadne::dashboard::api::graph_data(State(s.state.clone()))
+            .await
+            .unwrap()
+            .0;
+        let scope = |qn: &str| {
+            g.nodes
+                .iter()
+                .find(|n| n.qualified_name == qn)
+                .map(|n| n.scope)
+        };
+        assert_eq!(scope("Database::conn"), Some(Scope::Prod));
+        assert_eq!(
+            scope("test_query"),
+            Some(Scope::Test),
+            "marked by the parser"
+        );
+        assert_eq!(
+            scope("unused_helper"),
+            Some(Scope::Test),
+            "not marked, but in a test path"
+        );
+        assert_eq!(
+            scope("tests::inline_test"),
+            Some(Scope::Test),
+            "a test inside a production file"
+        );
+        assert_eq!(scope("fixtures::conn"), Some(Scope::Fixture));
+    }
+
+    #[tokio::test]
     async fn search_endpoint_ranks_and_reports_real_degrees() {
         let s = build_synthetic();
         let search = |q: &str, limit: Option<usize>| {
