@@ -92,8 +92,13 @@ CREATE TABLE IF NOT EXISTS calls (
     evidence TEXT,
     -- How many definitions were still possible when the resolver decided.
     candidate_count INTEGER,
-    -- Symbol ids of those definitions when the call is ambiguous (JSON).
-    candidates TEXT
+    -- Symbol ids of those definitions when the call is ambiguous, or the
+    -- definitions it links to when it may run any of several (JSON).
+    candidates TEXT,
+    -- A call that may run any of several definitions (`receiver_union`) is
+    -- one row per definition. The call site's own row has NULL here; each
+    -- further row holds the id of that row.
+    site_id INTEGER
 );
 
 -- Per-file facts the resolver reads: fields, scope bindings, heritage (JSON).
@@ -319,6 +324,7 @@ pub fn create_tables(conn: &Connection) -> anyhow::Result<()> {
             ("evidence", "TEXT"),
             ("candidate_count", "INTEGER"),
             ("candidates", "TEXT"),
+            ("site_id", "INTEGER"),
         ],
     )?;
     add_missing_columns(

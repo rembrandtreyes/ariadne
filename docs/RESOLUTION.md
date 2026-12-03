@@ -18,6 +18,7 @@ Linked (`callee_symbol_id` is set):
 | `scope` | The language's scope rules reach another file without an import (a Go package) |
 | `qualified` | A path or namespace names the definition: `Type::f`, `module.f` |
 | `receiver_type` | The receiver's type provides the method |
+| `receiver_union` | The receiver is one of several types (`A \| B`), each providing its own method, so the call runs one of them depending on the value. It is linked to each: one row per definition, all listed in `calls.candidates`; the call site's own row has `site_id` NULL and each further row holds that row's id. A member defined outside the repository adds no row; a member whose method is undecided leaves the call `ambiguous`. TypeScript and JavaScript |
 | `name_unique` | The repository has one definition with this name and the language gives no scope evidence (`new` in Java and C#, where nothing else decides) |
 
 Not linked (`callee_symbol_id` is NULL):
@@ -157,9 +158,14 @@ the resolver was not developed against:
 ## Where it shows up
 
 `ariadne blast-radius` and the `blast_radius` MCP tool report, for each
-direct dependent, the `resolution`, `evidence` and line of its call. Calls
-left `ambiguous` or `unknown` that list the target among their candidates
+direct dependent, the `resolution`, `evidence` and line of its call. A
+dependent whose call reaches the target only as one of a union's members
+(`receiver_union`) is a dependent with certainty `may`. Calls left
+`ambiguous` or `unknown` that list the target among their candidates
 appear under `possible_dependents`, apart from the dependents.
+
+Counts of calls count call sites: the further rows of a `receiver_union`
+call are left out.
 
 ## Checking it
 

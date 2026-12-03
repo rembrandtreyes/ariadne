@@ -1716,16 +1716,34 @@ impl<'m> EcmaResolver<'m> {
     }
 }
 
-/// Several possible receiver types: link only when all agree.
+/// Most definitions a call on a union is linked to; a wider union stays
+/// `ambiguous`, its definitions listed as candidates.
+const MAX_UNION_TARGETS: usize = 16;
+
+/// Several possible receiver types. When they agree on one definition, the
+/// call is linked to it. When each type that is decided provides its own,
+/// the call runs one of them depending on the value, and is linked to each
+/// (`receiver_union`); a member outside the repository or built in adds no
+/// definition to link. When a member is undecided (`ambiguous`, `unknown`,
+/// a callback), so is the call.
 fn merge_decisions(decisions: Vec<Decision>, name: &str) -> Decision {
     let mut targets: Vec<SymId> = Vec::new();
     let mut unlinked: Option<Decision> = None;
     let mut first_linked: Option<Decision> = None;
+    // Every member linked, or known to lie outside the repository.
+    let mut decided = true;
     for decision in decisions {
         match decision.target {
             Some(target) => {
-                if !targets.contains(&target) {
-                    targets.push(target);
+                let several = if decision.label == Label::ReceiverUnion {
+                    decision.candidates.as_slice()
+                } else {
+                    &[]
+                };
+                for &t in std::iter::once(&target).chain(several) {
+                    if !targets.contains(&t) {
+                        targets.push(t);
+                    }
                 }
                 first_linked.get_or_insert(decision);
             }
@@ -1737,6 +1755,7 @@ fn merge_decisions(decisions: Vec<Decision>, name: &str) -> Decision {
                         }
                     }
                 }
+                decided &= matches!(decision.label, Label::External | Label::Builtin);
                 unlinked.get_or_insert(decision);
             }
         }
@@ -1745,6 +1764,10 @@ fn merge_decisions(decisions: Vec<Decision>, name: &str) -> Decision {
         (1, Some(linked), None) => linked,
         (0, _, Some(unlinked)) => unlinked,
         (0, _, None) => Decision::unlinked(Label::Unknown, "the receiver's type is not known"),
+        (count, Some(_), _) if decided && count <= MAX_UNION_TARGETS => Decision::union(
+            targets,
+            format!("`{name}`: the value is one of several types, each with its own `{name}`"),
+        ),
         _ => Decision::ambiguous(
             targets,
             format!("`{name}`: the value may be one of several types"),

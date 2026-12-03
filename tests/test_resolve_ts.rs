@@ -653,9 +653,14 @@ fn a_namespace_beside_a_type_of_the_same_name_holds_functions() {
         "src/result.ts:Result.err",
     );
     // What `Result.ok` returns is the union its declared type names: each
-    // member declares `map`.
+    // member declares `map`, and the call runs one of them.
     let mapped = call(&calls, "src/use.ts", 4, "r.map");
-    assert_eq!(mapped.resolution, "ambiguous", "{mapped:?}");
+    assert_eq!(mapped.resolution, "receiver_union", "{mapped:?}");
+    assert_eq!(
+        mapped.targets,
+        ["src/result.ts:Bad.map", "src/result.ts:Good.map"],
+        "{mapped:?}"
+    );
     // Inside the namespace its members are in scope, and in a class of the
     // file the namespace is reached by its name.
     assert_target(&calls, "src/result.ts", 12, "ok", "src/result.ts:Result.ok");
@@ -1083,4 +1088,57 @@ fn instanceof_narrows_in_a_conditional_expression_and_after_and() {
         "error.context",
         "src/errors.ts:RequestError.context",
     );
+}
+
+#[test]
+fn a_call_on_a_union_is_linked_to_each_members_method() {
+    // `s.area()` on `Circle | Square` runs `Circle.area` or `Square.area`,
+    // whichever the value is: a link to each, marked as one of several.
+    let calls = index(&[(
+        "src/shapes.ts",
+        "import { Remote } from 'remote-lib'\n\
+         export class Circle { area(): number { return 1 } }\n\
+         export class Square { area(): number { return 2 } }\n\
+         export class Line { area(): number { return 0 } }\n\
+         export class Held { area = () => 3 }\n\
+         export class Given { constructor(readonly area: () => number) {} }\n\
+         export type Shape = Circle | Square\n\
+         export function run(s: Shape, t: Circle | Square | Line, o: Circle | Remote, h: Circle | Held, g: Circle | Given, u: Circle | Circle) {\n\
+         \x20 s.area()\n\
+         \x20 t.area()\n\
+         \x20 o.area()\n\
+         \x20 h.area()\n\
+         \x20 g.area()\n\
+         \x20 u.area()\n\
+         }\n",
+    )]);
+    let s = call(&calls, "src/shapes.ts", 9, "s.area");
+    assert_eq!(s.resolution, "receiver_union", "{s:?}");
+    assert_eq!(
+        s.targets,
+        ["src/shapes.ts:Circle.area", "src/shapes.ts:Square.area"],
+        "{s:?}"
+    );
+    let t = call(&calls, "src/shapes.ts", 10, "t.area");
+    assert_eq!(t.resolution, "receiver_union", "{t:?}");
+    assert_eq!(t.targets.len(), 3, "{t:?}");
+    // A member from outside the repository runs code no link can name; the
+    // members in the repository are still linked.
+    let o = call(&calls, "src/shapes.ts", 11, "o.area");
+    assert_eq!(o.resolution, "receiver_union", "{o:?}");
+    assert_eq!(o.targets, ["src/shapes.ts:Circle.area"], "{o:?}");
+    // A field the class gives a function is that function.
+    let h = call(&calls, "src/shapes.ts", 12, "h.area");
+    assert_eq!(h.resolution, "receiver_union", "{h:?}");
+    assert_eq!(
+        h.targets,
+        ["src/shapes.ts:Circle.area", "src/shapes.ts:Held.area"],
+        "{h:?}"
+    );
+    // A field given its function from outside calls whatever it holds: the
+    // call stays undecided.
+    assert_unlinked(&calls, "src/shapes.ts", 13, "g.area", "ambiguous");
+    // The same type twice is one type.
+    let u = call(&calls, "src/shapes.ts", 14, "u.area");
+    assert_eq!(u.resolution, "receiver_type", "{u:?}");
 }

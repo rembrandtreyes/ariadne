@@ -312,7 +312,7 @@ pub fn count_symbols(db: &Database) -> anyhow::Result<u64> {
 pub fn count_resolved_calls(db: &Database) -> anyhow::Result<u64> {
     let count: i64 = db.conn().query_row(
         &format!(
-            "SELECT COUNT(*) FROM calls WHERE resolution != '{}'",
+            "SELECT COUNT(*) FROM calls WHERE resolution != '{}' AND site_id IS NULL",
             super::RESOLUTION_UNRESOLVED
         ),
         [],
@@ -337,11 +337,13 @@ pub fn count_dead(db: &Database) -> anyhow::Result<u64> {
 /// `unresolved` are undecided. Every call carries a label, so "has a label"
 /// would always be 100%.
 pub fn resolution_rate(db: &Database) -> anyhow::Result<f64> {
-    let total_calls: i64 = db
-        .conn()
-        .query_row("SELECT COUNT(*) FROM calls", [], |row| row.get(0))?;
+    let total_calls: i64 = db.conn().query_row(
+        "SELECT COUNT(*) FROM calls WHERE site_id IS NULL",
+        [],
+        |row| row.get(0),
+    )?;
     let undecided: i64 = db.conn().query_row(
-        "SELECT COUNT(*) FROM calls WHERE resolution IN (?1, ?2, ?3)",
+        "SELECT COUNT(*) FROM calls WHERE resolution IN (?1, ?2, ?3) AND site_id IS NULL",
         rusqlite::params![
             super::RESOLUTION_UNRESOLVED,
             crate::resolve::Label::Ambiguous.as_str(),
@@ -451,11 +453,13 @@ pub struct ImportRow {
     pub resolved_symbol_id: Option<i64>,
 }
 
-/// Count total calls.
+/// Count call sites. A call linked to several definitions is one.
 pub fn count_calls(db: &Database) -> anyhow::Result<u64> {
-    let count: i64 = db
-        .conn()
-        .query_row("SELECT COUNT(*) FROM calls", [], |row| row.get(0))?;
+    let count: i64 = db.conn().query_row(
+        "SELECT COUNT(*) FROM calls WHERE site_id IS NULL",
+        [],
+        |row| row.get(0),
+    )?;
     Ok(count as u64)
 }
 

@@ -31,8 +31,9 @@ pub struct AffectedSymbol {
     pub kind: String,
     pub depth: u32,
     /// `will` when the symbol calls the target directly through an
-    /// evidence-backed link; `may` for indirect callers and for links made
-    /// on a unique name alone.
+    /// evidence-backed link; `may` for indirect callers, for links made on a
+    /// unique name alone, and for a call on a union, which may run another
+    /// member's method instead.
     #[serde(default)]
     pub certainty: String,
     /// How the call into the target (or into the next symbol on the path)
@@ -137,7 +138,8 @@ pub fn analyze_blast_radius(
 /// Add what the index knows about why each dependent is one.
 ///
 /// Direct dependents get the resolution and evidence of their call into the
-/// target; one linked on a unique name alone drops to `may`. Call sites the
+/// target; one linked on a unique name alone, or as one of several
+/// definitions a call on a union may run, drops to `may`. Call sites the
 /// resolver left unlinked with the target among their candidates are listed
 /// as possible dependents.
 pub fn annotate_with_evidence(
@@ -158,7 +160,10 @@ pub fn annotate_with_evidence(
             })
             .ok();
         if let Some((resolution, evidence, line)) = found {
-            if resolution == "name_unique" {
+            // Linked on a unique name alone, or to one of several
+            // definitions the call may run: the dependent may reach the
+            // target, not certainly.
+            if matches!(resolution.as_str(), "name_unique" | "receiver_union") {
                 dependent.certainty = "may".to_string();
             }
             dependent.resolution = Some(resolution);

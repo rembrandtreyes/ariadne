@@ -3,7 +3,7 @@
 
 mod common;
 
-use common::{assert_target, assert_unlinked, index};
+use common::{assert_target, assert_unlinked, call, index};
 
 #[test]
 fn a_class_assigned_to_module_exports_is_what_require_returns() {
@@ -244,7 +244,7 @@ fn a_field_assigned_in_a_method_keeps_the_type_it_is_given() {
 #[test]
 fn a_field_assigned_two_classes_is_either() {
     // Each assignment adds a type the field can hold; the first one seen
-    // is not the field's type.
+    // is not the field's type. The call runs either class's `run`.
     let calls = index(&[(
         "lib/pool.js",
         "class Fast {\n\
@@ -259,7 +259,13 @@ fn a_field_assigned_two_classes_is_either() {
          \x20 go() { this.worker.run(); }\n\
          }\n",
     )]);
-    assert_unlinked(&calls, "lib/pool.js", 10, "this.worker.run", "ambiguous");
+    let run = call(&calls, "lib/pool.js", 10, "this.worker.run");
+    assert_eq!(run.resolution, "receiver_union", "{run:?}");
+    assert_eq!(
+        run.targets,
+        ["lib/pool.js:Fast.run", "lib/pool.js:Slow.run"],
+        "{run:?}"
+    );
 }
 
 #[test]

@@ -86,7 +86,8 @@ pub fn export_scip(db: &Database, output_path: &Path, project_root: &Path) -> an
     )?;
 
     // Build a lookup of call references per file
-    let mut call_stmt = conn.prepare("SELECT callee_name, line FROM calls WHERE file_id = ?1")?;
+    let mut call_stmt =
+        conn.prepare("SELECT callee_name, line FROM calls WHERE file_id = ?1 AND site_id IS NULL")?;
 
     let mut documents = Vec::with_capacity(files.len());
 

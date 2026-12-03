@@ -48,6 +48,11 @@ pub enum Label {
     Qualified,
     /// Linked: the receiver's type provides the method.
     ReceiverType,
+    /// Linked, once to each definition: the receiver is one of several
+    /// types (`A | B`), each of which provides its own method, so the call
+    /// runs one of them depending on the value. One row per definition;
+    /// `calls.candidates` lists them all.
+    ReceiverUnion,
     /// Linked: the repository has exactly one definition with this name and
     /// the language gives no scope evidence to prefer.
     NameUnique,
@@ -78,6 +83,7 @@ impl Label {
             Self::Scope => "scope",
             Self::Qualified => "qualified",
             Self::ReceiverType => "receiver_type",
+            Self::ReceiverUnion => "receiver_union",
             Self::NameUnique => "name_unique",
             Self::Ambiguous => "ambiguous",
             Self::Unknown => "unknown",
@@ -91,12 +97,15 @@ impl Label {
     }
 
     /// Confidence stored with the edge. Evidence-backed links are certain as
-    /// far as static analysis goes; a unique-name link is a weaker claim.
+    /// far as static analysis goes; a link to one of several definitions the
+    /// call may run is certain that the call can run it, not that it does;
+    /// a unique-name link is a weaker claim.
     fn confidence(self) -> f64 {
         match self {
             Self::SameFile | Self::Import | Self::Scope | Self::Qualified | Self::ReceiverType => {
                 1.0
             }
+            Self::ReceiverUnion => 0.9,
             Self::NameUnique => 0.8,
             _ => 0.0,
         }
@@ -110,6 +119,7 @@ pub const LINKED_LABELS: &[&str] = &[
     "scope",
     "qualified",
     "receiver_type",
+    "receiver_union",
     "name_unique",
 ];
 
@@ -121,7 +131,9 @@ pub struct Decision {
     /// One line on why, for people and agents.
     pub evidence: String,
     /// Definitions that were still possible: the target alone when linked,
-    /// the contenders when ambiguous, same-named methods when unknown.
+    /// every definition the call may run when linked to several (the
+    /// target first), the contenders when ambiguous, same-named methods
+    /// when unknown.
     pub candidates: Vec<SymId>,
 }
 
@@ -141,6 +153,18 @@ impl Decision {
             label,
             evidence: evidence.into(),
             candidates: Vec::new(),
+        }
+    }
+
+    /// Linked to each of `targets`, which the call may run depending on
+    /// its receiver's value. `targets` is not empty.
+    pub fn union(targets: Vec<SymId>, evidence: impl Into<String>) -> Self {
+        let count = targets.len();
+        Self {
+            target: targets.first().copied(),
+            label: Label::ReceiverUnion,
+            evidence: format!("{} ({count} definitions)", evidence.into()),
+            candidates: targets,
         }
     }
 
@@ -190,6 +214,10 @@ fn link_reexported_imports(conn: &rusqlite::Connection, model: &mut Model) -> an
 }
 
 pub fn resolve_calls(db: &Database) -> anyhow::Result<()> {
+    // The further rows of calls linked to several definitions are written
+    // below, from their call site's row; drop the last run's.
+    db.conn()
+        .execute("DELETE FROM calls WHERE site_id IS NOT NULL", [])?;
     macros::synthesize_macro_functions(db)?;
     let conn = db.conn();
     let mut model = Model::load(conn)?;
@@ -255,6 +283,18 @@ pub fn resolve_calls(db: &Database) -> anyhow::Result<()> {
              candidate_count = ?5, candidates = ?6
          WHERE id = ?7",
     )?;
+    // One more row for each further definition a call may run, a copy of
+    // the call site's row but for the definition it links to.
+    let mut also = conn.prepare(
+        "INSERT INTO calls (caller_symbol_id, callee_symbol_id, callee_name, file_id, line,
+                            confidence, resolution, col, form, qualifier, receiver,
+                            receiver_type, module, arg_count, evidence, candidate_count,
+                            candidates, site_id)
+         SELECT caller_symbol_id, ?1, callee_name, file_id, line, confidence, resolution, col,
+                form, qualifier, receiver, receiver_type, module, arg_count, evidence,
+                candidate_count, candidates, id
+         FROM calls WHERE id = ?2",
+    )?;
     let mut linked = 0usize;
     for call in &model.calls {
         let language = model.files[call.file].language;
@@ -319,7 +359,8 @@ pub fn resolve_calls(db: &Database) -> anyhow::Result<()> {
             .iter()
             .map(|&c| model.symbols[c].id)
             .collect();
-        let candidates = (decision.target.is_none() && !candidate_ids.is_empty())
+        let several = decision.label == Label::ReceiverUnion;
+        let candidates = ((decision.target.is_none() || several) && !candidate_ids.is_empty())
             .then(|| serde_json::to_string(&candidate_ids))
             .transpose()?;
         stmt.execute(params![
@@ -331,6 +372,11 @@ pub fn resolve_calls(db: &Database) -> anyhow::Result<()> {
             candidates,
             call.id,
         ])?;
+        if several {
+            for &further in candidate_ids.iter().skip(1) {
+                also.execute(params![further, call.id])?;
+            }
+        }
     }
 
     let total = model.calls.len();

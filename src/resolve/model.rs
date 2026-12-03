@@ -315,7 +315,7 @@ impl Model {
             let mut stmt = conn.prepare(
                 "SELECT id, file_id, caller_symbol_id, callee_name, line, form, qualifier,
                         receiver, receiver_type, module, col, arg_count
-                 FROM calls ORDER BY id",
+                 FROM calls WHERE site_id IS NULL ORDER BY id",
             )?;
             let rows = stmt.query_map([], |row| {
                 Ok((
