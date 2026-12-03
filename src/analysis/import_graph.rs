@@ -11,8 +11,11 @@
 //!
 //! A step from one package into another counts one more than a step within
 //! one, a package being the nearest directory above a file that holds a
-//! `package.json`. In a monorepo, a change to a shared library reaches the
-//! tests of every app that loads it; the library's own tests stay nearest.
+//! `package.json`, when the import names the module by a package name or an
+//! alias (`@shop/money`) rather than by its path (`../src/format`). In a
+//! monorepo, a change to a shared library reaches the tests of every app
+//! that loads it; the library's own tests stay nearest, a folder of them
+//! with a `package.json` of its own included.
 
 use std::cmp::Reverse;
 use std::collections::{BinaryHeap, HashMap, HashSet};
@@ -30,18 +33,28 @@ enum Take {
     Whole,
 }
 
+/// An import of one file by another.
+#[derive(Debug, Clone)]
+struct Load {
+    to: usize,
+    take: Take,
+    /// The import names a package or an alias, not a path (`./x`, `/x`):
+    /// only such an import steps into another package.
+    by_name: bool,
+}
+
 /// The imports of a repository's index, by file.
 #[derive(Debug, Default)]
 pub struct ImportGraph {
     ids: HashMap<String, usize>,
     paths: Vec<String>,
     /// Imports each file makes for its own code.
-    uses: Vec<Vec<(usize, Take)>>,
+    uses: Vec<Vec<Load>>,
     /// Names each file passes on from another module, by the name it
     /// exports them under.
-    reexports: Vec<HashMap<String, Vec<(usize, Take)>>>,
+    reexports: Vec<HashMap<String, Vec<Load>>>,
     /// Modules each file passes on whole (`export * from`).
-    stars: Vec<Vec<usize>>,
+    stars: Vec<Vec<Load>>,
     /// Names each file exports and defines itself.
     defines: Vec<HashSet<String>>,
     /// The package each file is in (see [`package_of`]).
@@ -54,7 +67,8 @@ impl ImportGraph {
         let mut graph = ImportGraph::default();
         let mut stmt = conn.prepare(
             "SELECT f.path, COALESCE(t.path, i.resolved_path), i.imported_name,
-                    COALESCE(i.original_name, i.imported_name), COALESCE(i.kind, 'named')
+                    COALESCE(i.original_name, i.imported_name), COALESCE(i.kind, 'named'),
+                    i.module_path
              FROM imports i
              JOIN files f ON f.id = i.file_id
              LEFT JOIN files t ON t.id = i.resolved_file_id
@@ -68,32 +82,33 @@ impl ImportGraph {
                 row.get::<_, String>(2)?,
                 row.get::<_, String>(3)?,
                 row.get::<_, String>(4)?,
+                row.get::<_, String>(5)?,
             ))
         })?;
         for row in rows {
-            let (from, to, name, original, kind) = row?;
+            let (from, to, name, original, kind, module) = row?;
             let from = graph.id(&from);
             let to = graph.id(&to);
             if from == to {
                 continue;
             }
+            let by_name = !(module.starts_with('.') || module.starts_with('/'));
+            let load = |take| Load { to, take, by_name };
             match ImportKind::parse(&kind) {
                 ImportKind::Type => {}
-                ImportKind::Named => graph.uses[from].push((to, Take::Name(original))),
-                ImportKind::Default => {
-                    graph.uses[from].push((to, Take::Name("default".to_string())))
-                }
+                ImportKind::Named => graph.uses[from].push(load(Take::Name(original))),
+                ImportKind::Default => graph.uses[from].push(load(Take::Name("default".into()))),
                 ImportKind::Reexport => graph.reexports[from]
                     .entry(name)
                     .or_default()
-                    .push((to, Take::Name(original))),
-                ImportKind::ReexportAll if name == "*" => graph.stars[from].push(to),
+                    .push(load(Take::Name(original))),
+                ImportKind::ReexportAll if name == "*" => graph.stars[from].push(load(Take::Whole)),
                 // `export * as ns from`: one name for the whole module.
                 ImportKind::ReexportAll => graph.reexports[from]
                     .entry(name)
                     .or_default()
-                    .push((to, Take::Whole)),
-                kind if kind.takes_whole_module() => graph.uses[from].push((to, Take::Whole)),
+                    .push(load(Take::Whole)),
+                kind if kind.takes_whole_module() => graph.uses[from].push(load(Take::Whole)),
                 _ => {}
             }
         }
@@ -128,10 +143,11 @@ impl ImportGraph {
         Ok(graph)
     }
 
-    /// What a step from `from` to `to` adds for crossing into another
-    /// package: 1, or 0 within one.
-    fn crossing(&self, from: usize, to: usize) -> u32 {
-        u32::from(self.packages.get(from) != self.packages.get(to))
+    /// What `load`, an import in `from`, adds for stepping into another
+    /// package: 1 when it names the module by a package name or an alias
+    /// and the module is in another package, else 0.
+    fn crossing(&self, from: usize, load: &Load) -> u32 {
+        u32::from(load.by_name && self.packages.get(from) != self.packages.get(load.to))
     }
 
     fn id(&mut self, path: &str) -> usize {
@@ -169,7 +185,7 @@ impl ImportGraph {
         }
         let found = self.stars[file]
             .iter()
-            .any(|&star| self.provides(star, name, memo, visiting));
+            .any(|star| self.provides(star.to, name, memo, visiting));
         visiting.remove(&file);
         memo.insert((file, name.to_string()), found);
         found
@@ -180,8 +196,8 @@ impl ImportGraph {
     /// and one more for each file whose own code is between them. A file
     /// that only passes names on (a barrel) adds nothing: taking `Button`
     /// from `components/index.ts` is as near as importing the file that
-    /// defines it. Each step into another package adds one more. The
-    /// changed files themselves are not listed.
+    /// defines it. Each step into another package by its name or an alias
+    /// adds one more. The changed files themselves are not listed.
     pub fn importers(&self, changed: &[&str]) -> HashMap<String, u32> {
         let files = self.paths.len();
         // Nodes: a file's own code (`file`), everything it is and passes on
@@ -207,19 +223,19 @@ impl ImportGraph {
         };
 
         for file in 0..files {
-            for (to, take) in &self.uses[file] {
-                let target = node(take, *to, &mut names, &mut pending, &mut edges);
-                edges[target].push((file, 1 + self.crossing(file, *to)));
+            for load in &self.uses[file] {
+                let target = node(&load.take, load.to, &mut names, &mut pending, &mut edges);
+                edges[target].push((file, 1 + self.crossing(file, load)));
             }
             edges[file].push((all(file), 0));
             for passed in self.reexports[file].values() {
-                for (to, take) in passed {
-                    let target = node(take, *to, &mut names, &mut pending, &mut edges);
-                    edges[target].push((all(file), self.crossing(file, *to)));
+                for load in passed {
+                    let target = node(&load.take, load.to, &mut names, &mut pending, &mut edges);
+                    edges[target].push((all(file), self.crossing(file, load)));
                 }
             }
-            for &star in &self.stars[file] {
-                edges[all(star)].push((all(file), self.crossing(file, star)));
+            for star in &self.stars[file] {
+                edges[all(star.to)].push((all(file), self.crossing(file, star)));
             }
         }
 
@@ -228,9 +244,9 @@ impl ImportGraph {
         while let Some((file, name)) = pending.pop() {
             let here = names[&(file, name.clone())];
             if let Some(passed) = self.reexports[file].get(&name) {
-                for (to, take) in passed.clone() {
-                    let target = node(&take, to, &mut names, &mut pending, &mut edges);
-                    edges[target].push((here, self.crossing(file, to)));
+                for load in passed {
+                    let target = node(&load.take, load.to, &mut names, &mut pending, &mut edges);
+                    edges[target].push((here, self.crossing(file, load)));
                 }
                 continue;
             }
@@ -238,10 +254,9 @@ impl ImportGraph {
                 edges[file].push((here, 0));
                 continue;
             }
-            let providers: Vec<usize> = self.stars[file]
+            let providers: Vec<&Load> = self.stars[file]
                 .iter()
-                .copied()
-                .filter(|&star| self.provides(star, &name, &mut memo, &mut HashSet::new()))
+                .filter(|star| self.provides(star.to, &name, &mut memo, &mut HashSet::new()))
                 .collect();
             if providers.is_empty() {
                 // Not found where it is looked for: the file's own code.
@@ -250,7 +265,7 @@ impl ImportGraph {
             for star in providers {
                 let target = node(
                     &Take::Name(name.clone()),
-                    star,
+                    star.to,
                     &mut names,
                     &mut pending,
                     &mut edges,

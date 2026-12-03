@@ -40,7 +40,7 @@ through imports, `require`, `import()` or a mock.
 | Test file | A file the runners find by default (`*.test.*`, `*.spec.*`, or under `__tests__/`, with a `.ts`, `.tsx`, `.mts`, `.cts`, `.js`, `.jsx`, `.mjs` or `.cjs` extension) that declares a test with `it`, `test` or `describe`. A file under `__tests__/` that declares none, such as a fixture, is not one: nothing in it can be listed. |
 | Recall | Targets found ÷ targets, file by file, pooled over every pull request |
 | Share selected | Distinct test files `affected_tests` lists ÷ test files in the repository at the base. The table gives the median over a repository's pull requests. |
-| Imports from a changed file | The `distance` of a test listed `via: "import"`: 1 when its file imports a changed file, one more for each file whose own code is between them, and one more for each step into another package (the nearest directory with a `package.json`). A barrel that only re-exports adds none. |
+| Imports from a changed file | The `distance` of a test listed `via: "import"`: 1 when its file imports a changed file, one more for each file whose own code is between them, and one more for each import by package name or path alias into another package (the nearest directory with a `package.json`); a relative import adds none. A barrel that only re-exports adds none. |
 
 A pull request's own test changes are left out on purpose: with them, the
 changed test files would be listed as changed themselves, at distance 0,

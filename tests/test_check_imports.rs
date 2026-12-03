@@ -213,7 +213,7 @@ fn a_test_that_imports_a_changed_file_the_index_does_not_parse_is_listed() {
 #[test]
 fn a_step_into_another_package_counts_one_more() {
     // `@shop/cart` takes `format` from the barrel of `@shop/money`, a
-    // package of the same workspace. The library's own test is nearest;
+    // package of the same workspace. The library's own tests are nearest;
     // the app's test that imports the library is one step further for the
     // package it crosses into, and the app's test of its own module that
     // imports the library is one further still.
@@ -227,11 +227,33 @@ fn a_step_into_another_package_counts_one_more() {
     assert_eq!(
         by_import(&report),
         [
+            ("packages/money/__tests__/symbol.test.ts", "is a dollar", 1),
             ("packages/money/src/format.test.ts", "format", 1),
             ("packages/cart/src/price.test.ts", "shows a price", 2),
             ("packages/cart/src/total.test.ts", "adds the prices", 3),
         ],
     );
+}
+
+#[test]
+fn a_relative_import_is_no_step_into_another_package() {
+    // `packages/money/__tests__` has a `package.json` of its own, for the
+    // tests' dependencies, and imports `../src/format` by its path. A path
+    // names a file, not a package: the test is as near as one beside the
+    // code.
+    let dir = repo_from("vitest_workspace");
+    let report = checked(
+        dir.path(),
+        "packages/money/src/format.ts",
+        "SYMBOL = \"$\"",
+        "SYMBOL = \"€\"",
+    );
+    let symbol = report
+        .affected_tests
+        .iter()
+        .find(|t| t.file == "packages/money/__tests__/symbol.test.ts")
+        .expect("the test imports the changed file");
+    assert_eq!((symbol.via, symbol.distance), ("import", 1));
 }
 
 #[test]
