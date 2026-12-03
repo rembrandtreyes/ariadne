@@ -87,6 +87,13 @@ Of the 371 targets whose test file named a function the change touched, 368 were
 Pull requests with a parse-errors finding: 0 of 90.
 Peak memory of a check: 4037 MB. Binary: ariadne 0.2.0.
 
+This run's machine is slower than the previous run's, so its times are
+not comparable with that run's. Compared on this machine and the same pull
+requests, ariadne as of the previous run takes 109.7 s and 108.0 s for
+formbricks' first two, against 103.7 s and 106.8 s now, and 409.9 s for
+twenty's first, against 435.0 s now, peaking at 3561 MB against 3778 MB.
+Resolving the imports between twenty's packages costs it about 6%.
+
 Pooled over the targets, 94.6% are found and a typical pull request
 selects 36.1% of a repository's test files. Recall of 90% or more with a
 small selection is met in twenty (100% at 0.5%, and at 0.1% taking the tests
@@ -146,5 +153,5 @@ reported as touched. It is a text search, so a common name (`i18n`)
 counts as named.
 
 Much of the time of a check is the `git_history` phase of indexing the
-working tree: 30 s of the 42 s outline takes to index, and 32 s of the
-68 s formbricks takes.
+working tree: on the previous run's machine, 30 s of the 42 s outline took
+to index, and 32 s of the 68 s formbricks took.
