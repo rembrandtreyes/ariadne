@@ -1,5 +1,6 @@
 import { lazy, Suspense, useCallback, useEffect, useState } from 'react';
 import { MotionConfig } from 'motion/react';
+import { HoverCard } from './components/HoverCard';
 import { Icon, Mark } from './components/icons';
 import { Palette } from './components/Palette';
 import { setPrefs, usePrefs, useRoute } from './lib/app-state';
@@ -25,7 +26,7 @@ export function App() {
   }, []);
   useEffect(() => {
     const name = model?.overview?.repo.name;
-    document.title = `${route.view === 'trace' ? 'Trace' : 'Map'}${name ? ` · ${name}` : ''} · Ariadne`;
+    document.title = `${route.view === 'trace' ? 'Impact' : 'Map'}${name ? ` · ${name}` : ''} · Ariadne`;
   }, [route.view, model?.overview?.repo.name]);
 
   const mac = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.platform);
@@ -39,16 +40,17 @@ export function App() {
           </a>
           <nav className="tabs" aria-label="Views">
             <a href="#/map" aria-current={route.view === 'map' ? 'page' : undefined}><Icon name="map" />Map</a>
-            <a href="#/trace" aria-current={route.view === 'trace' ? 'page' : undefined}><Icon name="trace" />Trace</a>
+            <a href="#/impact" aria-current={route.view === 'trace' ? 'page' : undefined}><Icon name="trace" />Impact</a>
           </nav>
           <div className="grow" />
           <button className="cmdk" onClick={() => setPal(true)} aria-keyshortcuts="Meta+K Control+K /">
             <Icon name="search" /><span>Search functions, files…</span><kbd>{mac ? '⌘' : 'Ctrl'}</kbd><kbd>K</kbd>
           </button>
-          <button className="toggle" role="switch" aria-checked={prefs.scope === 'all'} aria-label="Include test files on the map" onClick={() => setPrefs({ scope: prefs.scope === 'all' ? 'prod' : 'all' })}
-            title="Production code only, or include test files on the map">
-            <span className="sw" aria-hidden="true" /><span className="lbl" aria-hidden="true">Include tests</span>
-          </button>
+          {route.view === 'map' && (
+            <button className="toggle" role="switch" aria-checked={prefs.scope === 'all'} aria-label="Show test files on the map" onClick={() => setPrefs({ scope: prefs.scope === 'all' ? 'prod' : 'all' })}>
+              <span className="sw" aria-hidden="true" /><span className="lbl" aria-hidden="true">Show test files</span>
+            </button>
+          )}
           <button className="icon-btn" onClick={() => setPrefs({ theme: prefs.theme === 'dark' ? 'light' : 'dark' })}
             aria-label={prefs.theme === 'dark' ? 'Switch to light theme' : 'Switch to dark theme'}>
             <Icon name={prefs.theme === 'dark' ? 'sun' : 'moon'} size={17} />
@@ -71,6 +73,7 @@ export function App() {
         </main>
       </div>
       <Palette open={pal} onClose={closePal} model={model} />
+      <HoverCard />
     </MotionConfig>
   );
 }

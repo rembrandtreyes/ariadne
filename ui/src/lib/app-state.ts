@@ -2,8 +2,8 @@
 //   #/map                 codebase map (default)
 //   #/map?module=db       ...with a module selected
 //   #/map?file=src/x.rs   ...with a file open
-//   #/trace               pick a function
-//   #/trace/<symbol id>   impact of changing that function
+//   #/impact              pick a function
+//   #/impact/<symbol id>  what a change to that function could affect (#/trace/... still works)
 import { useEffect, useState, useSyncExternalStore } from 'react';
 
 export type Route = { view: 'map' | 'trace'; id: string | null; params: URLSearchParams };
@@ -12,7 +12,7 @@ function parse(): Route {
   const raw = location.hash.replace(/^#\/?/, '');
   const [path = '', query = ''] = raw.split('?');
   const [view, id] = path.split('/');
-  return { view: view === 'trace' ? 'trace' : 'map', id: id ? decodeURIComponent(id) : null, params: new URLSearchParams(query) };
+  return { view: view === 'impact' || view === 'trace' ? 'trace' : 'map', id: id ? decodeURIComponent(id) : null, params: new URLSearchParams(query) };
 }
 
 export function useRoute(): Route {
@@ -27,7 +27,7 @@ export function useRoute(): Route {
 
 export const go = {
   map: (q?: Record<string, string>) => { location.hash = `#/map${q ? `?${new URLSearchParams(q)}` : ''}`; },
-  trace: (id?: string) => { location.hash = id ? `#/trace/${encodeURIComponent(id)}` : '#/trace'; },
+  trace: (id?: string) => { location.hash = id ? `#/impact/${encodeURIComponent(id)}` : '#/impact'; },
 };
 
 type Prefs = { scope: 'prod' | 'all'; theme: 'dark' | 'light' };

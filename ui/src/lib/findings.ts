@@ -80,7 +80,7 @@ export function computeFindings(arch: Architecture, files: FileMetrics[], ix: Gr
     out.push({
       id: 'reach', severity: 'attention',
       title: `${s.qn} is called from ${reach.mods.size} other modules`,
-      detail: `It is the single function whose change reaches the most of the codebase. Trace it before you touch it.`,
+      detail: `It is the single function whose change reaches the most of the codebase. Check its impact before you touch it.`,
       highlight: { modules: [s.module, ...reach.mods], files: [s.file] },
       traces: [{ id: s.id, label: s.qn }],
     });

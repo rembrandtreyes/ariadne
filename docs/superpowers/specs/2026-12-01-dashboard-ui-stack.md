@@ -1,6 +1,6 @@
 # Dashboard UI: two questions, two pictures (Vite + React + TypeScript)
 
-**Status:** Proposed, with a working build in `ui/` · revised 2026-12-02
+**Status:** Proposed, with a working build in `ui/` · revised 2026-12-03
 **Supersedes:** the "no build step" decision in `2026-11-30-dashboard-v3-design.md` §6
 
 ## Why change
@@ -15,14 +15,24 @@ Developers open Ariadne with one of two questions. Each gets one picture.
 
 | Question | View | The picture |
 | --- | --- | --- |
-| "I'm about to change this function. What breaks, and what do I test?" | **Trace** | Callers fan out to the left by step (what a change reaches), callees to the right (what it relies on). Hover any function to light its thread back to the one you're changing; click to re-centre. |
+| "I'm about to change this function. What breaks, and what do I test?" | **Impact** | Reads left to right like the change itself: what the function uses, the function, then everything that calls it, one column per call away. Hover any function to light its path back to the change; click to make it the centre. |
 | "How is this codebase built, and where is the risk?" | **Map** | Modules in dependency layers (entry points on top, foundations at the bottom). Each module is a box of its files, sized by lines and heated by change risk. |
+
+### Readable on first sight
+
+Someone opening either view for the first time should know what they are looking at and what to do without reading the side panel. So:
+
+- **A caption above each picture**, where people look first. Its heading names the question ("How *repo* is built", "If you change *function*"); one sentence gives the answer with the numbers; a key explains every mark in the picture and says what to do next (hover, click, or start with a finding).
+- **Hover cards** on every module, file and function say what it is, why it matters (lines, commits, callers, risk in words, how it connects to your change) and what clicking does.
+- **The Map's rail is called "Start here"**, and every finding says "Show on the map", so there is an obvious first click.
+- **Quiet at rest.** The Map draws only the main dependency trunks and loops until you hover or pick something, and labels only its top and bottom rows (with an arrow for the direction calls flow).
+- **Plain words.** "Impact", "calls away", "loop", "Show test files"; no "trace", "hops" or "scope".
 
 Everything else supports those two views:
 
 - **Findings** (Map rail): plain sentences computed from the graph and git history, each with evidence that lights up on the map. Covered: change hotspots, module cycles, a dependency every module leans on, the widest-reaching function, functions that probably live in the wrong module, and self-contained modules.
-- **Change details** (Trace rail): a one-line verdict, impact by step, the tests to run, a suggested edit order, the source, **Open in editor**, and **Copy brief for agent**, which puts a Markdown change brief on the clipboard for a coding agent.
-- **⌘K / `/`**: one box to jump to any function (opens Trace), file or module (opens Map).
+- **Change details** (Impact rail): impact by distance, the tests to run, a suggested edit order, the source, **Open in editor**, and **Copy brief for agent**, which puts a Markdown change brief on the clipboard for a coding agent.
+- **⌘K / `/`**: one box to jump to any function (opens Impact), file or module (opens Map).
 
 Colour has one meaning each, everywhere: violet is the thread you're following, amber to red is change risk, green is tests, and module hues are identity only (small dots, never fills that compete with risk).
 
@@ -32,7 +42,7 @@ Colour has one meaning each, everywhere: violet is the thread you're following, 
 | --- | --- | --- |
 | Build | Vite + React 19 + TypeScript (strict) | Large ecosystem, fast feedback, type safety end to end |
 | Layout and drawing | Ariadne's own layered layout and flow layout, rendered as HTML + SVG; d3-hierarchy for treemaps | Both pictures are structured, not force-directed. Positions are deterministic, so the same input always draws the same picture |
-| Motion | `motion` | Re-centring a trace animates each function to its new place, so you don't lose your bearings. Honours reduced motion |
+| Motion | `motion` | Re-centring the Impact view animates each function to its new place, so you don't lose your bearings. Honours reduced motion |
 | Data | TanStack Query | Caching, cancellation, retries |
 | Type | Geist Sans and Geist Mono, self-hosted | Neutral, compact, excellent tabular numbers |
 | WebGL / three.js | **Not used** | Neither question needs it. 3D graphs hide nodes behind each other and need camera steering |
@@ -46,9 +56,9 @@ Colour has one meaning each, everywhere: violet is the thread you're following, 
 ## Checks so far
 
 - Strict TypeScript and the production build pass.
-- axe reports no violations on any route (Map, file, module, Trace landing, Trace, not-found, palette) in either theme.
+- axe reports no violations on any route (Map, file, module, Impact landing, Impact, not-found, the old `#/trace` links, palette) in either theme.
 - Zero console errors at 1440px in both themes and at 400px, where both views become stacked lists.
-- A browser smoke test covers the palette (keyboard and mouse), tracing, re-centring and back, copying the brief, file and module panels, pinning a finding, the tests toggle and the theme.
+- A browser smoke test covers the palette (keyboard and mouse), opening Impact, re-centring and back, copying the brief, file and module panels, pinning a finding, the tests toggle and the theme.
 
 ## API change
 

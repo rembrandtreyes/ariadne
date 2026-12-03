@@ -1,10 +1,11 @@
 // Map: "How is this codebase built, and where is the risk?"
-// Rows are dependency layers (entry points at the top, foundations at the bottom; calls flow down).
-// Each module is a box of its files, sized by lines and heated by change risk. The rail lists what stands
-// out, in sentences; hovering one lights its evidence on the map.
+// A caption says what the picture is and how to read it. Rows are dependency layers (entry points at the
+// top, foundations at the bottom; calls flow down). Each module is a box of its files, sized by lines and
+// heated by change risk. "Start here" lists what stands out; clicking one shows its evidence on the map.
 import { useMemo, useRef, useState } from 'react';
 import { hierarchy, treemap, treemapSquarify } from 'd3-hierarchy';
 import { useFile, type FileMetrics } from '../api';
+import { cardProps } from '../components/HoverCard';
 import { Icon } from '../components/icons';
 import { go } from '../lib/app-state';
 import type { Finding, Highlight } from '../lib/findings';
@@ -19,7 +20,9 @@ function heat(f: FileMetrics, threshold: number): number {
   return r >= 1 ? 4 : r >= 0.5 ? 3 : r >= 0.25 ? 2 : r >= 0.1 ? 1 : 0;
 }
 const base = (p: string) => p.split('/').pop() ?? p;
-const layerName = (i: number, n: number, name: string) => (i === 0 ? 'Entry points' : i === n - 1 ? 'Foundation' : name);
+const layerName = (i: number, n: number) => (i === 0 ? 'Entry points' : i === n - 1 ? 'Foundation' : `Layer ${i + 1} of ${n}`);
+const RISK_TEXT = ['Low change risk', 'Some change risk', 'Some change risk', 'Higher than average change risk', 'Hotspot: changes often, and much of the code depends on it'];
+const plural = (n: number, w: string) => `${n.toLocaleString()} ${w}${n === 1 ? '' : 's'}`;
 
 type Tile = { f: FileMetrics; x: number; y: number; w: number; h: number; heat: number };
 function tilesFor(files: FileMetrics[], w: number, h: number, threshold: number): Tile[] {
@@ -52,12 +55,16 @@ export default function MapView({ model, params }: { model: Model; params: URLSe
   const hl: Highlight | null = hoverFinding?.highlight ?? (hoverModule ? moduleHL(hoverModule) : null) ?? pinnedF?.highlight
     ?? (selModule ? moduleHL(selModule) : selFile ? { files: [selFile], modules: fileModule ? [fileModule] : [] } : null);
 
+  const narrow = size.w > 0 && size.w < 720;
   return (
     <div className="stage">
-      <div className="canvas" ref={canvas} role="region" aria-label="Codebase map">
-        {size.w > 0 && (size.w < 720
-          ? <Stacked model={model} w={size.w} selFile={selFile} />
-          : <Layered model={model} w={size.w} h={size.h} hl={hl} selFile={selFile} selModule={selModule} onHoverModule={setHoverModule} />)}
+      <div className="canvas">
+        <MapCaption model={model} narrow={narrow} />
+        <div className="scroller" ref={canvas} role="region" aria-label="Codebase map">
+          {size.w > 0 && (narrow
+            ? <Stacked model={model} w={size.w} selFile={selFile} />
+            : <Layered model={model} w={size.w} h={size.h} hl={hl} selFile={selFile} selModule={selModule} onHoverModule={setHoverModule} />)}
+        </div>
       </div>
       <aside className="rail" aria-label={selFile ? 'File details' : selModule ? 'Module details' : 'Findings'}>
         {selFile ? <FilePanel model={model} path={selFile} />
@@ -74,8 +81,8 @@ function Layered({ model, w, h, hl, selFile, selModule, onHoverModule }: {
   const { arch, files, threshold } = model;
   const L = useMemo(() => {
     const n = Math.max(1, arch.layers.length);
-    const rowH = Math.max(150, Math.min(230, (h - 96) / n));
-    const boxH = rowH - 42;
+    const rowH = Math.max(128, Math.min(230, (h - 24) / n));
+    const boxH = rowH - 40;
     const avail = w - 80, MIN = 96;
     // Width grows with lines (sub-linearly, so small modules stay legible). One scale for every row keeps
     // sizes comparable across layers; find the largest scale at which the fullest row still fits.
@@ -116,7 +123,7 @@ function Layered({ model, w, h, hl, selFile, selModule, onHoverModule }: {
         {L.rows.map((r, i) => (
           <div key={r.index}>
             {i > 0 && <div className="lane-rule" style={{ top: r.y }} />}
-            <div className="lane-label" style={{ top: r.y + 6 }}>{layerName(i, L.rows.length, r.name)}</div>
+            {(i === 0 || i === L.rows.length - 1) && <div className="lane-label" style={{ top: r.y + 6 }}>{layerName(i, L.rows.length)}</div>}
           </div>
         ))}
         <svg className="edges" width={w} height={L.height} aria-hidden="true">
@@ -127,11 +134,15 @@ function Layered({ model, w, h, hl, selFile, selModule, onHoverModule }: {
               </marker>
             ))}
           </defs>
+          {L.rows.length > 1 && (
+            // The direction of the layering, down the left gutter: entry points call toward the foundation.
+            <path d={`M20,${L.rows[0]!.y + 28} V${L.rows[L.rows.length - 1]!.y - 6}`} stroke="var(--line-3)" strokeWidth={1.5} markerEnd="url(#ah-n)" />
+          )}
           {L.edges.map(e => {
             const key = `${e.from}>${e.to}`;
             const on = hlEdges.has(key);
-            // One- and two-call links are mostly noise at this zoom; they appear when their module is in focus.
-            if (!on && e.calls < 3 && e.kind !== 'cycle') return null;
+            // At rest only the main trunks and loops are drawn; every link of a module appears when it's in focus.
+            if (!on && e.kind !== 'cycle' && e.calls < Math.max(3, maxCalls * 0.3)) return null;
             const bad = e.kind !== 'down';
             const sw = 1 + 3.2 * Math.sqrt(e.calls / maxCalls);
             return (
@@ -164,10 +175,15 @@ function Layered({ model, w, h, hl, selFile, selModule, onHoverModule }: {
             <section key={name} className={`mod${hl && !on ? ' dim' : ''}${selModule === name ? ' on' : ''}${m.in_cycle ? ' cycle' : ''}`}
               style={{ left: b.x, top: b.y, width: b.w, height: b.h }} aria-label={`${name} module`}
               onMouseEnter={() => onHoverModule(name)} onMouseLeave={() => onHoverModule(null)}>
-              <button className="mod-h" onClick={() => go.map({ module: name })} aria-label={`${name}: ${m.files} files, ${m.lines} lines. Show module details`}>
+              <button className="mod-h" onClick={() => go.map({ module: name })} aria-label={`${name}: ${m.files} files, ${m.lines} lines. Show module details`}
+                {...cardProps({
+                  title: `${name}/`,
+                  lines: [`${plural(m.files, 'file')} · ${plural(m.lines, 'line')}`, `Used by ${plural(arch.edges.filter(e => e.to === name).length, 'module')} · uses ${arch.edges.filter(e => e.from === name).length}`, ...(m.in_cycle ? ['In a loop: it and another module call each other'] : [])],
+                  action: 'Click for its connections and files',
+                })}>
                 <span className="dot" style={{ background: model.colors.get(name) }} aria-hidden="true" />
                 <span className="nm">{name}</span>
-                {m.in_cycle && <span className="warn" title="Part of a dependency cycle">cycle</span>}
+                {m.in_cycle && <span className="warn">loop</span>}
                 <span className="meta num">{b.w > 210 ? `${m.files} files · ${(m.lines / 1000).toFixed(1)}k lines` : b.w > 150 ? `${m.files} files` : ''}</span>
               </button>
               <div className="tiles">
@@ -177,7 +193,11 @@ function Layered({ model, w, h, hl, selFile, selModule, onHoverModule }: {
                     <button key={t.f.path} className={`tile h${t.heat}${t.heat >= 4 ? ' hot' : ''}${hlFiles.size && !tOn ? ' dim' : ''}${tOn ? ' on' : ''}${selFile === t.f.path ? ' sel' : ''}`}
                       style={{ left: t.x, top: t.y, width: t.w, height: t.h, background: `var(--heat-${t.heat})` }}
                       onClick={() => go.map({ file: t.f.path })}
-                      title={`${t.f.path}\n${t.f.lines} lines · changed in ${t.f.commits} commits · ${t.f.callers_prod} production callers`}
+                      {...cardProps({
+                        title: base(t.f.path), tone: t.heat >= 4 ? 'risk' : undefined,
+                        lines: [t.f.path, `${plural(t.f.lines, 'line')} · changed in ${plural(t.f.commits, 'commit')} · ${plural(t.f.callers_prod, 'caller')}`, RISK_TEXT[t.heat]!],
+                        action: 'Click to see its functions',
+                      })}
                       aria-label={`${t.f.path}, ${t.heat >= 4 ? 'hotspot' : t.heat >= 3 ? 'elevated risk' : 'low risk'}. Show file details`}>
                       {t.w > 46 && t.h > 15 && <span>{base(t.f.path)}</span>}
                     </button>
@@ -189,22 +209,29 @@ function Layered({ model, w, h, hl, selFile, selModule, onHoverModule }: {
           );
         })}
       </div>
-      <Legend />
     </>
   );
 }
 
-function Legend() {
+/** What the map is, in two sentences, and how to read it, above the picture where people look first. */
+function MapCaption({ model, narrow }: { model: Model; narrow: boolean }) {
+  const name = model.overview?.repo.name;
+  const hasLoop = model.arch.modules.some(m => m.in_cycle) || model.arch.edges.some(e => e.kind !== 'down');
   return (
-    <div className="legend" aria-label="Legend">
-      <span className="ramp">Change risk
-        {[0, 1, 2, 3, 4].map(i => <i key={i} style={{ background: `var(--heat-${i})` }} />)}
-        <span className="muted">low → hotspot</span>
-      </span>
-      <span className="ln"><svg width="26" height="8" aria-hidden="true"><path d="M1,4 H22" stroke="var(--edge-2)" strokeWidth="2.5" /><path d="M19,1 L25,4 L19,7z" fill="var(--edge-2)" /></svg>calls (thicker = more)</span>
-      <span className="ln"><svg width="26" height="8" aria-hidden="true"><path d="M1,4 H22" stroke="var(--risk)" strokeWidth="2" strokeDasharray="4 3" /></svg>calls upward or in a cycle</span>
-      <span className="muted">Box size = lines of code. Modules call downward; links under 3 calls show on hover.</span>
-    </div>
+    <header className="caption">
+      <h1>How {name ? <span className="mono">{name}</span> : 'this codebase'} is built</h1>
+      <p>
+        {plural(model.arch.modules.length, 'module')} in {plural(model.arch.layers.length, 'layer')}. Entry points are at the top, and each row
+        only calls the rows below it. Each box is a module made of its files; <b className="t-risk">red files</b> are where a change is most likely to cause trouble.
+      </p>
+      <div className="key" aria-label="How to read the map">
+        <span className="k"><i className="k-mod" aria-hidden="true"><i /><i /><i /></i>module · its files, sized by lines</span>
+        <span className="k">change risk <span className="k-ramp" aria-hidden="true">{[0, 1, 2, 3, 4].map(i => <i key={i} className={`hk${i}`} />)}</span>low → high</span>
+        {!narrow && <span className="k"><svg width="24" height="10" aria-hidden="true"><path d="M1,5 H19" stroke="var(--edge-2)" strokeWidth="2.5" /><path d="M17,1.5 L23,5 L17,8.5z" fill="var(--edge-2)" /></svg>calls between modules</span>}
+        {hasLoop && !narrow && <span className="k"><svg width="24" height="10" aria-hidden="true"><path d="M1,5 H22" stroke="var(--risk)" strokeWidth="2" strokeDasharray="4 3" /></svg>loop or upward call</span>}
+        <span className="k hint"><Icon name="arrow" size={13} />{narrow ? 'Tap a module or file for details, or start with the findings below.' : 'Hover a module to see all its links. Click anything for details, or start with a finding on the right.'}</span>
+      </div>
+    </header>
   );
 }
 
@@ -214,7 +241,7 @@ function Stacked({ model, w, selFile }: { model: Model; w: number; selFile: stri
     <div style={{ padding: 16 }}>
       {model.arch.layers.map((layer, i) => (
         <div key={layer.index} style={{ marginBottom: 18 }}>
-          <div className="eyebrow" style={{ marginBottom: 8 }}>{layerName(i, n, layer.name)}</div>
+          <div className="eyebrow" style={{ marginBottom: 8 }}>{layerName(i, n)}</div>
           {model.arch.modules.filter(m => m.layer === layer.index).map(m => {
             const fs = model.files.filter(f => f.module === m.name);
             const ts = tilesFor(fs, w - 32 - 12, 84, model.threshold);
@@ -222,7 +249,7 @@ function Stacked({ model, w, selFile }: { model: Model; w: number; selFile: stri
               <section key={m.name} className={`mod${m.in_cycle ? ' cycle' : ''}`} style={{ position: 'relative', height: 84 + HEAD_H + 6, marginBottom: 8 }} aria-label={`${m.name} module`}>
                 <button className="mod-h" onClick={() => go.map({ module: m.name })}>
                   <span className="dot" style={{ background: model.colors.get(m.name) }} aria-hidden="true" /><span>{m.name}</span>
-                  {m.in_cycle && <span className="warn">cycle</span>}
+                  {m.in_cycle && <span className="warn">loop</span>}
                   <span className="meta num">{m.files} files · {(m.lines / 1000).toFixed(1)}k lines</span>
                 </button>
                 <div className="tiles">
@@ -239,7 +266,6 @@ function Stacked({ model, w, selFile }: { model: Model; w: number; selFile: stri
           })}
         </div>
       ))}
-      <Legend />
     </div>
   );
 }
@@ -253,8 +279,8 @@ function Findings({ model, pinned, onPin, onHover }: { model: Model; pinned: str
     <>
       <div className="sec">
         <div className="eyebrow">{ov?.repo.name ?? 'This codebase'}{ov?.repo.last_indexed ? ` · indexed ${new Date(ov.repo.last_indexed).toLocaleDateString()}` : ''}</div>
-        <h1 className="title">What stands out</h1>
-        <p className="lede">Read from the call graph and git history. Hover a finding to see its evidence on the map; open a function to trace what a change to it would reach.</p>
+        <h2 className="title">Start here</h2>
+        <p className="lede">What stands out in this codebase, most important first, worked out from its calls and git history. Click one to show it on the map.</p>
         <div className="stats">
           <div><b>{prodFiles.length}</b><span>files</span></div>
           <div><b>{fns.toLocaleString()}</b><span>functions</span></div>
@@ -271,11 +297,14 @@ function Findings({ model, pinned, onPin, onHover }: { model: Model; pinned: str
                 <span className="sr">{f.severity === 'risk' ? 'Risk: ' : f.severity === 'attention' ? 'Worth a look: ' : 'Good: '}</span>
                 <span className="f-t">{f.title}</span>
                 <span className="f-d">{f.detail}</span>
+                <span className="f-act"><Icon name="map" size={13} />{pinned === f.id ? 'Shown on the map · click to clear' : 'Show on the map'}</span>
               </button>
               {f.traces && f.traces.length > 0 && (
                 <div className="traces">
+                  <span className="f-lead">What would a change to it affect?</span>
                   {f.traces.map(t => (
-                    <button key={t.id} className="chip" onClick={() => go.trace(t.id)} title={`Trace ${t.label}`}>
+                    <button key={t.id} className="chip" onClick={() => go.trace(t.id)}
+                      {...cardProps({ title: t.label, lines: ['See everything a change to this would affect, and the tests to run'], action: 'Click to open Impact' })}>
                       <Icon name="trace" size={13} />{t.label}
                     </button>
                   ))}
@@ -298,15 +327,15 @@ function FilePanel({ model, path }: { model: Model; path: string }) {
   return (
     <>
       <div className="sec">
-        <button className="back" onClick={() => go.map()}><Icon name="back" size={14} />All findings</button>
+        <button className="back" onClick={() => go.map()}><Icon name="back" size={14} />Back to findings</button>
         <div className="eyebrow">{f && <span className="dot" style={{ background: model.colors.get(f.module) }} aria-hidden="true" />}{f?.module}/ · {f?.scope === 'test' ? 'test file' : 'file'}</div>
-        <h1 className="title mono">{path}</h1>
+        <h2 className="title mono">{path}</h2>
         {f && (
           <p className="lede">
             Changed in <b>{f.commits} commit{f.commits === 1 ? '' : 's'}</b> and called from <b>{f.callers_prod} place{f.callers_prod === 1 ? '' : 's'}</b> in production code
             {f.callers_test ? <> and {f.callers_test} in tests</> : null}.{' '}
             {h >= 4 ? 'That combination makes it one of the riskiest files to change: edits here are frequent and travel far.'
-              : h >= 3 ? 'Its risk is elevated. Trace a function before changing its behaviour.'
+              : h >= 3 ? 'Its risk is elevated. Check a function’s impact before changing its behaviour.'
               : 'Changes here are comparatively contained.'}
           </p>
         )}
@@ -323,7 +352,7 @@ function FilePanel({ model, path }: { model: Model; path: string }) {
         {q.isLoading ? <div className="skel" style={{ height: 120 }} /> : q.error ? <p className="note">{q.error.message}</p> : (
           <div className="row-list">
             {syms.map(s => (
-              <button key={s.id} className="row-btn" onClick={() => go.trace(String(s.id))} title={`Trace ${s.qualified_name}`}>
+              <button key={s.id} className="row-btn" onClick={() => go.trace(String(s.id))}>
                 <span className="nm mono">{s.qualified_name || s.name}{s.is_dead && <span className="muted"> · unused?</span>}</span>
                 <span className="r num">{s.callers_prod} <Icon name="arrow" size={12} /></span>
               </button>
@@ -331,7 +360,7 @@ function FilePanel({ model, path }: { model: Model; path: string }) {
             {!syms.length && <p className="note">No functions were indexed in this file.</p>}
           </div>
         )}
-        <p className="note">Numbers are production callers. Open one to trace what a change would reach.</p>
+        <p className="note">Numbers are production callers. Click a function to see everything a change to it would affect.</p>
       </div>
     </>
   );
@@ -339,7 +368,7 @@ function FilePanel({ model, path }: { model: Model; path: string }) {
 
 function ModulePanel({ model, name }: { model: Model; name: string }) {
   const m = model.arch.modules.find(x => x.name === name);
-  if (!m) return <div className="sec"><button className="back" onClick={() => go.map()}><Icon name="back" size={14} />All findings</button><p className="muted">No module called {name}.</p></div>;
+  if (!m) return <div className="sec"><button className="back" onClick={() => go.map()}><Icon name="back" size={14} />Back to findings</button><p className="muted">No module called {name}.</p></div>;
   const usedBy = model.arch.edges.filter(e => e.to === name).sort((a, b) => b.calls - a.calls);
   const uses = model.arch.edges.filter(e => e.from === name).sort((a, b) => b.calls - a.calls);
   const files = model.files.filter(f => f.module === name).sort((a, b) => b.risk - a.risk);
@@ -358,9 +387,9 @@ function ModulePanel({ model, name }: { model: Model; name: string }) {
   return (
     <>
       <div className="sec">
-        <button className="back" onClick={() => go.map()}><Icon name="back" size={14} />All findings</button>
-        <div className="eyebrow"><span className="dot" style={{ background: model.colors.get(name) }} aria-hidden="true" />Module · {layerName(layerIdx, model.arch.layers.length, model.arch.layers[layerIdx]?.name ?? '')}</div>
-        <h1 className="title mono">{name}/</h1>
+        <button className="back" onClick={() => go.map()}><Icon name="back" size={14} />Back to findings</button>
+        <div className="eyebrow"><span className="dot" style={{ background: model.colors.get(name) }} aria-hidden="true" />Module · {layerName(layerIdx, model.arch.layers.length)}</div>
+        <h2 className="title mono">{name}/</h2>
         <p className="lede">
           {usedBy.length ? <>Used by <b>{usedBy.length} module{usedBy.length === 1 ? '' : 's'}</b></> : <>Nothing else calls into it</>}
           {uses.length ? <>; depends on <b>{uses.length}</b>.</> : <> and it depends on nothing else.</>}

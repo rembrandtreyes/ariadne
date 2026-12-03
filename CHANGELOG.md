@@ -21,7 +21,7 @@ All metrics are now computed on the server and shared with MCP:
 The frontend still needs no build step. It uses native ES modules with vendored Preact + htm and embedded IBM Plex fonts, and makes no third-party requests. See `docs/superpowers/specs/2026-11-30-dashboard-v3-design.md`.
 
 - **`/api/graph` nodes include `qualified_name`**, so the dashboard can label `Database::open` and `Cache::open` apart.
-- **A new dashboard UI is in progress in `ui/`** (Vite + React + TypeScript; Node is only needed to work on it). It answers two questions with one picture each: Trace (what a change to this function reaches, and which tests to run) and Map (how the codebase is layered, and where change risk sits). `ariadne dash` keeps serving the v3 app until the new one replaces it. See `docs/superpowers/specs/2026-12-01-dashboard-ui-stack.md`.
+- **A new dashboard UI is in progress in `ui/`** (Vite + React + TypeScript; Node is only needed to work on it). It answers two questions with one picture each: Impact (what a change to this function could affect, and which tests to run) and Map (how the codebase is layered, and where change risk sits). Each picture has a caption that states the answer in a sentence and a key for reading it, and hovering anything says what it is and what clicking does. `ariadne dash` keeps serving the v3 app until the new one replaces it. See `docs/superpowers/specs/2026-12-01-dashboard-ui-stack.md`.
 
 ### Security
 

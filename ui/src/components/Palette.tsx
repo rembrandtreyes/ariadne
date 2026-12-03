@@ -43,7 +43,7 @@ export function Palette({ open, onClose, model }: { open: boolean; onClose: () =
       .map(m => ({ key: `m${m.name}`, kind: 'module' as const, label: `${m.name}/`, sub: `${m.files} files · ${m.lines.toLocaleString()} lines`, run: close(() => go.map({ module: m.name })) }));
     const files = model.allFiles.filter(f => f.path.toLowerCase().includes(term)).slice(0, 4)
       .map(f => ({ key: `f${f.path}`, kind: 'file' as const, label: f.path, sub: `${f.module}/ · ${f.lines.toLocaleString()} lines${f.scope === 'test' ? ' · test' : ''}`, run: close(() => go.map({ file: f.path })) }));
-    // Functions open in Trace; types and other symbols that aren't in the call graph open their file instead.
+    // Functions open in Impact; types and other symbols that aren't in the call graph open their file instead.
     const fns = hits.map(h => (model.ix.syms.has(h.id)
       ? fnOpt(h.id, h.qualified_name || h.name, h.file, h.line_start, h.kind)
       : { key: `s${h.id}`, kind: 'fn' as const, label: h.qualified_name || h.name, sub: `${h.kind} · ${h.file}:${h.line_start}`, hint: 'Map', run: close(() => go.map({ file: h.file })) }));
@@ -89,7 +89,7 @@ export function Palette({ open, onClose, model }: { open: boolean; onClose: () =
                       onMouseMove={() => setActive(idx)} onClick={o.run}>
                       <Icon name={o.kind === 'fn' ? 'fn' : o.kind === 'file' ? 'file' : 'module'} />
                       <span><span className="nm">{o.label}</span><span className="sub">{o.sub}</span></span>
-                      <span className="k">{o.hint ?? (o.kind === 'fn' ? 'Trace' : 'Map')}</span>
+                      <span className="k">{o.hint ?? (o.kind === 'fn' ? 'Impact' : 'Map')}</span>
                     </div>
                   );
                 })}

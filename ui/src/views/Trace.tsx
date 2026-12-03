@@ -1,9 +1,11 @@
-// Trace: "I'm about to change this function. What breaks, and what do I test?"
-// One picture: callers fan out to the left by step (what a change reaches), callees to the right (what it
-// relies on). Hover any function to light its thread back to the one you're changing; click to re-centre.
+// Impact: "I'm about to change this function. What breaks, and what do I test?"
+// Read left to right: what it uses, the function you're changing, then everything that could be affected,
+// one column per call away. A caption states the answer in a sentence. Hover any function to light its
+// path back to the change; click to make it the centre.
 import { useMemo, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
 import { usePlan, useSource, useSymbol } from '../api';
+import { cardProps } from '../components/HoverCard';
 import { Icon } from '../components/icons';
 import { go } from '../lib/app-state';
 import { impactOf, shortName, type GraphIndex, type Impact, type Sym } from '../lib/graph';
@@ -13,6 +15,7 @@ import { useSize } from '../lib/use-size';
 
 const NODE_H = 34, STEP = 42, FOCUS_H = 64, HEAD = 74, CAP = 9;
 const IGNORE = new Set(['new', 'default']);
+const plural = (n: number, w: string) => `${n.toLocaleString()} ${w}${n === 1 ? '' : 's'}`;
 
 export default function TraceView({ model, id, onSearch }: { model: Model; id: string | null; onSearch: () => void }) {
   if (!id) return <Landing model={model} onSearch={onSearch} />;
@@ -32,15 +35,19 @@ export default function TraceView({ model, id, onSearch }: { model: Model; id: s
 }
 
 function Traced({ model, sym }: { model: Model; sym: Sym }) {
-  const impact = useMemo(() => impactOf(model.ix, sym.id, 3, 2), [model.ix, sym.id]);
+  const impact = useMemo(() => impactOf(model.ix, sym.id, 3, 1), [model.ix, sym.id]);
   const canvas = useRef<HTMLDivElement>(null);
   const size = useSize(canvas);
+  const narrow = size.w > 0 && size.w < 760;
   return (
     <div className="stage">
-      <div className="canvas" ref={canvas} aria-label={`Call flow around ${sym.qn}`} role="region">
-        {size.w > 0 && (size.w < 760
-          ? <TraceList model={model} sym={sym} impact={impact} />
-          : <TraceFlow model={model} sym={sym} impact={impact} w={size.w} h={size.h} />)}
+      <div className="canvas">
+        <TraceCaption model={model} sym={sym} impact={impact} narrow={narrow} />
+        <div className="scroller" ref={canvas} aria-label={`What a change to ${sym.qn} could affect`} role="region">
+          {size.w > 0 && (narrow
+            ? <TraceList model={model} sym={sym} impact={impact} />
+            : <TraceFlow model={model} sym={sym} impact={impact} w={size.w} h={size.h} />)}
+        </div>
       </div>
       <aside className="rail" aria-label="Change details"><Rail model={model} sym={sym} impact={impact} /></aside>
     </div>
@@ -50,11 +57,11 @@ function Traced({ model, sym }: { model: Model; sym: Sym }) {
 type Col = { key: string; side: 'up' | 'focus' | 'down'; depth: number; ids: string[]; tests: string[] };
 type Placed = { id: string; kind: 'fn' | 'focus' | 'more' | 'tests'; col: Col; x: number; y: number; w: number; h: number; label: string };
 
+/** Columns in reading order: what it uses, the focus, then callers one, two and three calls away. */
 function columnsOf(impact: Impact, focus: string): Col[] {
-  const up = impact.up.map((h, i) => ({ key: `u${i + 1}`, side: 'up' as const, depth: i + 1, ids: h.prod, tests: h.tests })).reverse();
-  const down = impact.down.map((h, i) => ({ key: `d${i + 1}`, side: 'down' as const, depth: i + 1, ids: h.prod, tests: [] }))
-    .filter(c => c.ids.length);
-  return [...up, { key: 'f', side: 'focus', depth: 0, ids: [focus], tests: [] }, ...down];
+  const up = impact.up.map((h, i) => ({ key: `u${i + 1}`, side: 'up' as const, depth: i + 1, ids: h.prod, tests: h.tests }));
+  const down = impact.down.slice(0, 1).map(h => ({ key: 'd1', side: 'down' as const, depth: 1, ids: h.prod, tests: [] })).filter(c => c.ids.length);
+  return [...down, { key: 'f', side: 'focus', depth: 0, ids: [focus], tests: [] }, ...up];
 }
 
 function importance(ix: GraphIndex, id: string, side: Col['side']) {
@@ -94,7 +101,7 @@ function layout(model: Model, sym: Sym, impact: Impact, w: number, h: number, op
       pos.set(id, i);
       pc.items.push({ id, kind: 'fn', label: (names.get(s.name) ?? 0) > 1 || s.name.length <= 6 ? shortName(s) : s.name });
     });
-    if (sorted.length > shown.length) pc.items.push({ id: `more:${c.key}`, kind: 'more', label: `${sorted.length - shown.length} more` });
+    if (sorted.length > shown.length) pc.items.push({ id: `more:${c.key}`, kind: 'more', label: `Show ${sorted.length - shown.length} more` });
     else if (open.has(c.key) && sorted.length > CAP) pc.items.push({ id: `more:${c.key}`, kind: 'more', label: 'Show fewer' });
     if (c.tests.length) pc.items.push({ id: `tests:${c.key}`, kind: 'tests', label: `${c.tests.length} test${c.tests.length === 1 ? '' : 's'}` });
   }
@@ -121,11 +128,11 @@ function wire(a: Placed, b: Placed): string {
   return `M${x1},${y1} C${x1 + dx},${y1} ${x2 - dx},${y2} ${x2},${y2}`;
 }
 
-function colTitle(c: Col, alone = false): [string, string] {
-  const n = `${c.ids.length} function${c.ids.length === 1 ? '' : 's'}${c.tests.length ? ` · ${c.tests.length} test${c.tests.length === 1 ? '' : 's'}` : ''}`;
-  if (c.side === 'focus') return ['You’re changing', alone ? 'calls nothing else in this repo' : ''];
-  if (c.side === 'up') return [c.depth === 1 ? 'Calls it directly' : `${c.depth} steps away`, n];
-  return [c.depth === 1 ? 'It calls' : '…which call', n];
+function colTitle(c: Col): [string, string] {
+  const n = `${plural(c.ids.length, 'function')}${c.tests.length ? ` · ${plural(c.tests.length, 'test')}` : ''}`;
+  if (c.side === 'focus') return ['You’re changing', ''];
+  if (c.side === 'up') return [c.depth === 1 ? 'Calls it directly' : `${c.depth} calls away`, n];
+  return ['It uses', n];
 }
 
 function TraceFlow({ model, sym, impact, w, h }: { model: Model; sym: Sym; impact: Impact; w: number; h: number }) {
@@ -153,7 +160,8 @@ function TraceFlow({ model, sym, impact, w, h }: { model: Model; sym: Sym; impac
     }
     if (!par) continue;
     const up = p.col.side === 'up';
-    wires.push({ key: `${par.id}>${p.id}`, d: up ? wire(p, par) : wire(par, p), up, lit: lit && thread.has(p.id) });
+    // Callers sit to the right of what they call, callees to the left of the focus.
+    wires.push({ key: `${par.id}>${p.id}`, d: up ? wire(par, p) : wire(p, par), up, lit: lit && thread.has(p.id) });
   }
 
   return (
@@ -167,7 +175,7 @@ function TraceFlow({ model, sym, impact, w, h }: { model: Model; sym: Sym; impac
         </AnimatePresence>
       </svg>
       {L.cols.map((c, i) => {
-        const [t, sub] = colTitle(c, !L.cols.some(x => x.side === 'down'));
+        const [t, sub] = colTitle(c);
         return (
           <div key={c.key} className={`col-h${c.side === 'up' ? ' up' : ''}`} style={{ left: L.xs[i], width: L.widths[i], top: L.headY }}>
             <b>{t}</b>{sub}
@@ -201,17 +209,30 @@ function TraceFlow({ model, sym, impact, w, h }: { model: Model; sym: Sym; impac
           }
           if (p.kind === 'tests') {
             return (
-              <motion.div key={p.id} className="node tests" {...common} title={p.col.tests.map(t => model.ix.syms.get(t)?.qn).join('\n')}>
+              <motion.div key={p.id} className="node tests" {...common}
+                {...cardProps({
+                  title: plural(p.col.tests.length, 'test'), tone: 'test',
+                  lines: ['They call functions in this column, so they exercise your change:', ...p.col.tests.slice(0, 4).map(t => model.ix.syms.get(t)?.name ?? ''), ...(p.col.tests.length > 4 ? [`and ${p.col.tests.length - 4} more`] : [])],
+                  action: 'Every test to run is listed on the right',
+                })}>
                 <Icon name="test" size={14} />{p.label}
               </motion.div>
             );
           }
           const on = lit && thread.has(p.id);
+          const par = model.ix.syms.get(impact.parent.get(p.id) ?? '');
+          const card = cardProps({
+            title: s?.qn ?? '',
+            lines: [`${s?.module}/ · ${s?.file}:${s?.line}`,
+              p.col.side === 'down' ? `${sym.name} calls it` : p.col.depth === 1 ? `Calls ${sym.name} directly` : `Calls ${par ? shortName(par) : '…'}, so it is ${p.col.depth} calls from your change`],
+            action: 'Click to make it the centre',
+          });
           return (
             <motion.button key={p.id} className={`node${on ? ' lit' : lit ? ' faded' : ''}`} {...common}
-              onMouseEnter={() => setHover(p.id)} onFocus={() => setHover(p.id)} onBlur={() => setHover(null)}
-              onClick={() => go.trace(p.id)} title={`${s?.qn}\n${s?.file}:${s?.line}\nClick to trace this function`}
-              aria-label={`${s?.qn}, in ${s?.module}. Trace this function`}>
+              onMouseEnter={e => { setHover(p.id); card.onMouseEnter(e); }} onMouseMove={card.onMouseMove} onMouseLeave={card.onMouseLeave}
+              onFocus={() => setHover(p.id)} onBlur={() => setHover(null)}
+              onClick={() => go.trace(p.id)}
+              aria-label={`${s?.qn}, in ${s?.module}. Show its impact`}>
               <span className="dot" style={{ background: model.colors.get(s?.module ?? '') }} aria-hidden="true" />
               <span className="nm">{p.label}</span>
               {p.w >= 196 && <span className="n">{s?.module}</span>}
@@ -226,7 +247,7 @@ function TraceFlow({ model, sym, impact, w, h }: { model: Model; sym: Sym; impac
 /** Narrow screens: the same information as stacked lists. */
 function TraceList({ model, sym, impact }: { model: Model; sym: Sym; impact: Impact }) {
   const cols = columnsOf(impact, sym.id).filter(c => c.side !== 'focus');
-  const ups = cols.filter(c => c.side === 'up').reverse(), downs = cols.filter(c => c.side === 'down');
+  const ups = cols.filter(c => c.side === 'up'), downs = cols.filter(c => c.side === 'down');
   const Section = ({ c }: { c: Col }) => {
     const [t, sub] = colTitle(c);
     return (
@@ -249,7 +270,6 @@ function TraceList({ model, sym, impact }: { model: Model; sym: Sym; impact: Imp
   };
   return (
     <div>
-      <div className="sec"><div className="eyebrow">You’re changing</div><div className="title mono">{sym.qn}</div></div>
       {ups.length ? ups.map(c => <Section key={c.key} c={c} />) : <div className="sec"><p className="muted">Nothing in production calls it.</p></div>}
       {downs.map(c => <Section key={c.key} c={c} />)}
     </div>
@@ -275,7 +295,7 @@ function Rail({ model, sym, impact }: { model: Model; sym: Sym; impact: Impact }
     const lines = [
       `## Change impact: \`${sym.qn}\` (${sym.file}:${sym.line})`,
       '',
-      `Module \`${sym.module}/\`. ${direct} direct caller${direct === 1 ? '' : 's'}; reaches ${reached.length} function${reached.length === 1 ? '' : 's'} in ${mods.size + (reached.some(id => model.ix.syms.get(id)?.module === sym.module) ? 1 : 0)} module(s) within ${impact.up.length} step(s).`,
+      `Module \`${sym.module}/\`. ${direct} direct caller${direct === 1 ? '' : 's'}; reaches ${reached.length} function${reached.length === 1 ? '' : 's'} in ${mods.size + (reached.some(id => model.ix.syms.get(id)?.module === sym.module) ? 1 : 0)} module(s), up to ${impact.up.length} call(s) away.`,
       '',
       '### Direct callers',
       ...(impact.up[0]?.prod ?? []).slice(0, 25).map(id => { const s = model.ix.syms.get(id)!; return `- \`${s.qn}\` (${s.file}:${s.line})`; }),
@@ -293,18 +313,12 @@ function Rail({ model, sym, impact }: { model: Model; sym: Sym; impact: Impact }
     <>
       <div className="sec">
         <div className="eyebrow"><span className="dot" style={{ background: model.colors.get(sym.module) }} aria-hidden="true" />{sym.module}/ · {sym.kind}</div>
-        <h1 className="title mono">{sym.qn}</h1>
+        <h2 className="title mono">{sym.qn}</h2>
         <div className="muted mono" style={{ fontSize: 12, marginTop: 4 }}>{sym.file}:{sym.line}</div>
-        <p className="lede">
-          {reached.length
-            ? <>Changing it reaches <b>{reached.length} function{reached.length === 1 ? '' : 's'}</b>{mods.size ? <> across <b>{mods.size} other module{mods.size === 1 ? '' : 's'}</b></> : null} within {impact.up.length} step{impact.up.length === 1 ? '' : 's'}, and <b>{tests.length ? `${tests.length} test${tests.length === 1 ? '' : 's'}` : 'no tests'}</b> call into that path.</>
-            : d?.symbol.is_dead ? <>Nothing calls it. It may be unused, so check before you spend time on it.</>
-            : <>Nothing in production calls it directly. It is probably an entry point (a command, handler or test hook), so a change stays local.</>}
-        </p>
-        {d?.description && <p className="note">{d.description}</p>}
+        {d?.description && <p className="lede">{d.description}</p>}
         <div className="stats">
           <div><b className={direct >= 10 ? 'hot' : ''}>{direct}</b><span>direct callers</span></div>
-          <div><b>{reached.length}</b><span>reached</span></div>
+          <div><b>{reached.length}</b><span>could be affected</span></div>
           <div><b className={tests.length ? 'ok' : 'bad'}>{tests.length}</b><span>tests</span></div>
         </div>
         <div className="actions">
@@ -322,7 +336,7 @@ function Rail({ model, sym, impact }: { model: Model; sym: Sym; impact: Impact }
           <div className="bars">
             {impact.up.map((hop, i) => (
               <div key={i} style={{ display: 'contents' }}>
-                <div className="bar"><span>{i === 0 ? 'Direct callers' : `${i + 1} steps away`}</span><span className="track"><span className="fill" style={{ width: `${(hop.prod.length / maxHop) * 100}%`, display: 'block' }} /></span><span className="num">{hop.prod.length}</span></div>
+                <div className="bar"><span>{i === 0 ? 'Direct callers' : `${i + 1} calls away`}</span><span className="track"><span className="fill" style={{ width: `${(hop.prod.length / maxHop) * 100}%`, display: 'block' }} /></span><span className="num">{hop.prod.length}</span></div>
                 {hop.tests.length > 0 && <div className="bar"><span className="muted">tests</span><span className="track"><span className="fill test" style={{ width: `${(hop.tests.length / maxHop) * 100}%`, display: 'block' }} /></span><span className="num">{hop.tests.length}</span></div>}
               </div>
             ))}
@@ -342,7 +356,7 @@ function Rail({ model, sym, impact }: { model: Model; sym: Sym; impact: Impact }
             {(plan.data?.affected_test_count ?? 0) > 8 && <p className="note" style={{ margin: '4px 8px 0' }}>and {(plan.data?.affected_test_count ?? 0) - 8} more (the copied brief lists up to 40)</p>}
           </div>
         ) : <p className="note" style={{ marginTop: 0 }}>No test reaches this function. Consider adding one before you change it.</p>}
-        {planTests.length > 0 && <p className="note">Counts tests at any distance; the picture shows the nearest {impact.up.length} step{impact.up.length === 1 ? '' : 's'}.</p>}
+        {planTests.length > 0 && <p className="note">Counts tests at any distance; the picture shows the nearest {plural(impact.up.length, 'call')}.</p>}
       </div>
 
       {steps.length > 0 && (
@@ -376,6 +390,31 @@ function Rail({ model, sym, impact }: { model: Model; sym: Sym; impact: Impact }
   );
 }
 
+/** The answer in one sentence, and how to read the picture, above it. */
+function TraceCaption({ model, sym, impact, narrow }: { model: Model; sym: Sym; impact: Impact; narrow: boolean }) {
+  const reached = impact.up.flatMap(h => h.prod);
+  const tests = impact.up.flatMap(h => h.tests).length;
+  const mods = new Set(reached.map(id => model.ix.syms.get(id)?.module));
+  const uses = impact.down[0]?.prod.length ?? 0;
+  return (
+    <header className="caption">
+      <h1>If you change <span className="mono">{sym.qn}</span></h1>
+      <p>
+        {reached.length
+          ? <><b>{plural(reached.length, 'function')}</b> could be affected, up to {plural(impact.up.length, 'call')} away, in {plural(mods.size, 'module')}. {tests ? <><b className="t-test">{plural(tests, 'test')}</b> run through them.</> : <b className="t-risk">No tests run through them.</b>}</>
+          : <>Nothing in this codebase calls it, so a change stays inside this function{uses ? <>. It uses {plural(uses, 'function')}, shown on the left</> : null}.</>}
+      </p>
+      <div className="key" aria-label="How to read this picture">
+        <span className="k"><i className="k-focus" aria-hidden="true" />the function you’re changing</span>
+        {!narrow && uses > 0 && <span className="k">left: what it uses</span>}
+        {!narrow && <span className="k">right: what calls it, by how many calls away</span>}
+        <span className="k"><i className="k-test" aria-hidden="true" />tests</span>
+        <span className="k hint"><Icon name="arrow" size={13} />{narrow ? 'Tap a function to make it the centre.' : 'Hover a function to see its path to your change. Click one to make it the centre.'}</span>
+      </div>
+    </header>
+  );
+}
+
 function Landing({ model, onSearch }: { model: Model; onSearch: () => void }) {
   const picks = useMemo(() => {
     const cands = [...model.ix.callers].map(([id, cs]) => ({ id, n: cs.size, s: model.ix.syms.get(id) }))
@@ -392,7 +431,7 @@ function Landing({ model, onSearch }: { model: Model; onSearch: () => void }) {
       <div className="hero">
         <div className="hero-in">
           <h1>What breaks if I change <em>this function</em>?</h1>
-          <p>Pick a function to see everything that calls it, step by step, the tests that cover it, and a safe order to make the edit in.</p>
+          <p>Pick a function. You’ll see everything that could break if you change it (what calls it, then what calls those), the tests that cover it, and a safe order to make the edit in.</p>
           <div className="field">
             <Icon name="search" size={18} />
             <input readOnly placeholder="Search for a function…" aria-label="Search for a function" onFocus={onSearch} onClick={onSearch} />

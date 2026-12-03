@@ -2,7 +2,7 @@
 
 The next Ariadne dashboard: Vite + React + TypeScript. It answers two questions, each with one picture:
 
-- **Trace:** "I'm about to change this function. What breaks, and what do I test?"
+- **Impact:** "I'm about to change this function. What breaks, and what do I test?"
 - **Map:** "How is this codebase built, and where is the risk?"
 
 `ariadne dash` still serves the v3 app in `src/dashboard/static/` until this one replaces it. See `docs/superpowers/specs/2026-12-01-dashboard-ui-stack.md`.
@@ -42,9 +42,10 @@ npm run build
 | Path | What |
 | --- | --- |
 | `src/api.ts` | Typed client and query hooks for the dashboard API |
-| `src/App.tsx` | Top bar, routes (`#/map`, `#/trace/<id>`), keyboard shortcuts |
-| `src/views/MapView.tsx` | Layered module map with risk-heated file tiles; findings, file and module rails |
-| `src/views/Trace.tsx` | Impact flow for one function, and its change details rail |
+| `src/App.tsx` | Top bar, routes (`#/map`, `#/impact/<id>`; `#/trace/<id>` still works), keyboard shortcuts |
+| `src/views/MapView.tsx` | Caption and key, layered module map with risk-heated file tiles; "Start here" findings, file and module rails |
+| `src/views/Trace.tsx` | Impact view: caption, left-to-right flow for one function, and its change details rail |
+| `src/components/HoverCard.tsx` | Says what something is and what clicking it does, on hover |
 | `src/components/Palette.tsx` | ⌘K / `/` search across functions, files and modules |
 | `src/lib/graph.ts` | Call-graph index and breadth-first impact, shared by both views |
 | `src/lib/findings.ts` | The sentences in "What stands out", with the evidence each one highlights |
