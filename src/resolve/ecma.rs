@@ -738,10 +738,7 @@ impl<'m> EcmaResolver<'m> {
                     | "AsyncGenerator"
                     | "WeakSet" => Ty::Array(Box::new(arg(0))),
                     "Promise" | "PromiseLike" => Ty::Promise(Box::new(arg(0))),
-                    "Awaited" => match arg(0) {
-                        Ty::Promise(inner) => *inner,
-                        other => other,
-                    },
+                    "Awaited" => self.awaited(arg(0), depth + 1),
                     "Map" | "ReadonlyMap" | "WeakMap" | "Record" => {
                         Ty::Map(Box::new(arg(0)), Box::new(arg(1)))
                     }
@@ -809,7 +806,10 @@ impl<'m> EcmaResolver<'m> {
                     let held = self.eval(held, ctx, depth + 1);
                     self.call_result(&held, depth + 1)
                 }
-                ("#await", Some(inner)) => awaited(self.eval(inner, ctx, depth + 1)),
+                ("#await", Some(inner)) => {
+                    let value = self.eval(inner, ctx, depth + 1);
+                    self.awaited(value, depth + 1)
+                }
                 ("#index", Some(base)) => match self.eval(base, ctx, depth + 1) {
                     Ty::Array(element) => *element,
                     Ty::Map(_, value) => *value,
@@ -950,6 +950,62 @@ impl<'m> EcmaResolver<'m> {
         };
         let ctx = self.ctx_for_symbol(function, receiver);
         self.eval(declared, &ctx, depth + 1)
+    }
+
+    /// What `await` gives for a value of `ty`: a promise's payload, and for
+    /// an instance of a class that extends or implements `Promise` or
+    /// `PromiseLike` (a thenable), the payload that declares.
+    fn awaited(&self, ty: Ty, depth: u32) -> Ty {
+        if depth > MAX_DEPTH {
+            return Ty::Unknown;
+        }
+        match ty {
+            Ty::Promise(inner) => *inner,
+            Ty::Union(members) => simplify_union(
+                members
+                    .into_iter()
+                    .map(|m| self.awaited(m, depth + 1))
+                    .collect(),
+            ),
+            Ty::Instance { sym, args } => self
+                .thenable_payload(sym, &args, depth + 1)
+                .unwrap_or(Ty::Instance { sym, args }),
+            other => other,
+        }
+    }
+
+    /// The payload of a thenable class, `T` of the `Promise<T>` or
+    /// `PromiseLike<T>` it extends or implements, directly or through a
+    /// class of its own; its type parameters take `args`.
+    fn thenable_payload(&self, sym: SymId, args: &[Ty], depth: u32) -> Option<Ty> {
+        if depth > MAX_DEPTH {
+            return None;
+        }
+        let declared = self.parents.get(&sym)?;
+        let s = &self.m.symbols[sym];
+        let mut ctx = Ctx {
+            file: s.file,
+            class: Some(sym),
+            func: s.parent.filter(|&p| self.m.symbols[p].kind.is_callable()),
+            subst: Vec::new(),
+            inside: false,
+        };
+        for (param, arg) in s.facts.type_args.iter().zip(args) {
+            if let TypeExpr::Named { path, .. } = param {
+                if path.len() == 1 && *arg != Ty::Unknown {
+                    ctx.subst.push((path[0].clone(), arg.clone()));
+                }
+            }
+        }
+        declared
+            .iter()
+            .find_map(|parent| match self.eval(parent, &ctx, depth + 1) {
+                Ty::Promise(inner) => Some(*inner),
+                Ty::Instance { sym: p, args } if p != sym => {
+                    self.thenable_payload(p, &args, depth + 1)
+                }
+                _ => None,
+            })
     }
 
     /// Types a class or interface extends or implements, as symbols.
@@ -1577,14 +1633,6 @@ fn merge_decisions(decisions: Vec<Decision>, name: &str) -> Decision {
             targets,
             format!("`{name}`: the value may be one of several types"),
         ),
-    }
-}
-
-fn awaited(ty: Ty) -> Ty {
-    match ty {
-        Ty::Promise(inner) => *inner,
-        Ty::Union(members) => simplify_union(members.into_iter().map(awaited).collect()),
-        other => other,
     }
 }
 

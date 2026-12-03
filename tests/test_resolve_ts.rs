@@ -681,3 +681,64 @@ fn calls_at_file_level_are_not_the_namespaces() {
     assert_eq!(c.caller, "<module>", "{c:?}");
     assert_eq!(c.target.as_deref(), Some("src/a.ts:N.f"));
 }
+
+#[test]
+fn awaiting_a_thenable_class_gives_what_it_resolves_to() {
+    // A class that implements `PromiseLike<T>` (or extends `Promise<T>`)
+    // gives `T` when awaited, as a promise does.
+    let calls = index(&[(
+        "src/task.ts",
+        "export class Item {\n\
+         \x20 name(): string { return '' }\n\
+         }\n\
+         export class Task<T> implements PromiseLike<T> {\n\
+         \x20 then<R>(f: (value: T) => R): PromiseLike<R> { throw f }\n\
+         \x20 name(): string { return 'task' }\n\
+         }\n\
+         export class ItemTask extends Task<Item> {}\n\
+         export class Load extends Promise<Item> {}\n\
+         export async function run(task: Task<Item>, sub: ItemTask, load: Load, raw: Awaited<Task<Item>>) {\n\
+         \x20 (await task).name()\n\
+         \x20 task.name()\n\
+         \x20 const item = await sub\n\
+         \x20 item.name()\n\
+         \x20 ;(await load).name()\n\
+         \x20 raw.name()\n\
+         }\n",
+    )]);
+    assert_target(
+        &calls,
+        "src/task.ts",
+        11,
+        "(awaittask).name",
+        "src/task.ts:Item.name",
+    );
+    assert_target(
+        &calls,
+        "src/task.ts",
+        12,
+        "task.name",
+        "src/task.ts:Task.name",
+    );
+    assert_target(
+        &calls,
+        "src/task.ts",
+        14,
+        "item.name",
+        "src/task.ts:Item.name",
+    );
+    assert_target(
+        &calls,
+        "src/task.ts",
+        15,
+        "(awaitload).name",
+        "src/task.ts:Item.name",
+    );
+    assert_target(
+        &calls,
+        "src/task.ts",
+        16,
+        "raw.name",
+        "src/task.ts:Item.name",
+    );
+}
