@@ -1481,13 +1481,15 @@ impl<'a, 'r> Walker<'a, 'r> {
             let source = declared.clone().map(ParamSource::Typed);
             let class = self.enclosing_class();
             self.function(function, symbol, false, source, class);
-            if symbol.is_some() {
+            if symbol.is_some() && !self.reassigned(node, &text) {
                 // The name is a definition, not a variable.
                 if let Some(scope) = self.scopes.last_mut() {
                     scope.remove(&text);
                 }
                 return;
             }
+            // A `let` given another function later holds whichever it was
+            // given last: what it is declared as, if anything.
             self.bind(name, declared.unwrap_or(TypeExpr::Unknown));
             return;
         }
@@ -1531,6 +1533,45 @@ impl<'a, 'r> Walker<'a, 'r> {
             }
         }
         self.bind(name, declared.unwrap_or(value_ty));
+    }
+
+    /// Is the `let` or `var` that `declarator` declares assigned again in
+    /// the block that declares it? A `const` cannot be.
+    fn reassigned(&self, declarator: Node, name: &str) -> bool {
+        // Past this many nodes the block is not searched: a generated file.
+        const MAX_NODES: usize = 100_000;
+        let Some(declaration) = declarator.parent() else {
+            return false;
+        };
+        if declaration
+            .child(0)
+            .is_some_and(|k| self.text(k) == "const")
+        {
+            return false;
+        }
+        let Some(block) = declaration.parent() else {
+            return false;
+        };
+        let mut pending = vec![block];
+        let mut seen = 0;
+        while let Some(node) = pending.pop() {
+            seen += 1;
+            if seen > MAX_NODES {
+                return false;
+            }
+            if matches!(
+                node.kind(),
+                "assignment_expression" | "augmented_assignment_expression"
+            ) && node
+                .child_by_field_name("left")
+                .is_some_and(|left| left.kind() == "identifier" && self.text(left) == name)
+            {
+                return true;
+            }
+            let mut cursor = node.walk();
+            pending.extend(node.named_children(&mut cursor));
+        }
+        false
     }
 
     /// What `module.exports` or one of its properties is assigned, recorded

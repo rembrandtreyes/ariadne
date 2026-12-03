@@ -993,3 +993,32 @@ fn a_comment_before_a_parenthesised_value_hides_nothing() {
     )]);
     assert_target(&calls, "src/List.tsx", 8, "label", "src/List.tsx:label");
 }
+
+#[test]
+fn a_let_given_another_function_is_not_the_one_it_started_with() {
+    // `resolve` starts as a placeholder and is given the promise's resolver:
+    // a call through the returned object does not reach the placeholder.
+    let calls = index(&[(
+        "src/deferred.test.ts",
+        "function deferred() {\n\
+         \x20 let resolve: () => void = () => {}\n\
+         \x20 const promise = new Promise<void>((done) => { resolve = done })\n\
+         \x20 const settle = () => {}\n\
+         \x20 return { promise, resolve, settle }\n\
+         }\n\
+         it('settles', () => {\n\
+         \x20 const job = deferred()\n\
+         \x20 job.resolve()\n\
+         \x20 job.settle()\n\
+         })\n",
+    )]);
+    let test = "src/deferred.test.ts";
+    assert_eq!(call(&calls, test, 9, "job.resolve").target, None);
+    assert_target(
+        &calls,
+        test,
+        10,
+        "job.settle",
+        "src/deferred.test.ts:deferred.settle",
+    );
+}

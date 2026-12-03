@@ -1130,11 +1130,22 @@ impl<'m> EcmaResolver<'m> {
             if skip_own && i == 0 {
                 continue;
             }
+            // What a function returns has the methods of the object it
+            // returns; a definition inside the function is one of its
+            // members only where no property of that object says otherwise.
+            let shadowed = self.m.symbols[owner].kind == Kind::Function
+                && self
+                    .fields
+                    .get(&owner)
+                    .is_some_and(|f| f.contains_key(name));
             if let Some(found) = self.members.get(&owner).and_then(|m| m.get(name)) {
                 let callables: Vec<SymId> = found
                     .iter()
                     .copied()
-                    .filter(|&s| self.m.symbols[s].kind.is_callable())
+                    .filter(|&s| {
+                        let kind = self.m.symbols[s].kind;
+                        kind.is_callable() && (!shadowed || kind == Kind::Method)
+                    })
                     .collect();
                 // A getter and setter share a name; overload signatures of
                 // an interface method share a symbol in the compiler too.
@@ -1226,7 +1237,11 @@ impl<'m> EcmaResolver<'m> {
             Ty::Instance { sym, args } => {
                 if let Some((owner, field)) = self.find_field(*sym, name) {
                     let mut ctx = self.ctx_for_symbol(owner, Some((*sym, args)));
-                    ctx.func = None;
+                    // A property of the object a function returns names
+                    // what is in scope inside the function.
+                    if !self.m.symbols[owner].kind.is_callable() {
+                        ctx.func = None;
+                    }
                     ctx.class = Some(*sym);
                     return self.eval(&field, &ctx, depth + 1);
                 }
@@ -1530,6 +1545,20 @@ impl<'m> EcmaResolver<'m> {
                 }
                 if self.find_field(*sym, name).is_some() {
                     let held = self.attribute(receiver, name, depth + 1);
+                    // `return { save }` names the function `save`: unlike a
+                    // variable, the property holds that definition.
+                    if let (Ty::Function(target), Kind::Function) =
+                        (&held, self.m.symbols[*sym].kind)
+                    {
+                        return Decision::linked(
+                            *target,
+                            Label::ReceiverType,
+                            format!(
+                                "`{name}` of what `{type_name}` returns is the function `{}`",
+                                self.m.symbols[*target].name
+                            ),
+                        );
+                    }
                     return self.held_value(&held, name);
                 }
                 if self.has_external_parent(*sym, &mut HashSet::new()) {
