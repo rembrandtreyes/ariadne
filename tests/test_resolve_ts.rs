@@ -1026,8 +1026,8 @@ fn a_let_given_another_function_is_not_the_one_it_started_with() {
 #[test]
 fn calls_in_decorators_are_recorded_for_what_they_decorate() {
     // A decorator's arguments run code: `useFactory` builds a provider, a
-    // guard is constructed. Class decorators belong to the class, a
-    // member's to the member, a parameter's to its function.
+    // guard is constructed. Class and member decorators run as the class is
+    // defined and belong to it; a parameter's belong to its function.
     let calls = index(&[(
         "src/app.ts",
         "import { Module, UseGuards, Get, Inject } from '@nestjs/common'\n\
@@ -1049,7 +1049,7 @@ fn calls_in_decorators_are_recorded_for_what_they_decorate() {
     assert_target(&calls, file, 6, "makeClient", "src/app.ts:makeClient");
     assert_eq!(call(&calls, file, 6, "Module").resolution, "external");
     assert_target(&calls, file, 9, "guard", "src/app.ts:guard");
-    assert_eq!(call(&calls, file, 9, "guard").caller, "Api.list");
+    assert_eq!(call(&calls, file, 9, "guard").caller, "Api");
     assert_target(&calls, file, 12, "cached", "src/app.ts:cached");
     assert_target(&calls, file, 13, "token", "src/app.ts:token");
     assert_eq!(call(&calls, file, 13, "token").caller, "Api.constructor");

@@ -922,30 +922,14 @@ impl<'a, 'r> Walker<'a, 'r> {
         if let Some(body) = node.child_by_field_name("body") {
             let mut bc = body.walk();
             let members: Vec<Node> = body.named_children(&mut bc).collect();
-            // A method's decorators come before it in the class body.
-            let mut pending: Vec<Node> = Vec::new();
             for member in members {
+                // A method's decorators precede it in the class body; they
+                // run once, as the class is defined, not when it is called.
                 if member.kind() == "decorator" {
-                    pending.push(member);
-                    continue;
+                    self.decorator(member);
+                } else {
+                    self.class_member(member, index);
                 }
-                let method = (member.kind() == "method_definition")
-                    .then(|| member.child_by_field_name("name"))
-                    .flatten()
-                    .and_then(|n| self.symbol_at(member, self.text(n)));
-                if let Some(method) = method {
-                    self.defs.push((method, DefKind::Function));
-                }
-                for decorator in pending.drain(..) {
-                    self.decorator(decorator);
-                }
-                if method.is_some() {
-                    self.defs.pop();
-                }
-                self.class_member(member, index);
-            }
-            for decorator in pending {
-                self.decorator(decorator);
             }
         }
         self.defs.pop();
