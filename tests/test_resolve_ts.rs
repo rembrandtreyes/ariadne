@@ -1022,3 +1022,35 @@ fn a_let_given_another_function_is_not_the_one_it_started_with() {
         "src/deferred.test.ts:deferred.settle",
     );
 }
+
+#[test]
+fn calls_in_decorators_are_recorded_for_what_they_decorate() {
+    // A decorator's arguments run code: `useFactory` builds a provider, a
+    // guard is constructed. Class decorators belong to the class, a
+    // member's to the member, a parameter's to its function.
+    let calls = index(&[(
+        "src/app.ts",
+        "import { Module, UseGuards, Get, Inject } from '@nestjs/common'\n\
+         export function makeClient(url: string) { return url }\n\
+         export function guard() { return true }\n\
+         export function cached() { return (t: any) => t }\n\
+         export function token() { return 'T' }\n\
+         @Module({ providers: [{ provide: 'C', useFactory: () => makeClient('x') }] })\n\
+         export class AppModule {}\n\
+         export class Api {\n\
+         \x20 @UseGuards(guard())\n\
+         \x20 @Get()\n\
+         \x20 list() { return 1 }\n\
+         \x20 @cached() name: string = ''\n\
+         \x20 constructor(@Inject(token()) private readonly c: string) {}\n\
+         }\n",
+    )]);
+    let file = "src/app.ts";
+    assert_target(&calls, file, 6, "makeClient", "src/app.ts:makeClient");
+    assert_eq!(call(&calls, file, 6, "Module").resolution, "external");
+    assert_target(&calls, file, 9, "guard", "src/app.ts:guard");
+    assert_eq!(call(&calls, file, 9, "guard").caller, "Api.list");
+    assert_target(&calls, file, 12, "cached", "src/app.ts:cached");
+    assert_target(&calls, file, 13, "token", "src/app.ts:token");
+    assert_eq!(call(&calls, file, 13, "token").caller, "Api.constructor");
+}

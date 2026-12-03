@@ -914,15 +914,62 @@ impl<'a, 'r> Walker<'a, 'r> {
         }
 
         self.defs.push((index, DefKind::Class));
+        // Decorators run as the class is defined: their calls are its.
+        self.decorators(node);
+        if let Some(export) = node.parent().filter(|p| p.kind() == "export_statement") {
+            self.decorators(export);
+        }
         if let Some(body) = node.child_by_field_name("body") {
             let mut bc = body.walk();
             let members: Vec<Node> = body.named_children(&mut bc).collect();
+            // A method's decorators come before it in the class body.
+            let mut pending: Vec<Node> = Vec::new();
             for member in members {
+                if member.kind() == "decorator" {
+                    pending.push(member);
+                    continue;
+                }
+                let method = (member.kind() == "method_definition")
+                    .then(|| member.child_by_field_name("name"))
+                    .flatten()
+                    .and_then(|n| self.symbol_at(member, self.text(n)));
+                if let Some(method) = method {
+                    self.defs.push((method, DefKind::Function));
+                }
+                for decorator in pending.drain(..) {
+                    self.decorator(decorator);
+                }
+                if method.is_some() {
+                    self.defs.pop();
+                }
                 self.class_member(member, index);
+            }
+            for decorator in pending {
+                self.decorator(decorator);
             }
         }
         self.defs.pop();
         self.generics.pop();
+    }
+
+    /// The decorators written on `node`: `@Module({ … })` on a class,
+    /// `@Input()` on a field, `@Inject(TOKEN)` on a parameter.
+    fn decorators(&mut self, node: Node) {
+        let mut cursor = node.walk();
+        let found: Vec<Node> = node
+            .children(&mut cursor)
+            .filter(|c| c.kind() == "decorator")
+            .collect();
+        for decorator in found {
+            self.decorator(decorator);
+        }
+    }
+
+    /// `@Public()`: the decorator's expression, walked as any other.
+    fn decorator(&mut self, decorator: Node) {
+        if let Some(expression) = first_operand(decorator) {
+            self.expr(expression);
+        }
     }
 
     /// `namespace Result { … }`: what it declares is its own, reached as
@@ -1044,6 +1091,7 @@ impl<'a, 'r> Walker<'a, 'r> {
                 self.function(member, symbol, !is_static, None, Some(class));
             }
             "public_field_definition" | "field_definition" => {
+                self.decorators(member);
                 let name_node = member
                     .child_by_field_name("name")
                     .or_else(|| member.child_by_field_name("property"));
@@ -1256,6 +1304,9 @@ impl<'a, 'r> Walker<'a, 'r> {
             None => node.child_by_field_name("parameter").into_iter().collect(),
         };
         for (position, param) in params.into_iter().enumerate() {
+            // `@Inject(TOKEN) db: Db`: a parameter's decorators are the
+            // function's.
+            self.decorators(param);
             let (pattern, annotation, default) = match param.kind() {
                 "required_parameter" | "optional_parameter" => (
                     param.child_by_field_name("pattern"),
