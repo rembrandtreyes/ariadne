@@ -2212,7 +2212,7 @@ impl<'a, 'r> Walker<'a, 'r> {
                 }
             }
             "return_statement" => {
-                if let Some(value) = node.named_child(0) {
+                if let Some(value) = first_operand(node) {
                     let ty = self.returned(value);
                     if let Some(returns) = self.returns.last_mut() {
                         if !ty.is_unknown() && returns.len() < 4 && !returns.contains(&ty) {
@@ -2371,14 +2371,12 @@ impl<'a, 'r> Walker<'a, 'r> {
             "call_expression" => self.call(node),
             "new_expression" => self.new_expression(node),
             "await_expression" => {
-                let inner = node
-                    .named_child(0)
+                let inner = first_operand(node)
                     .map(|c| self.expr(c))
                     .unwrap_or(TypeExpr::Unknown);
                 awaited_type(inner)
             }
-            "parenthesized_expression" | "non_null_expression" => node
-                .named_child(0)
+            "parenthesized_expression" | "non_null_expression" => first_operand(node)
                 .map(|c| self.expr(c))
                 .unwrap_or(TypeExpr::Unknown),
             "as_expression" | "satisfies_expression" | "type_assertion" => {
@@ -2688,13 +2686,23 @@ fn unwrap(mut node: Node) -> Node {
             "parenthesized_expression"
             | "non_null_expression"
             | "as_expression"
-            | "satisfies_expression" => match node.named_child(0) {
+            | "satisfies_expression" => match first_operand(node) {
                 Some(inner) => node = inner,
                 None => return node,
             },
             _ => return node,
         }
     }
+}
+
+/// The first named child that is not a comment: `( // note\n <div /> )`
+/// holds the element after the comment.
+fn first_operand(node: Node) -> Option<Node> {
+    let mut cursor = node.walk();
+    let first = node
+        .named_children(&mut cursor)
+        .find(|c| c.kind() != "comment");
+    first
 }
 
 fn is_type_node(kind: &str) -> bool {

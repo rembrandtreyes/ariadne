@@ -972,3 +972,24 @@ fn what_a_factory_returns_in_an_object_is_reached_through_it() {
     // What a callback inside the factory returns is not the factory's.
     assert_eq!(call(&calls, test, 20, "setup().row.find").target, None);
 }
+
+#[test]
+fn a_comment_before_a_parenthesised_value_hides_nothing() {
+    // `( // lint note\n <button … /> )`: the element follows the comment.
+    let calls = index(&[(
+        "src/List.tsx",
+        "export function label(v: string): string { return v }\n\
+         export function List({ items }: { items: string[] }) {\n\
+         \x20 return (\n\
+         \x20   // a note for the linter\n\
+         \x20   <ul>\n\
+         \x20     {items.map((item) => (\n\
+         \x20       // another note\n\
+         \x20       <li key={item}>{label(item)}</li>\n\
+         \x20     ))}\n\
+         \x20   </ul>\n\
+         \x20 )\n\
+         }\n",
+    )]);
+    assert_target(&calls, "src/List.tsx", 8, "label", "src/List.tsx:label");
+}
