@@ -493,7 +493,7 @@ Queries are fast after indexing because:
 
 ## Accuracy
 
-Call edges are checked against indexes built by each language's own compiler or type checker, on pinned open-source repositories, for all thirteen languages. Each command prints the figures below and exits non-zero if any target is missed; the first two sets were measured on 2026-11-29, the third on 2026-11-30.
+Call edges are checked against indexes built by each language's own compiler or type checker, on pinned open-source repositories, for all thirteen languages. Each command prints the figures below and exits non-zero if any target is missed; the first two sets were measured on 2026-11-29, the third on 2026-11-30, and the TypeScript and JavaScript rows again on 2026-12-03.
 
 ```bash
 bench/oracle/run.sh --gate                   # Rust, TypeScript, Python
@@ -504,13 +504,13 @@ bench/oracle/run.sh --gate --set breadth-2   # JavaScript, Go, Java, C#, Ruby, P
 | Repository | Language | Compiler or analyser | Precision | Recall | Links chosen by tie-break |
 |---|---|---|---|---|---|
 | ripgrep 16.0.0 | Rust | rust-analyzer | 99.9% | 97.9% | 0 |
-| hono 4.13.23 | TypeScript | scip-typescript | 99.7% | 85.4% | 0 |
+| hono 4.13.23 | TypeScript | scip-typescript | 99.8% | 88.6% | 0 |
 | flask 3.1.3 | Python | scip-python | 99.7% | 98.1% | 0 |
 | lua 5.4.7 | C | clang | 100.0% | 99.7% | 0 |
 | leveldb 1.23 | C++ | clang | 100.0% | 99.8% | 0 |
 | moshi 2.0.0-alpha.1 | Kotlin | kotlinc | 99.9% | 96.1% | 0 |
 | swift-argument-parser 1.7.2 | Swift | swiftc | 100.0% | 95.7% | 0 |
-| ws 8.23.1 | JavaScript | scip-typescript | 100.0% | 92.8% | 0 |
+| ws 8.23.1 | JavaScript | scip-typescript | 100.0% | 93.8% | 0 |
 | cobra 1.10.2 | Go | scip-go | 100.0% | 100.0% | 0 |
 | jsoup 1.21.2 | Java | javac (scip-java) | 100.0% | 97.9% | 0 |
 | YamlDotNet 16.3.0 | C# | Roslyn (scip-dotnet) | 100.0% | 94.3% | 0 |

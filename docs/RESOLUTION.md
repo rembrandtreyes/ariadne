@@ -87,9 +87,12 @@ the resolver was not developed against:
   for `Box<T>` itself (serde's `Serialize`).
 - TypeScript: a method of an object literal is not the caller of the calls
   in its body; they are attributed to the enclosing function or the module.
+- TypeScript: a union is narrowed by `instanceof` only. After a check by
+  `typeof`, a type predicate (`isOk(): this is Ok`) or a discriminant
+  (`r.kind === "ok"`), a call on it is still linked to the members the
+  check ruled out (`receiver_union`), as 2 of hono's 5 such calls are.
 - JavaScript: a value whose type is given only by a JSDoc comment
-  (`@param {WebSocket} ws`) is `unknown`, as is a `let` declared `null`
-  and assigned later, which TypeScript types by control flow. An export
+  (`@param {WebSocket} ws`) is `unknown`. An export
   replaced under a condition (`if (native) module.exports.mask = …`) is
   `ambiguous`, while the compiler takes the first assignment. `.mjs` and
   `.cjs` files are not read.

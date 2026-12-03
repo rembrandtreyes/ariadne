@@ -341,7 +341,7 @@ and functions passed by name were recorded
 | Repository | Language | First run | Now | Unlabelled misses now |
 |---|---|---|---|---|
 | ripgrep 16.0.0 | Rust | | 99.9% / 97.9% | 0 |
-| hono 4.13.23 | TypeScript | | 99.7% / 85.4% | 0 |
+| hono 4.13.23 | TypeScript | | 99.8% / 88.6% | 0 |
 | flask 3.1.3 | Python | | 99.7% / 98.1% | 0 |
 | fd 10.5.2 | Rust | 100.0% / 97.9% | 100.0% / 97.9% | 0 |
 | ky 2.2.0 | TypeScript | 100.0% / 61.7% | 100.0% / 100.0% | 0 |
@@ -365,9 +365,9 @@ and functions passed by name were recorded
 | monolog 3.13.0 | PHP | 98.7% / 31.4% (762 unlabelled) | 100.0% / 100.0% | 0 |
 | liquid 5.14.0 | Ruby | 99.6% / 74.9% (1 unlabelled) | 100.0% / 98.9% | 0 |
 | Slim 4.16.0 | PHP | 100.0% / 100.0% | 100.0% / 100.0% | 0 |
-| ws 8.23.1 | JavaScript | 83.6% / 59.5% (422 unlabelled) | 100.0% / 92.8% | 0 |
+| ws 8.23.1 | JavaScript | 83.6% / 59.5% (422 unlabelled) | 100.0% / 93.8% | 0 |
 | cobra 1.10.2 | Go | 100.0% / 46.8% (673 unlabelled) | 100.0% / 100.0% | 0 |
-| semver 7.8.6 | JavaScript | 100.0% / 99.3% | 100.0% / 99.3% | 0 |
+| semver 7.8.6 | JavaScript | 100.0% / 99.3% | 100.0% / 100.0% | 0 |
 | chi 5.5.0 | Go | 100.0% / 99.9% (1 unlabelled) | 100.0% / 100.0% | 0 |
 | jsoup 1.21.2 | Java | 99.7% / 19.9% (2,453 unlabelled) | 100.0% / 97.9% | 0 |
 | YamlDotNet 16.3.0 | C# | 98.6% / 33.6% (33 unlabelled) | 100.0% / 94.3% | 0 |
@@ -379,6 +379,17 @@ again on 2026-11-30, after the JavaScript changes; only hono's moved, its
 recall from 85.7% to 85.4%, when the property rule below counted 39 more of
 its call sites (`Jwt.sign(…)` through `{ sign, verify }`), none of which
 Ariadne links.
+
+hono, ky, immer, ws and semver were measured again on 2026-12-03, after the
+TypeScript changes of that week: workspace packages, namespaces, thenables,
+mocks, returned objects, decorators, narrowing in `?:` and after `&&`, and
+calls on a union linked to each member's method. ky and immer did not move.
+hono's recall rose from 85.4% to 88.6%. Five of its call sites are now
+linked as calls on a union, two of them wrongly:
+`if (!x || typeof x !== 'object') x.toString()` rules out the class member,
+and Ariadne does not narrow on `typeof`. ws rose from 92.8% to 93.8%.
+semver's two misses, a `let` declared `null` and assigned a class instance
+later, are now linked.
 
 What the first runs of ws, cobra, semver and chi found:
 
