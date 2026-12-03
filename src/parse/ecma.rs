@@ -1690,6 +1690,52 @@ impl<'a, 'r> Walker<'a, 'r> {
         (class_like && self.lookup(name).is_none()).then(|| name.to_string())
     }
 
+    /// What a mocking library's factory call stands for: the type argument
+    /// (`mock<Repo>()`, `createMock<Repo>()`), the class it is given
+    /// (`mock(Repo)`), or the value it wraps (`instance(repo)`,
+    /// `instance(mock(Repo))`). Read without visiting anything again.
+    fn mocked_type(&self, call: Node, args: Option<Node>) -> Option<TypeExpr> {
+        if let Some(list) = call.child_by_field_name("type_arguments") {
+            let mut cursor = list.walk();
+            let first = list
+                .named_children(&mut cursor)
+                .find(|a| a.kind() != "comment")?;
+            return Some(self.ty(first));
+        }
+        let args = args?;
+        let mut cursor = args.walk();
+        let first = args
+            .named_children(&mut cursor)
+            .find(|a| a.kind() != "comment")?;
+        let first = unwrap(first);
+        match first.kind() {
+            "identifier" => {
+                let name = self.text(first);
+                if let Some(local) = self.lookup(name) {
+                    return Some(local.clone());
+                }
+                let class_like = name.chars().next().is_some_and(|c| c.is_ascii_uppercase());
+                class_like.then(|| TypeExpr::Named {
+                    path: vec![name.to_string()],
+                    args: Vec::new(),
+                })
+            }
+            "call_expression" => {
+                let function = first.child_by_field_name("function")?;
+                let name = self.text(function);
+                if function.kind() != "identifier"
+                    || self.lookup(name).is_some()
+                    || !MOCK_FACTORIES.contains(&name)
+                {
+                    return None;
+                }
+                let inner = self.mocked_type(first, first.child_by_field_name("arguments"))?;
+                Some(mock_record(name.to_string(), inner))
+            }
+            _ => None,
+        }
+    }
+
     /// `vi.spyOn(service, "save")` watches `service.save`: the test that
     /// spies on a method depends on it as one that calls it does, and it is
     /// recorded as a call of it. `X.prototype` stands for any instance of
@@ -1816,9 +1862,13 @@ impl<'a, 'r> Walker<'a, 'r> {
                     arg_count,
                 );
                 self.reorder(before);
-                match local {
-                    Some(held) => call_value(held),
-                    None => TypeExpr::Call {
+                let mocked = (local.is_none() && MOCK_FACTORIES.contains(&name.as_str()))
+                    .then(|| self.mocked_type(node, args))
+                    .flatten();
+                match (local, mocked) {
+                    (Some(held), _) => call_value(held),
+                    (None, Some(mocked)) => mock_record(name, mocked),
+                    (None, None) => TypeExpr::Call {
                         form: CallForm::Free,
                         name,
                         qualifier: Vec::new(),
@@ -2487,6 +2537,25 @@ impl<'a, 'r> Walker<'a, 'r> {
                 TypeExpr::Unknown
             }
         }
+    }
+}
+
+/// Free functions of mocking libraries whose result stands for a value of
+/// the type they mock.
+const MOCK_FACTORIES: &[&str] = &["mock", "mockDeep", "createMock", "instance", "spy"];
+
+/// Marks a call recorded with the type it mocks (see [`mock_record`]).
+pub(crate) const MOCK_MARK: &str = "#mock";
+
+/// `name(…)` of a mocking library, holding the type it mocks. The resolver
+/// reads it as that type only when `name` is imported from such a library;
+/// otherwise it is the call it was.
+fn mock_record(name: String, mocked: TypeExpr) -> TypeExpr {
+    TypeExpr::Call {
+        form: CallForm::Free,
+        name,
+        qualifier: vec![MOCK_MARK.to_string()],
+        receiver: Some(Box::new(mocked)),
     }
 }
 

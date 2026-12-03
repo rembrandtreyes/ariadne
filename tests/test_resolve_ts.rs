@@ -831,3 +831,82 @@ fn a_namespace_merged_with_a_class_or_enum_adds_to_its_members() {
         "src/period.ts:Ids.reset",
     );
 }
+
+#[test]
+fn a_mock_from_a_mocking_library_stands_for_what_it_mocks() {
+    // A test that mocks a class calls its methods through the mock; the
+    // compiler links those calls to the class, and so does the index.
+    let calls = index(&[
+        (
+            "src/repo.ts",
+            "export class Repo {\n\
+             \x20 find(id: string): string { return id }\n\
+             }\n\
+             export class Mailer {\n\
+             \x20 send(to: string): void {}\n\
+             }\n",
+        ),
+        (
+            "src/repo.spec.ts",
+            "import { mock, instance, when } from 'ts-mockito'\n\
+             import { createMock } from '@golevelup/ts-jest'\n\
+             import { mockDeep } from 'jest-mock-extended'\n\
+             import { Repo, Mailer } from './repo'\n\
+             const repo = mock(Repo)\n\
+             const real = instance(repo)\n\
+             const direct = instance(mock(Repo))\n\
+             const mailer = createMock<Mailer>()\n\
+             const deep = mockDeep<Repo>()\n\
+             when(repo.find('a')).thenReturn('b')\n\
+             real.find('a')\n\
+             direct.find('b')\n\
+             mailer.send('x')\n\
+             deep.find('c')\n",
+        ),
+        (
+            "src/other.spec.ts",
+            "import { mock } from 'some-other-lib'\n\
+             import { Repo } from './repo'\n\
+             const repo = mock(Repo)\n\
+             repo.find('a')\n",
+        ),
+        (
+            "src/own.spec.ts",
+            "import { Mailer } from './repo'\n\
+             function mock(_: unknown): Mailer { return new Mailer() }\n\
+             const repo = mock(Mailer)\n\
+             repo.send('a')\n",
+        ),
+    ]);
+    for line in [10, 11, 12, 14] {
+        let name = match line {
+            10 => "repo.find",
+            11 => "real.find",
+            12 => "direct.find",
+            _ => "deep.find",
+        };
+        assert_target(
+            &calls,
+            "src/repo.spec.ts",
+            line,
+            name,
+            "src/repo.ts:Repo.find",
+        );
+    }
+    assert_target(
+        &calls,
+        "src/repo.spec.ts",
+        13,
+        "mailer.send",
+        "src/repo.ts:Mailer.send",
+    );
+    assert_unlinked(&calls, "src/other.spec.ts", 4, "repo.find", "unknown");
+    // A `mock` the repository defines returns what it declares.
+    assert_target(
+        &calls,
+        "src/own.spec.ts",
+        4,
+        "repo.send",
+        "src/repo.ts:Mailer.send",
+    );
+}

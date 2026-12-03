@@ -854,6 +854,22 @@ impl<'m> EcmaResolver<'m> {
                     _ => Ty::Unknown,
                 },
                 ("#param", Some(source)) => self.callback_param(source, qualifier, ctx, depth + 1),
+                (_, Some(mocked))
+                    if *form == CallForm::Free
+                        && qualifier.first().map(String::as_str)
+                            == Some(crate::parse::ecma::MOCK_MARK) =>
+                {
+                    match self.lookup(ctx, name, depth) {
+                        // A mock stands for a value of the type it mocks.
+                        Named::External(module) if is_mocking_library(&module) => {
+                            self.eval(mocked, ctx, depth + 1)
+                        }
+                        named => {
+                            let callee = self.value_of(named);
+                            self.call_result(&callee, depth + 1)
+                        }
+                    }
+                }
                 (_, Some(receiver)) if *form == CallForm::Method => {
                     let receiver = self.eval(receiver, ctx, depth + 1);
                     self.method_result(&receiver, name, depth + 1)
@@ -1704,6 +1720,20 @@ fn merge_decisions(decisions: Vec<Decision>, name: &str) -> Decision {
             format!("`{name}`: the value may be one of several types"),
         ),
     }
+}
+
+/// Packages whose `mock`, `instance`, `createMock` and the like return a
+/// value of the type they mock.
+fn is_mocking_library(specifier: &str) -> bool {
+    specifier.ends_with("/ts-mockito")
+        || matches!(
+            specifier,
+            "ts-mockito"
+                | "jest-mock-extended"
+                | "vitest-mock-extended"
+                | "@golevelup/ts-jest"
+                | "@golevelup/ts-vitest"
+        )
 }
 
 fn simplify_union(members: Vec<Ty>) -> Ty {
