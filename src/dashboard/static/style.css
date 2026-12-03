@@ -567,17 +567,27 @@ body {
     opacity: 0.3;
 }
 
+/* Sits in the HUD's bottom band (which the module layout keeps clear), reading left to right
+   in the same order as the layer columns. */
 .void-layers {
     position: absolute;
-    top: var(--space-lg);
-    right: var(--space-lg);
+    bottom: calc(var(--space-lg) + 16px);
+    left: var(--space-lg);
     display: flex;
-    flex-direction: column;
-    gap: var(--space-xs);
+    flex-direction: row;
+    gap: var(--space-md);
     font-size: 11px;
     color: var(--text-muted);
     text-transform: uppercase;
     letter-spacing: 1px;
+}
+
+/* Holds the connections and module cards. Scrolls vertically when the cards don't fit. */
+.void-canvas {
+    position: absolute;
+    inset: 0;
+    overflow-x: hidden;
+    overflow-y: auto;
 }
 
 .void-connections {

@@ -47,6 +47,9 @@ class Void {
         view.classList.remove('hidden', 'fade-out');
         view.classList.add('fade-in');
 
+        const canvas = document.getElementById('void-canvas');
+        if (canvas) canvas.scrollTop = 0;
+
         Void.createAmbientBackground();
         Void.createNodes(Void._modules);
         Void.loadSavedPositions();
@@ -181,22 +184,70 @@ class Void {
         }
     }
 
-    // Assign modules to Interface/Core/Data layers and position their .void-node elements.
+    // Spacing used by autoLayout, in px.
+    static _LAYOUT = Object.freeze({
+        padX: 24,       // left/right canvas margin
+        padTop: 56,     // keeps the top row clear of the fixed "← Signal" back button
+        padBottom: 82,  // fallback when #void-hud can't be measured (HUD height + offset + gap)
+        gapX: 24,       // between columns of the same layer
+        gapY: 14,       // between rows
+        layerGap: 64,   // minimum gap between two layer bands
+    });
+
+    // Assign modules to Interface/Core/Data layers and position their .void-node elements
+    // on a non-overlapping grid sized from the cards' measured width and height.
     // Layer rules (applied in order; a module matches the first rule that fits):
     //   Interface: modules with 0 incoming module-level coupling entries (entry points — nothing calls them)
     //   Data:      modules with 0 outgoing module-level coupling entries (leaf nodes — they call nothing)
     //   Core:      all remaining modules
-    // X positions: Interface = 15% of container width, Core = 50%, Data = 85%
-    // Y positions: evenly spaced within each layer column, starting at (height - count*spacing)/2 + 40
-    // Saved positions from localStorage override computed positions.
+    // Placement:
+    //   1. Each layer is a band of columns, Interface | Core | Data from left to right. The row count is
+    //      the smallest that lets all bands fit the width, so large layers spread out horizontally
+    //      instead of stacking on one spot. Spare width is shared evenly around and between the bands.
+    //   2. If the bands would be taller than the canvas, all modules go into one grid (still in layer
+    //      order, column by column) using as many columns as fit.
+    //   3. If even that is taller than the canvas, the canvas scrolls vertically; cards never overlap.
+    // Saved (dragged) positions from localStorage win, clamped into the canvas, unless they would
+    // cover another card's slot; such stale positions are ignored for this layout (storage is kept).
     // modules: array of module objects from /api/modules response
     static autoLayout(modules) {
         const container = document.getElementById('void-nodes');
         if (!container) return;
+        const canvas = container.parentElement;
+        const L = Void._LAYOUT;
 
-        const rect = container.getBoundingClientRect();
-        const width = rect.width || window.innerWidth;
-        const height = rect.height || (window.innerHeight - 56);
+        // Drop the scroll height left by a previous layout so the canvas reports its visible size.
+        Void._setContentHeight(null);
+        const width = canvas.clientWidth || window.innerWidth;
+        const height = canvas.clientHeight || (window.innerHeight - 56);
+
+        // Measure each card at its natural size. Pin to 0,0 first: an absolutely positioned card
+        // near the right edge is shrink-wrapped narrower than it really is.
+        const sizes = {};
+        for (const m of modules) {
+            const el = Void._nodeEls[m.name];
+            if (!el) continue;
+            el.style.left = '0px';
+            el.style.top = '0px';
+        }
+        for (const m of modules) {
+            const el = Void._nodeEls[m.name];
+            if (!el) continue;
+            const r = el.getBoundingClientRect();
+            sizes[m.name] = { w: Math.ceil(r.width), h: Math.ceil(r.height) };
+        }
+        const placeable = modules.filter(m => sizes[m.name]);
+        if (placeable.length === 0) return;
+        const cardH = Math.max(...placeable.map(m => sizes[m.name].h));
+
+        // Keep the bottom rows clear of the floating HUD (and the legend that sits beside it).
+        let padBottom = L.padBottom;
+        const hud = document.getElementById('void-hud');
+        if (hud && hud.offsetHeight > 0) {
+            padBottom = Math.max(L.gapY, canvas.getBoundingClientRect().bottom - hud.getBoundingClientRect().top + L.gapY);
+        }
+        const area = { x: L.padX, y: L.padTop, w: width - 2 * L.padX, h: height - L.padTop - padBottom };
+        const maxRows = Math.max(1, Math.floor((area.h + L.gapY) / (cardH + L.gapY)));
 
         // Classify modules into layers using coupling data
         const layers = { interface: [], core: [], data: [] };
@@ -214,43 +265,106 @@ class Void {
             layers.data      = modules.slice(third * 2);
         }
 
-        const layerX = {
-            interface: width * 0.15,
-            core: width * 0.50,
-            data: width * 0.85,
-        };
+        const groups = [layers.interface, layers.core, layers.data]
+            .map(g => g.filter(m => sizes[m.name]))
+            .filter(g => g.length > 0);
 
-        const NODE_H = 96; // approximate node card height in px
-        const GAP    = 10;
-
-        for (const [layerName, layerModules] of Object.entries(layers)) {
-            if (layerModules.length === 0) continue;
-            const x = layerX[layerName];
-
-            // How many nodes can fit in one column without overlap?
-            const maxPerCol = Math.max(1, Math.floor((height - 80) / (NODE_H + GAP)));
-            const cols      = Math.ceil(layerModules.length / maxPerCol);
-            const perCol    = Math.ceil(layerModules.length / cols);
-            const spacing   = Math.max(NODE_H + GAP, (height - 80) / perCol);
-            const startY    = Math.max(20, (height - perCol * spacing) / 2 + 40);
-
-            for (let i = 0; i < layerModules.length; i++) {
-                const m = layerModules[i];
-                const saved = Void._positions[m.name];
-                if (saved) {
-                    Void._setNodePosition(m.name, saved.x, saved.y);
-                    continue;
-                }
-                const col  = Math.floor(i / perCol);
-                const row  = i % perCol;
-                // Sub-columns are centred around the layer's x anchor
-                const colOffset = cols > 1 ? (col - (cols - 1) / 2) * 110 : 0;
-                const posX = x - 80 + colOffset;
-                const posY = startY + row * spacing;
-                Void._positions[m.name] = { x: posX, y: posY };
-                Void._setNodePosition(m.name, posX, posY);
-            }
+        let plan = Void._planGrid(groups, sizes, area.w, L.layerGap);
+        if (!plan || plan.rows > maxRows) {
+            const all = groups.flat();
+            plan = Void._planGrid([all], sizes, area.w, 0) || Void._gridForRows([all], sizes, all.length, 0);
         }
+
+        // Grid slots. Centre the block vertically when it fits; otherwise start at the top and scroll.
+        const blockH = plan.rows * cardH + (plan.rows - 1) * L.gapY;
+        const top = blockH <= area.h ? area.y + (area.h - blockH) / 2 : area.y;
+        const spare = Math.max(0, area.w - plan.width) / (plan.bands.length + 1);
+        const slots = {};
+        let x = area.x + spare;
+        for (const band of plan.bands) {
+            const bandRows = Math.max(...band.columns.map(col => col.length));
+            const bandTop = top + (plan.rows - bandRows) * (cardH + L.gapY) / 2;
+            band.columns.forEach((col, ci) => {
+                col.forEach((m, ri) => {
+                    const s = sizes[m.name];
+                    slots[m.name] = { x: Math.round(x), y: Math.round(bandTop + ri * (cardH + L.gapY)), w: s.w, h: s.h };
+                });
+                x += band.widths[ci] + L.gapX;
+            });
+            x += L.layerGap - L.gapX + spare;
+        }
+        const gridBottom = Math.max(...Object.values(slots).map(s => s.y + s.h));
+        const canvasH = Math.max(height, gridBottom + padBottom);
+
+        // Saved positions: clamp into the canvas, and ignore any that would cover another card.
+        const final = {};
+        const acceptedSaved = [];
+        for (const m of placeable) {
+            const saved = Void._positions[m.name];
+            if (!saved) continue;
+            const s = sizes[m.name];
+            const r = {
+                x: Math.min(Math.max(0, saved.x), Math.max(0, width - s.w)),
+                y: Math.min(Math.max(0, saved.y), Math.max(0, canvasH - s.h)),
+                w: s.w,
+                h: s.h,
+            };
+            const clash = acceptedSaved.some(o => Void._rectsOverlap(o, r))
+                || placeable.some(o => o.name !== m.name && Void._rectsOverlap(slots[o.name], r));
+            if (clash) continue;
+            acceptedSaved.push(r);
+            final[m.name] = r;
+        }
+
+        let contentBottom = 0;
+        for (const m of placeable) {
+            const r = final[m.name] || slots[m.name];
+            Void._setNodePosition(m.name, r.x, r.y);
+            contentBottom = Math.max(contentBottom, r.y + r.h);
+        }
+        Void._setContentHeight(contentBottom + padBottom > height ? contentBottom + padBottom : null);
+    }
+
+    // Find the smallest row count at which the groups, laid out as side-by-side bands of columns,
+    // fit within maxWidth. Returns the plan from _gridForRows, or null if no row count fits.
+    // groups: array of module arrays (one per band, in left-to-right order)
+    // sizes: {moduleName: {w, h}} measured card sizes
+    // maxWidth: number — width available for the bands
+    // bandGap: number — horizontal gap between bands
+    static _planGrid(groups, sizes, maxWidth, bandGap) {
+        const tallest = Math.max(...groups.map(g => g.length));
+        for (let rows = 1; rows <= tallest; rows++) {
+            const plan = Void._gridForRows(groups, sizes, rows, bandGap);
+            if (plan.width <= maxWidth) return plan;
+        }
+        return null;
+    }
+
+    // Lay each group out column by column with at most `rows` cards per column, balancing column
+    // lengths (19 cards over 5 columns gives 4,4,4,4,3). Columns are as wide as their widest card.
+    // Returns {rows, width, bands: [{columns: [[module, ...], ...], widths: [px, ...]}]}.
+    static _gridForRows(groups, sizes, rows, bandGap) {
+        const { gapX } = Void._LAYOUT;
+        const bands = groups.map(group => {
+            const cols = Math.ceil(group.length / rows);
+            const base = Math.floor(group.length / cols);
+            const extra = group.length % cols;
+            const columns = [];
+            let i = 0;
+            for (let c = 0; c < cols; c++) {
+                const n = base + (c < extra ? 1 : 0);
+                columns.push(group.slice(i, i + n));
+                i += n;
+            }
+            const widths = columns.map(col => Math.max(...col.map(m => sizes[m.name].w)));
+            return { columns, widths };
+        });
+        const colCount = bands.reduce((n, b) => n + b.columns.length, 0);
+        const width = bands.reduce((w, b) => w + b.widths.reduce((a, c) => a + c, 0), 0)
+            + (colCount - bands.length) * gapX
+            + (bands.length - 1) * bandGap;
+        const usedRows = Math.max(...bands.flatMap(b => b.columns.map(col => col.length)));
+        return { rows: usedRows, width, bands };
     }
 
     // Load per-module positions from localStorage.
@@ -568,6 +682,22 @@ class Void {
         if (el) {
             el.style.left = x + 'px';
             el.style.top = y + 'px';
+        }
+    }
+
+    // True if two {x, y, w, h} rects overlap (touching edges do not count).
+    static _rectsOverlap(a, b) {
+        return a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;
+    }
+
+    // Size #void-nodes and #void-connections to the laid-out content so #void-canvas can scroll
+    // when the cards don't fit. null restores the default (fill the visible canvas).
+    // px: number|null
+    static _setContentHeight(px) {
+        const value = px == null ? '' : Math.ceil(px) + 'px';
+        for (const id of ['void-nodes', 'void-connections']) {
+            const el = document.getElementById(id);
+            if (el) el.style.height = value;
         }
     }
 
