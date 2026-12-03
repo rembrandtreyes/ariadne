@@ -1,0 +1,59 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1100 200" width="1100" height="200" role="img" aria-labelledby="t d" xml:space="preserve">
+<title id="t">How Ariadne works</title>
+<desc id="d">Six stages: parse with tree-sitter, store in SQLite, resolve imports and calls, build an in-memory petgraph, answer queries such as impact and trace, and serve them over MCP, LSP, the CLI and a dashboard.</desc>
+<style>
+text{white-space:pre}.sans{font-family:-apple-system,BlinkMacSystemFont,'Segoe UI','Noto Sans',Helvetica,Arial,sans-serif}.mono{font-family:ui-monospace,SFMono-Regular,'SF Mono',Menlo,Consolas,'Liberation Mono',monospace}.serif{font-family:'Iowan Old Style','Palatino Linotype',Palatino,'Book Antiqua',Georgia,serif}
+.pivot{transform-box:fill-box;transform-origin:center}
+@keyframes dot{0%{opacity:0;transform:translateX(0)}6.154%{opacity:1;transform:translateX(0)}80%{opacity:1;transform:translateX(890px)}86.154%{opacity:0;transform:translateX(890px)}100%{opacity:0;transform:translateX(890px)}}.dot{opacity:0;animation:dot 6.5s linear -5.3s infinite both}@keyframes fill{0%{transform:scaleX(0)}6.154%{transform:scaleX(0)}80%{transform:scaleX(1)}93.846%{transform:scaleX(1);opacity:1}100%{transform:scaleX(1);opacity:0}}.fill{transform-box:fill-box;transform-origin:left center;animation:fill 6.5s linear -5.3s infinite both}@keyframes st0{0%{stroke:#E6E0D4}4.615%{stroke:#E6E0D4}7.692%{stroke:#D9A441}18.462%{stroke:#A87527}93.846%{stroke:#A87527}100%{stroke:#E6E0D4}}.st0{stroke:#A87527;animation:st0 6.5s linear -5.3s infinite both}@keyframes gl0{0%{opacity:0}4.615%{opacity:0}7.692%{opacity:1}24.615%{opacity:.35}93.846%{opacity:.35}100%{opacity:0}}.gl0{opacity:.35;animation:gl0 6.5s linear -5.3s infinite both}@keyframes st1{0%{stroke:#E6E0D4}19.385%{stroke:#E6E0D4}22.462%{stroke:#D9A441}33.231%{stroke:#A87527}93.846%{stroke:#A87527}100%{stroke:#E6E0D4}}.st1{stroke:#A87527;animation:st1 6.5s linear -5.3s infinite both}@keyframes gl1{0%{opacity:0}19.385%{opacity:0}22.462%{opacity:1}39.385%{opacity:.35}93.846%{opacity:.35}100%{opacity:0}}.gl1{opacity:.35;animation:gl1 6.5s linear -5.3s infinite both}@keyframes st2{0%{stroke:#E6E0D4}34.154%{stroke:#E6E0D4}37.231%{stroke:#D9A441}48%{stroke:#A87527}93.846%{stroke:#A87527}100%{stroke:#E6E0D4}}.st2{stroke:#A87527;animation:st2 6.5s linear -5.3s infinite both}@keyframes gl2{0%{opacity:0}34.154%{opacity:0}37.231%{opacity:1}54.154%{opacity:.35}93.846%{opacity:.35}100%{opacity:0}}.gl2{opacity:.35;animation:gl2 6.5s linear -5.3s infinite both}@keyframes st3{0%{stroke:#E6E0D4}48.923%{stroke:#E6E0D4}52%{stroke:#D9A441}62.769%{stroke:#A87527}93.846%{stroke:#A87527}100%{stroke:#E6E0D4}}.st3{stroke:#A87527;animation:st3 6.5s linear -5.3s infinite both}@keyframes gl3{0%{opacity:0}48.923%{opacity:0}52%{opacity:1}68.923%{opacity:.35}93.846%{opacity:.35}100%{opacity:0}}.gl3{opacity:.35;animation:gl3 6.5s linear -5.3s infinite both}@keyframes st4{0%{stroke:#E6E0D4}63.692%{stroke:#E6E0D4}66.769%{stroke:#D9A441}77.538%{stroke:#A87527}93.846%{stroke:#A87527}100%{stroke:#E6E0D4}}.st4{stroke:#A87527;animation:st4 6.5s linear -5.3s infinite both}@keyframes gl4{0%{opacity:0}63.692%{opacity:0}66.769%{opacity:1}83.692%{opacity:.35}93.846%{opacity:.35}100%{opacity:0}}.gl4{opacity:.35;animation:gl4 6.5s linear -5.3s infinite both}@keyframes st5{0%{stroke:#E6E0D4}78.462%{stroke:#E6E0D4}81.538%{stroke:#D9A441}92.308%{stroke:#A87527}93.846%{stroke:#A87527}100%{stroke:#E6E0D4}}.st5{stroke:#A87527;animation:st5 6.5s linear -5.3s infinite both}@keyframes gl5{0%{opacity:0}78.462%{opacity:0}81.538%{opacity:1}98.462%{opacity:.35}93.846%{opacity:.35}100%{opacity:0}}.gl5{opacity:.35;animation:gl5 6.5s linear -5.3s infinite both}
+@media (prefers-reduced-motion:reduce){*{animation:none!important}.rm-hide{display:none}}
+</style>
+<defs><filter id="glow" x="-50%" y="-50%" width="200%" height="200%"><feGaussianBlur stdDeviation="3" result="b"/><feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge></filter></defs>
+<rect width="1100" height="200" rx="20" fill="#FBFAF6" stroke="#E6E0D4"/>
+<text class="mono" x="30" y="34" font-size="12.5" letter-spacing="2.5" fill="#57606A">HOW AN INDEX IS BUILT AND ANSWERED</text>
+<g>
+<rect class="gl0" x="30" y="58" width="150" height="96" rx="14" fill="rgba(168,117,39,0.10)"/>
+<rect class="st0" x="30" y="58" width="150" height="96" rx="14" fill="none" stroke="#E6E0D4" stroke-width="1.5"/>
+<text class="mono" x="48" y="86" font-size="12" fill="#A87527" letter-spacing="1.5">01</text>
+<text class="sans" x="48" y="116" font-size="21" font-weight="600" fill="#1F2328">Parse</text>
+<text class="mono" x="48" y="138" font-size="12" fill="#57606A">tree-sitter</text>
+</g>
+<g>
+<rect class="gl1" x="208" y="58" width="150" height="96" rx="14" fill="rgba(168,117,39,0.10)"/>
+<rect class="st1" x="208" y="58" width="150" height="96" rx="14" fill="none" stroke="#E6E0D4" stroke-width="1.5"/>
+<text class="mono" x="226" y="86" font-size="12" fill="#A87527" letter-spacing="1.5">02</text>
+<text class="sans" x="226" y="116" font-size="21" font-weight="600" fill="#1F2328">Store</text>
+<text class="mono" x="226" y="138" font-size="12" fill="#57606A">SQLite</text>
+</g>
+<g>
+<rect class="gl2" x="386" y="58" width="150" height="96" rx="14" fill="rgba(168,117,39,0.10)"/>
+<rect class="st2" x="386" y="58" width="150" height="96" rx="14" fill="none" stroke="#E6E0D4" stroke-width="1.5"/>
+<text class="mono" x="404" y="86" font-size="12" fill="#A87527" letter-spacing="1.5">03</text>
+<text class="sans" x="404" y="116" font-size="21" font-weight="600" fill="#1F2328">Resolve</text>
+<text class="mono" x="404" y="138" font-size="12" fill="#57606A">imports → calls</text>
+</g>
+<g>
+<rect class="gl3" x="564" y="58" width="150" height="96" rx="14" fill="rgba(168,117,39,0.10)"/>
+<rect class="st3" x="564" y="58" width="150" height="96" rx="14" fill="none" stroke="#E6E0D4" stroke-width="1.5"/>
+<text class="mono" x="582" y="86" font-size="12" fill="#A87527" letter-spacing="1.5">04</text>
+<text class="sans" x="582" y="116" font-size="21" font-weight="600" fill="#1F2328">Graph</text>
+<text class="mono" x="582" y="138" font-size="12" fill="#57606A">petgraph</text>
+</g>
+<g>
+<rect class="gl4" x="742" y="58" width="150" height="96" rx="14" fill="rgba(168,117,39,0.10)"/>
+<rect class="st4" x="742" y="58" width="150" height="96" rx="14" fill="none" stroke="#E6E0D4" stroke-width="1.5"/>
+<text class="mono" x="760" y="86" font-size="12" fill="#A87527" letter-spacing="1.5">05</text>
+<text class="sans" x="760" y="116" font-size="21" font-weight="600" fill="#1F2328">Query</text>
+<text class="mono" x="760" y="138" font-size="12" fill="#57606A">impact · trace</text>
+</g>
+<g>
+<rect class="gl5" x="920" y="58" width="150" height="96" rx="14" fill="rgba(168,117,39,0.10)"/>
+<rect class="st5" x="920" y="58" width="150" height="96" rx="14" fill="none" stroke="#E6E0D4" stroke-width="1.5"/>
+<text class="mono" x="938" y="86" font-size="12" fill="#A87527" letter-spacing="1.5">06</text>
+<text class="sans" x="938" y="116" font-size="21" font-weight="600" fill="#1F2328">Serve</text>
+<text class="mono" x="938" y="138" font-size="12" fill="#57606A">MCP · LSP · CLI</text>
+</g>
+<path d="M105 176H995" stroke="#E9E4D9" stroke-width="2"/>
+<path class="fill" d="M105 176H995" stroke="#A87527" stroke-width="2"/>
+<circle cx="105" cy="176" r="4" fill="#FBFAF6" stroke="#CBC2B0" stroke-width="1.5"/><circle cx="283" cy="176" r="4" fill="#FBFAF6" stroke="#CBC2B0" stroke-width="1.5"/><circle cx="461" cy="176" r="4" fill="#FBFAF6" stroke="#CBC2B0" stroke-width="1.5"/><circle cx="639" cy="176" r="4" fill="#FBFAF6" stroke="#CBC2B0" stroke-width="1.5"/><circle cx="817" cy="176" r="4" fill="#FBFAF6" stroke="#CBC2B0" stroke-width="1.5"/><circle cx="995" cy="176" r="4" fill="#FBFAF6" stroke="#CBC2B0" stroke-width="1.5"/>
+<circle class="dot rm-hide" cx="105" cy="176" r="5.5" fill="#D9A441" filter="url(#glow)"/>
+</svg>

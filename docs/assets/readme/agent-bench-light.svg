@@ -1,0 +1,35 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1100 266" width="1100" height="266" role="img" aria-labelledby="t d" xml:space="preserve">
+<title id="t">An agent with and without Ariadne</title>
+<desc id="d">Median turns: 3 with Ariadne, 9 with text search only. Median billed tokens on the 14 hardest tasks: 31,009 against 116,112. Accuracy of the answers: 0.924 against 0.918.</desc>
+<style>
+text{white-space:pre}.sans{font-family:-apple-system,BlinkMacSystemFont,'Segoe UI','Noto Sans',Helvetica,Arial,sans-serif}.mono{font-family:ui-monospace,SFMono-Regular,'SF Mono',Menlo,Consolas,'Liberation Mono',monospace}.serif{font-family:'Iowan Old Style','Palatino Linotype',Palatino,'Book Antiqua',Georgia,serif}
+.pivot{transform-box:fill-box;transform-origin:center}
+@keyframes g00{0%{transform:scaleX(0)}3.333%{transform:scaleX(0)}15.556%{transform:scaleX(1)}100%{transform:scaleX(1)}}.g00{transform-box:fill-box;transform-origin:left center;animation:g00 9s cubic-bezier(.2,.7,.2,1) -3s infinite both}@keyframes g01{0%{transform:scaleX(0)}4.667%{transform:scaleX(0)}16.889%{transform:scaleX(1)}100%{transform:scaleX(1)}}.g01{transform-box:fill-box;transform-origin:left center;animation:g01 9s cubic-bezier(.2,.7,.2,1) -3s infinite both}@keyframes g10{0%{transform:scaleX(0)}5.556%{transform:scaleX(0)}17.778%{transform:scaleX(1)}100%{transform:scaleX(1)}}.g10{transform-box:fill-box;transform-origin:left center;animation:g10 9s cubic-bezier(.2,.7,.2,1) -3s infinite both}@keyframes g11{0%{transform:scaleX(0)}6.889%{transform:scaleX(0)}19.111%{transform:scaleX(1)}100%{transform:scaleX(1)}}.g11{transform-box:fill-box;transform-origin:left center;animation:g11 9s cubic-bezier(.2,.7,.2,1) -3s infinite both}@keyframes g20{0%{transform:scaleX(0)}7.778%{transform:scaleX(0)}20%{transform:scaleX(1)}100%{transform:scaleX(1)}}.g20{transform-box:fill-box;transform-origin:left center;animation:g20 9s cubic-bezier(.2,.7,.2,1) -3s infinite both}@keyframes g21{0%{transform:scaleX(0)}9.111%{transform:scaleX(0)}21.333%{transform:scaleX(1)}100%{transform:scaleX(1)}}.g21{transform-box:fill-box;transform-origin:left center;animation:g21 9s cubic-bezier(.2,.7,.2,1) -3s infinite both}
+@media (prefers-reduced-motion:reduce){*{animation:none!important}.rm-hide{display:none}}
+</style>
+<rect x=".5" y=".5" width="1099" height="265" rx="18" fill="#FBFAF6" stroke="#E6E0D4"/>
+<text class="sans" x="28" y="43" font-size="17" font-weight="600" fill="#1F2328">Fewer turns, fewer tokens, the same accuracy</text>
+<text class="sans" x="28" y="66" font-size="13.5" fill="#57606A">One coding agent, 30 structural questions over six repositories, two model tiers</text>
+<circle cx="785.2" cy="38" r="5" fill="#A87527"/><text class="sans" x="796.2" y="43" font-size="13.5" fill="#57606A">With Ariadne</text><circle cx="916.4" cy="38" r="5" fill="#BCC2CA"/><text class="sans" x="927.4" y="43" font-size="13.5" fill="#57606A">Text search only</text>
+<text class="sans" x="28" y="114" font-size="14" font-weight="600" fill="#1F2328">Turns, median</text><path d="M28 126V202" stroke="#D9D2C4"/>
+<text class="mono" x="28" y="220" font-size="12" fill="#57606A" text-anchor="middle">0</text><path d="M155 126V202" stroke="#ECE7DC"/>
+<text class="mono" x="155" y="220" font-size="12" fill="#57606A" text-anchor="middle">5</text><path d="M282 126V202" stroke="#ECE7DC"/>
+<text class="mono" x="282" y="220" font-size="12" fill="#57606A" text-anchor="middle">10</text><path class="g00" d="M28 136H100.2Q104.2 136 104.2 140V154Q104.2 158 100.2 158H28Z" fill="#A87527"/>
+<text class="mono" x="112.2" y="152" font-size="13" fill="#1F2328">3</text>
+<path class="g01" d="M28 170H252.6Q256.6 170 256.6 174V188Q256.6 192 252.6 192H28Z" fill="#BCC2CA"/>
+<text class="mono" x="264.6" y="186" font-size="13" fill="#1F2328">9</text>
+<text class="sans" x="388" y="114" font-size="14" font-weight="600" fill="#1F2328">Billed tokens, 14 hardest tasks</text><path d="M388 126V202" stroke="#D9D2C4"/>
+<text class="mono" x="388" y="220" font-size="12" fill="#57606A" text-anchor="middle">0</text><path d="M493.833 126V202" stroke="#ECE7DC"/>
+<text class="mono" x="493.833" y="220" font-size="12" fill="#57606A" text-anchor="middle">50K</text><path d="M599.667 126V202" stroke="#ECE7DC"/>
+<text class="mono" x="599.667" y="220" font-size="12" fill="#57606A" text-anchor="middle">100K</text><path class="g10" d="M388 136H449.636Q453.636 136 453.636 140V154Q453.636 158 449.636 158H388Z" fill="#A87527"/>
+<text class="mono" x="461.636" y="152" font-size="13" fill="#1F2328">31,009</text>
+<path class="g11" d="M388 170H629.77Q633.77 170 633.77 174V188Q633.77 192 629.77 192H388Z" fill="#BCC2CA"/>
+<text class="mono" x="641.77" y="186" font-size="13" fill="#1F2328">116,112</text>
+<text class="sans" x="748" y="114" font-size="14" font-weight="600" fill="#1F2328">Accuracy of the answers</text><path d="M748 126V202" stroke="#D9D2C4"/>
+<text class="mono" x="748" y="220" font-size="12" fill="#57606A" text-anchor="middle">0</text><path d="M875 126V202" stroke="#ECE7DC"/>
+<text class="mono" x="875" y="220" font-size="12" fill="#57606A" text-anchor="middle">0.5</text><path d="M1002 126V202" stroke="#ECE7DC"/>
+<text class="mono" x="1002" y="220" font-size="12" fill="#57606A" text-anchor="middle">1</text><path class="g20" d="M748 136H978.696Q982.696 136 982.696 140V154Q982.696 158 978.696 158H748Z" fill="#A87527"/>
+<text class="mono" x="990.696" y="152" font-size="13" fill="#1F2328">0.924</text>
+<path class="g21" d="M748 170H977.172Q981.172 170 981.172 174V188Q981.172 192 977.172 192H748Z" fill="#BCC2CA"/>
+<text class="mono" x="989.172" y="186" font-size="13" fill="#1F2328">0.918</text>
+</svg>

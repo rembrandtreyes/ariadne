@@ -1,0 +1,43 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 460 462" width="460" height="462" role="img" aria-labelledby="t d" xml:space="preserve">
+<title id="t">Blast radius of plural</title>
+<desc id="d">ariadne blast-radius plural --depth 2 on this repository: changing plural will break its 2 direct callers, to_markdown and check, and may break 3 functions two calls away: cmd_check, check_repository, and the test a_report_renders_as_json_markdown_and_sarif.</desc>
+<style>
+text{white-space:pre}.sans{font-family:-apple-system,BlinkMacSystemFont,'Segoe UI','Noto Sans',Helvetica,Arial,sans-serif}.mono{font-family:ui-monospace,SFMono-Regular,'SF Mono',Menlo,Consolas,'Liberation Mono',monospace}.serif{font-family:'Iowan Old Style','Palatino Linotype',Palatino,'Book Antiqua',Georgia,serif}
+.pivot{transform-box:fill-box;transform-origin:center}
+@keyframes ne0{0%{stroke-dashoffset:60;opacity:1}7.222%{stroke-dashoffset:60;opacity:1}17.222%{stroke-dashoffset:0;opacity:1}84.444%{stroke-dashoffset:0;opacity:1}91.111%{stroke-dashoffset:0;opacity:0}100%{stroke-dashoffset:60;opacity:0}}.ne0{stroke-dasharray:60 60;animation:ne0 9s cubic-bezier(.4,0,.2,1) -6s infinite both}@keyframes ne1{0%{stroke-dashoffset:60;opacity:1}18.889%{stroke-dashoffset:60;opacity:1}28.889%{stroke-dashoffset:0;opacity:1}84.444%{stroke-dashoffset:0;opacity:1}91.111%{stroke-dashoffset:0;opacity:0}100%{stroke-dashoffset:60;opacity:0}}.ne1{stroke-dasharray:60 60;animation:ne1 9s cubic-bezier(.4,0,.2,1) -6s infinite both}@keyframes ne2{0%{stroke-dashoffset:120;opacity:1}18.889%{stroke-dashoffset:120;opacity:1}28.889%{stroke-dashoffset:0;opacity:1}84.444%{stroke-dashoffset:0;opacity:1}91.111%{stroke-dashoffset:0;opacity:0}100%{stroke-dashoffset:120;opacity:0}}.ne2{stroke-dasharray:120 120;animation:ne2 9s cubic-bezier(.4,0,.2,1) -6s infinite both}@keyframes ne3{0%{stroke-dashoffset:240;opacity:1}7.222%{stroke-dashoffset:240;opacity:1}17.222%{stroke-dashoffset:0;opacity:1}84.444%{stroke-dashoffset:0;opacity:1}91.111%{stroke-dashoffset:0;opacity:0}100%{stroke-dashoffset:240;opacity:0}}.ne3{stroke-dasharray:240 240;animation:ne3 9s cubic-bezier(.4,0,.2,1) -6s infinite both}@keyframes ne4{0%{stroke-dashoffset:60;opacity:1}18.889%{stroke-dashoffset:60;opacity:1}28.889%{stroke-dashoffset:0;opacity:1}84.444%{stroke-dashoffset:0;opacity:1}91.111%{stroke-dashoffset:0;opacity:0}100%{stroke-dashoffset:60;opacity:0}}.ne4{stroke-dasharray:60 60;animation:ne4 9s cubic-bezier(.4,0,.2,1) -6s infinite both}@keyframes nn0{0%{opacity:.35}5.556%{opacity:.35}7.222%{opacity:1}84.444%{opacity:1}91.111%{opacity:.35}100%{opacity:.35}}.nn0{animation:nn0 9s ease-out -6s infinite both}@keyframes nn1{0%{opacity:.35}17.222%{opacity:.35}18.889%{opacity:1}84.444%{opacity:1}91.111%{opacity:.35}100%{opacity:.35}}.nn1{animation:nn1 9s ease-out -6s infinite both}@keyframes nn2{0%{opacity:.35}28.889%{opacity:.35}30.556%{opacity:1}84.444%{opacity:1}91.111%{opacity:.35}100%{opacity:.35}}.nn2{animation:nn2 9s ease-out -6s infinite both}@keyframes nn3{0%{opacity:.35}28.889%{opacity:.35}30.556%{opacity:1}84.444%{opacity:1}91.111%{opacity:.35}100%{opacity:.35}}.nn3{animation:nn3 9s ease-out -6s infinite both}@keyframes nn4{0%{opacity:.35}17.222%{opacity:.35}18.889%{opacity:1}84.444%{opacity:1}91.111%{opacity:.35}100%{opacity:.35}}.nn4{animation:nn4 9s ease-out -6s infinite both}@keyframes nn5{0%{opacity:.35}28.889%{opacity:.35}30.556%{opacity:1}84.444%{opacity:1}91.111%{opacity:.35}100%{opacity:.35}}.nn5{animation:nn5 9s ease-out -6s infinite both}
+@media (prefers-reduced-motion:reduce){*{animation:none!important}.rm-hide{display:none}}
+</style>
+<rect x=".5" y=".5" width="459" height="461" rx="16" fill="#FBFAF6" stroke="#E6E0D4"/>
+<text class="mono" x="22" y="34" font-size="13" fill="#57606A"><tspan fill="#A87527">$</tspan> ariadne blast-radius plural --depth 2</text>
+<text class="mono" x="22" y="54" font-size="11" fill="#9AA1A9">5 symbols · 3 files · run on this repository</text>
+<circle cx="27" cy="76" r="4.5" fill="#D93636"/><text class="sans" x="37" y="80.5" font-size="12.5" fill="#57606A">will break</text><circle cx="129" cy="76" r="4.5" fill="#DD6B20"/><text class="sans" x="139" y="80.5" font-size="12.5" fill="#57606A">may break</text><circle cx="224.2" cy="76" r="4.5" fill="#1A8F47"/><text class="sans" x="234.2" y="80.5" font-size="12.5" fill="#57606A">test</text>
+<path d="M36 140V170Q36 178 44 178H54" stroke="#E9E4D9" stroke-width="2" fill="none"/><path class="ne0" d="M36 140V170Q36 178 44 178H54" stroke="#D93636" stroke-width="2" fill="none" stroke-linecap="round"/>
+<path d="M70 200V230Q70 238 78 238H88" stroke="#E9E4D9" stroke-width="2" fill="none"/><path class="ne1" d="M70 200V230Q70 238 78 238H88" stroke="#1A8F47" stroke-width="2" fill="none" stroke-linecap="round"/>
+<path d="M70 200V290Q70 298 78 298H88" stroke="#E9E4D9" stroke-width="2" fill="none"/><path class="ne2" d="M70 200V290Q70 298 78 298H88" stroke="#DD6B20" stroke-width="2" fill="none" stroke-linecap="round"/>
+<path d="M36 140V350Q36 358 44 358H54" stroke="#E9E4D9" stroke-width="2" fill="none"/><path class="ne3" d="M36 140V350Q36 358 44 358H54" stroke="#D93636" stroke-width="2" fill="none" stroke-linecap="round"/>
+<path d="M70 380V410Q70 418 78 418H88" stroke="#E9E4D9" stroke-width="2" fill="none"/><path class="ne4" d="M70 380V410Q70 418 78 418H88" stroke="#DD6B20" stroke-width="2" fill="none" stroke-linecap="round"/>
+<g class="nn0"><rect x="20" y="96" width="206" height="44" rx="10" fill="#FFFFFF" stroke="#A87527" stroke-opacity="1" stroke-width="2"/>
+<rect x="20" y="96" width="206" height="44" rx="10" fill="rgba(168,117,39,0.10)"/><circle cx="36" cy="118" r="4.5" fill="#A87527"/>
+<text class="mono" x="50" y="115" font-size="13.5" font-weight="600" fill="#1F2328">plural</text>
+<text class="mono" x="50" y="130" font-size="10.5" fill="#57606A">src/analysis/check.rs:506</text></g>
+<g class="nn1"><rect x="54" y="156" width="155" height="44" rx="10" fill="#FFFFFF" stroke="#D93636" stroke-opacity="0.6" stroke-width="1.3"/>
+<rect x="54" y="156" width="155" height="44" rx="10" fill="rgba(217,54,54,0.08)"/><circle cx="70" cy="178" r="4.5" fill="#D93636"/>
+<text class="mono" x="84" y="175" font-size="13.5" font-weight="600" fill="#1F2328">to_markdown</text>
+<text class="mono" x="84" y="190" font-size="10.5" fill="#57606A">analysis/check.rs</text></g>
+<g class="nn2"><rect x="88" y="216" width="259" height="44" rx="10" fill="#FFFFFF" stroke="#1A8F47" stroke-opacity="0.6" stroke-width="1.3"/>
+<rect x="88" y="216" width="259" height="44" rx="10" fill="rgba(26,143,71,0.09)"/><path d="M99 237l4 4 7-8" stroke="#1A8F47" stroke-width="2.2" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<text class="mono" x="118" y="235" font-size="13.5" font-weight="600" fill="#1F2328">a_report_renders_as_json_…</text>
+<text class="mono" x="118" y="250" font-size="10.5" fill="#57606A">tests/test_check.rs</text></g>
+<g class="nn3"><rect x="88" y="276" width="155" height="44" rx="10" fill="#FFFFFF" stroke="#DD6B20" stroke-opacity="0.6" stroke-width="1.3"/>
+<rect x="88" y="276" width="155" height="44" rx="10" fill="rgba(221,107,32,0.09)"/><circle cx="104" cy="298" r="4.5" fill="#DD6B20"/>
+<text class="mono" x="118" y="295" font-size="13.5" font-weight="600" fill="#1F2328">cmd_check</text>
+<text class="mono" x="118" y="310" font-size="10.5" fill="#57606A">commands/check.rs</text></g>
+<g class="nn4"><rect x="54" y="336" width="155" height="44" rx="10" fill="#FFFFFF" stroke="#D93636" stroke-opacity="0.6" stroke-width="1.3"/>
+<rect x="54" y="336" width="155" height="44" rx="10" fill="rgba(217,54,54,0.08)"/><circle cx="70" cy="358" r="4.5" fill="#D93636"/>
+<text class="mono" x="84" y="355" font-size="13.5" font-weight="600" fill="#1F2328">check</text>
+<text class="mono" x="84" y="370" font-size="10.5" fill="#57606A">analysis/check.rs</text></g>
+<g class="nn5"><rect x="88" y="396" width="177" height="44" rx="10" fill="#FFFFFF" stroke="#DD6B20" stroke-opacity="0.6" stroke-width="1.3"/>
+<rect x="88" y="396" width="177" height="44" rx="10" fill="rgba(221,107,32,0.09)"/><circle cx="104" cy="418" r="4.5" fill="#DD6B20"/>
+<text class="mono" x="118" y="415" font-size="13.5" font-weight="600" fill="#1F2328">check_repository</text>
+<text class="mono" x="118" y="430" font-size="10.5" fill="#57606A">analysis/check.rs</text></g>
+</svg>
