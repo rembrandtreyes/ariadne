@@ -526,7 +526,8 @@ class Void {
     // Attach mousedown/mousemove/mouseup drag handlers to a node element.
     // Drag threshold: 3px movement before Void._dragState.moved = true.
     // Position is applied via nodeEl.style.left and nodeEl.style.top (absolute px).
-    // On mouseup after a drag: calls Void.savePosition() and Void.drawConnections().
+    // On mouseup after a drag: if the card now overlaps another card it slides back to where the
+    // drag started and nothing is saved; otherwise calls Void.savePosition() and Void.drawConnections().
     // Sets Void._dragState = null after 10ms (allows click handler to detect moved state).
     // nodeEl: HTMLElement — the .void-node div
     // moduleName: string — used as key for Void.savePosition()
@@ -534,6 +535,7 @@ class Void {
         nodeEl.addEventListener('mousedown', (e) => {
             if (e.button !== 0) return;
             e.preventDefault();
+            nodeEl.classList.remove('void-node--returning');
 
             const startX = e.clientX;
             const startY = e.clientY;
@@ -559,8 +561,15 @@ class Void {
                 if (Void._dragState && Void._dragState.moved) {
                     const newX = startLeft + (me.clientX - startX);
                     const newY = startTop + (me.clientY - startY);
-                    Void.savePosition(moduleName, newX, newY);
-                    Void.drawConnections(Void._modules, Void._coupling);
+                    if (Void._overlapsOtherCard(moduleName, newX, newY)) {
+                        // Connections were never redrawn during the drag, so they still match.
+                        nodeEl.classList.add('void-node--returning');
+                        Void._setNodePosition(moduleName, startLeft, startTop);
+                        setTimeout(() => nodeEl.classList.remove('void-node--returning'), 250);
+                    } else {
+                        Void.savePosition(moduleName, newX, newY);
+                        Void.drawConnections(Void._modules, Void._coupling);
+                    }
                 }
 
                 setTimeout(() => { Void._dragState = null; }, 10);
@@ -688,6 +697,26 @@ class Void {
     // True if two {x, y, w, h} rects overlap (touching edges do not count).
     static _rectsOverlap(a, b) {
         return a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;
+    }
+
+    // True if the named card, placed with its top-left corner at (x, y), would overlap any other card.
+    // name: string — module name key in Void._nodeEls
+    // x, y: number — candidate left/top offset in pixels
+    static _overlapsOtherCard(name, x, y) {
+        const el = Void._nodeEls[name];
+        if (!el) return false;
+        const rect = { x, y, w: el.offsetWidth, h: el.offsetHeight };
+        for (const [other, otherEl] of Object.entries(Void._nodeEls)) {
+            if (other === name) continue;
+            const r = {
+                x: parseFloat(otherEl.style.left) || 0,
+                y: parseFloat(otherEl.style.top) || 0,
+                w: otherEl.offsetWidth,
+                h: otherEl.offsetHeight,
+            };
+            if (Void._rectsOverlap(rect, r)) return true;
+        }
+        return false;
     }
 
     // Size #void-nodes and #void-connections to the laid-out content so #void-canvas can scroll

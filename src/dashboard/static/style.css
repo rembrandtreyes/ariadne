@@ -623,6 +623,18 @@ body {
     cursor: grabbing;
 }
 
+/* A dropped card that would overlap another slides back to where it was picked up. */
+.void-node--returning {
+    transition: left 200ms ease-out, top 200ms ease-out,
+        border-color var(--transition-fast), box-shadow var(--transition-fast);
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .void-node--returning {
+        transition: border-color var(--transition-fast), box-shadow var(--transition-fast);
+    }
+}
+
 .void-node:hover,
 .void-node--selected {
     border-color: var(--border-active);
