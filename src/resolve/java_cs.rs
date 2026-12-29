@@ -2323,14 +2323,15 @@ impl<'m> JavaCsResolver<'m> {
             return Choice::One(cands[viable[0]]);
         }
         // Each phase is a column of `fits`, one row per candidate.
-        #[allow(clippy::needless_range_loop)]
-        for phase in 0..3 {
+        let columns: [Vec<Tri>; 3] =
+            std::array::from_fn(|phase| fits.iter().map(|row| row[phase]).collect());
+        for column in &columns {
             let yes: Vec<usize> = viable
                 .iter()
                 .copied()
-                .filter(|&i| fits[i][phase] == Tri::Yes)
+                .filter(|&i| column[i] == Tri::Yes)
                 .collect();
-            let maybe = viable.iter().any(|&i| fits[i][phase] == Tri::Maybe);
+            let maybe = viable.iter().any(|&i| column[i] == Tri::Maybe);
             if yes.is_empty() && !maybe {
                 continue;
             }

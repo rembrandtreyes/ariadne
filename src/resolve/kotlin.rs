@@ -1298,7 +1298,7 @@ impl<'m> KotlinResolver<'m> {
                     }
                 };
                 LambdaShape {
-                    receiver: fun.receiver.map(&bind),
+                    receiver: fun.receiver.map(bind),
                     params: fun.params.into_iter().map(bind).collect(),
                 }
             }

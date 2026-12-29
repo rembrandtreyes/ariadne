@@ -576,3 +576,35 @@ fn a_private_method_of_a_superclass_is_not_a_member() {
         "src/app/A.java:Outer.step",
     );
 }
+
+#[test]
+fn overload_phases_are_tried_in_order() {
+    let calls = index(&[(
+        "src/app/Ph.java",
+        "package app;\n\
+         class Ph {\n\
+         \x20   void f(long x) {}\n\
+         \x20   void f(Integer x) {}\n\
+         \x20   void g(Integer x) {}\n\
+         \x20   void g(int... xs) {}\n\
+         \x20   void run() {\n\
+         \x20       f(1);\n\
+         \x20       g(1);\n\
+         \x20   }\n\
+         }\n",
+    )]);
+    let file = "src/app/Ph.java";
+    let line_of = |line: u32, name: &str| call(&calls, file, line, name).target_line;
+    // Phase 1 (widening) is tried before phase 2 (boxing).
+    assert_eq!(
+        line_of(8, "f"),
+        Some(3),
+        "f(long) over f(Integer): {calls:#?}"
+    );
+    // Phase 2 (boxing) is tried before phase 3 (varargs).
+    assert_eq!(
+        line_of(9, "g"),
+        Some(5),
+        "g(Integer) over g(int...): {calls:#?}"
+    );
+}
